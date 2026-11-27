@@ -1,0 +1,52 @@
+Pronunciation lexicon (lexicon.txt, manifest.json): licence notice
+===================================================================
+DRAFT, NEEDS LEGAL REVIEW. Not legal advice. Decision record: voice/LICENSE_AUDIT.md section D (in the app source repository).
+
+What this is
+  lexicon.txt is a data file of about 178,000 English words with their phoneme strings, plus a 3,000-word in-context overlay.
+  It is generated at build time by running espeak-ng over a word list; it is read at runtime by the app's text frontend
+  (loaded as an asset, never linked as code). manifest.json records how and from what it was made.
+
+Licence: GPL-3.0-or-later
+  Because the data is generated from espeak-ng's pronunciation rules and its exception dictionary (dictsource/en_rules and
+  dictsource/en_list), it is treated, conservatively, as data derived from espeak-ng and therefore as covered by the GNU General
+  Public License, version 3 or (at your option) any later version. The same licence is the app's own (see LICENSE).
+
+  This data is free: you can redistribute and/or modify it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the
+  hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+  PARTICULAR PURPOSE. See the GNU General Public License for more details: https://www.gnu.org/licenses/gpl-3.0.html
+
+  NOT covered by the section 7 additional permission for Google ML Kit in the app's LICENSE. That permission is granted only
+  by the licensors of this app and cannot release espeak-ng's authors' terms. In the `play` flavour (which contains ML Kit)
+  this is an accepted, unresolved risk; see "Decision" below. The `free` flavour contains no proprietary component.
+
+espeak-ng copyright holders (the espeak-ng program itself is NOT part of the app)
+  espeak-ng is released under the GPL version 3 or later (https://github.com/espeak-ng/espeak-ng, README "License Information").
+  Copyright holders named in the header of dictsource/en_rules: Copyright (C) 2005 to 2014 Jonathan Duddington;
+  Copyright (C) 2016-2017 Reece H. Dunn. eSpeak NG is based on the eSpeak engine created by Jonathan Duddington. The
+  repository has no AUTHORS file (checked 2026-11-27); other contributors are recorded only in its git history.
+  Same text as in the app's NOTICE file.
+
+How it was generated
+  Generator: voice/tools/build_lexicon_bundle.py (our own GPL-3.0-or-later code, build-time only).
+  1. Word list = CMUdict keys (cmusphinx/cmudict, BSD-2-style, words only) + the keys of sherpa-onnx's published
+     lexicon-en-us.txt (words only, none of its pronunciations) + the vocabulary of 7 Project Gutenberg books (US public domain).
+  2. Each word is phonemized in isolation with espeak-ng, voice en-us, exactly as the Piper voice's training frontend does
+     (piper-tts 1.8.0, which bundles espeak-ng 1.52.0.1; Piper's merged vowel clusters aɪ aʊ eɪ oʊ ɔɪ mapped to the private-use
+     codepoints U+E000..U+E004).
+  3. Overlay: for the 3,000 most frequent words, the majority in-context espeak pronunciation over 12,345 sentences of those books.
+  Pinned inputs and their sha256: voice/tools/fetch_inputs.sh and voice/tools/inputs.sha256.
+  Expected sha256 of lexicon.txt: ea67e4c1945957d962849f8d7802dfe5adbebefc898b3c2baf48f9066f9d3d59 (reproduced 2026-11-27).
+
+Corresponding Source
+  lexicon.txt is itself the preferred form for modification (plain text, one "word || phones" line per entry). The program that
+  makes it, its pinned inputs, the pinned tool versions and the exact command are in the app source repository under voice/tools/
+  ([repository URL], the same source offer as the app's own). espeak-ng source: https://github.com/espeak-ng/espeak-ng (release
+  1.52.0, 2024-12-12; the exact upstream commit of the 1.52.0.1 data inside piper-tts 1.8.0 is UNVERIFIED).
+
+Decision
+  Shipped in both flavours by the user's decision of 2026-11-27 (relayed by Jojo): "I recommend using espeak if it is the
+  preferred pronunciation dictionary for both android and f Droid." Risk accepted by the user, no counsel review requested
+  (2026-11-27: "I accept the risk, no lawyer review needed."). Words missing from the lexicon go to g2p_en (Apache-2.0) in both
+  flavours. Mitigation: this is a swappable asset; a CMUdict + g2p_en fallback exists. Policy: scripts/licence-policy.json "voice_assets"; ledger: LICENSES.md section E.

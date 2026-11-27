@@ -1,5 +1,5 @@
 {
-  "_comment": "Licence policy for scripts/licence-report.py. App licence: GPL-3.0-or-later (+ draft GPLv3 section 7 permission for ML Kit in the play flavour only). Keys are SPDX ids; 'aliases' maps POM <license><name>/<url> text (lower-cased substring) to SPDX. Edit only with Gauge + Jojo sign-off; every exception needs a reason.",
+  "_comment": "Licence policy for scripts/licence-report.py. App licence: GPL-3.0-or-later (+ draft GPLv3 section 7 permission for ML Kit in the play flavour only). Keys are SPDX ids; 'aliases' maps POM <license><name>/<url> text (lower-cased substring) to SPDX. Edit only with Gauge + Jojo sign-off; every exception needs a reason. voice_assets: see its own _comment.",
   "allow": ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "MPL-2.0", "LGPL-2.1-or-later", "LGPL-3.0-or-later", "LGPL-3.0-only", "GPL-3.0-or-later", "GPL-3.0-only", "GPL-2.0-or-later", "CC0-1.0", "Unlicense", "EPL-2.0+GPL-2.0-with-classpath-exception", "GPL-2.0-with-classpath-exception", "Public-Domain", "BSL-1.0", "Unicode-3.0", "ICU", "W3C"],
   "review": ["AGPL-3.0-only", "AGPL-3.0-or-later", "EPL-2.0", "CC-BY-4.0", "CC-BY-SA-4.0", "OFL-1.1"],
   "deny": ["GPL-2.0-only", "EPL-1.0", "CDDL-1.0", "CDDL-1.1", "CPML", "UnRAR", "SSPL-1.0", "BUSL-1.1", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "JSON", "Proprietary"],
@@ -46,5 +46,33 @@
   "exceptions": {
     "_comment": "group:name -> {spdx, reason}. Use when a POM has no <licenses> but the licence is verified elsewhere (cite URL + date).",
     "org.jetbrains:annotations": {"spdx": "Apache-2.0", "reason": "github.com/JetBrains/java-annotations LICENSE; POM sometimes resolved via parent"}
+  },
+  "voice_assets": {
+    "_comment": "Read by scripts/check-voice-licences.py (not by licence-report.py, which only sees Maven modules). forbidden_in_apk: espeak-ng RUNTIME/CODE and espeak-ng-data are third-party GPL material that the section 7 permission cannot cover; they fail in play, and in free unless a recorded exception names them (none today). recorded_exceptions: data files allowed by an explicit user decision; each needs the listed files next to it. Edit only with Jojo (and Gauge) sign-off.",
+    "forbidden_in_apk": {
+      "path_regex": ["(^|/)espeak-ng-data(/|$)", "(^|/)lib[^/]*espeak[^/]*\\.so$", "(^|/)espeakbridge[^/]*$", "(^|/)[^/]*piper[_-]?phonemize[^/]*$", "(^|/)phondata$", "(^|/)phontab$"],
+      "_native_symbols_note": "Function names, not the bare words espeak/piper_phonemize: sherpa-onnx 2.0.3 .so files contain deprecation text that mentions both (checked 2026-11-27).",
+      "native_symbols": ["espeak_Initialize", "espeak_ng_Initialize", "espeak_TextToPhonemes", "espeak_SetVoiceByName", "espeak_ng_SetVoiceByName"]
+    },
+    "recorded_exceptions": [
+      {
+        "id": "espeak-lexicon-data",
+        "what": "English pronunciation lexicon generated at build time from espeak-ng data (words, phones, overlay): DATA only, never code or espeak-ng-data",
+        "license": "GPL-3.0-or-later",
+        "flavours": ["play", "free"],
+        "asset_dir": "tts/src/main/assets/voice/lexicon",
+        "apk_asset_dir": "assets/voice/lexicon",
+        "allowed_files": ["lexicon.txt", "manifest.json", "lexicon.LICENSE", "README.md"],
+        "required_files": ["lexicon.LICENSE"],
+        "generator": "voice/tools/build_lexicon_bundle.py",
+        "pinned_input": "espeak-ng 1.52.0.1 as bundled in piper-tts==1.8.0 (voice/tools/requirements.txt)",
+        "decision": "User, relayed by Jojo, 2026-11-27 (America/New_York): \"I recommend using espeak if it is the preferred pronunciation dictionary for both android and f Droid.\"",
+        "reference": "voice/LICENSE_AUDIT.md section D; CONTRIBUTING.md rule 1; LICENSES.md section E",
+        "risk": "Arguably data derived from GPL-3.0-or-later espeak-ng. NOT covered by the GPLv3 section 7 ML Kit permission (LICENSE, draft); may therefore conflict with ML Kit in play. Risk accepted by the user; no counsel review requested. Mitigation: swappable asset with a CMUdict + g2p_en fallback (PER 5.76 %).",
+        "risk_accepted_by_user": "2026-11-27 (relayed by Jojo): \"I accept the risk, no lawyer review needed.\"",
+        "counsel_review": "declined by the user, 2026-11-27",
+        "oov_fallback": "g2p_en (Apache-2.0) in both flavours; user, 2026-11-27 (relayed by Jojo): \"Yes, use g2p_en for unknown words in both versions.\""
+      }
+    ]
   }
 }

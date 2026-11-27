@@ -21,12 +21,100 @@ Both flavors
 - MaterialKolor material-color-utilities 6.1.0 (MIT; upstream Material Color Utilities, Apache-2.0, Google LLC)
 - Theme art (themes/<slug>/*.webp, theme.json): original work made for this project (see /workspace/ebook-app/ui/LICENSES.md)
 
-Voice model (when bundled; separate data file, NOT under the GPL)
-- Fine-tuned from the Piper en_US-hifi_tts_92-medium base checkpoint
+Voice and read-aloud stack (both flavors; DRAFT, needs attribution review; Echo, 2026-11-27)
+The voice model and the pronunciation lexicon are separate data files. Decision record and risk analysis:
+voice/LICENSE_AUDIT.md (section D). Not legal advice. Items marked UNVERIFIED could not be checked against a primary source.
+
+- Voice model (when bundled; separate data file): fine-tuned from the Piper en_US-hifi_tts_92-medium base checkpoint
   (https://huggingface.co/datasets/rhasspy/piper-checkpoints), trained on reader 92 (Cori Samuel) of the Hi-Fi
-  Multi-Speaker English TTS Dataset, (c) NVIDIA Corporation, Bakhturina, Lavrukhin, Ginsburg & Zhang, Interspeech 2021
-  (https://www.openslr.org/109/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
-  Changes: further trained (fine-tuned) and exported to ONNX. No endorsement by the licensors is implied.
+  Multi-Speaker English TTS Dataset by NVIDIA Corporation (Bakhturina, Lavrukhin, Ginsburg & Zhang, "Hi-Fi Multi-Speaker
+  English TTS Dataset", Interspeech 2021, https://arxiv.org/abs/2104.01497; https://www.openslr.org/109/), licensed under
+  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). The dataset is built from LibriVox public-domain audiobooks and
+  Project Gutenberg texts. Changes: further trained (fine-tuned) and exported to ONNX. No endorsement by the licensors
+  is implied. No copyright line is given by the model card or OpenSLR, so none is reproduced here (CC BY 4.0 section 3(a)
+  asks for one only if supplied). Source: the base model card (License line) and https://www.openslr.org/109/ ("License: CC BY 4.0").
+
+- Pronunciation lexicon (data file, about 178,000 words plus a 3,000-word context overlay; asset directory
+  tts/src/main/assets/voice/lexicon/, licence notice in lexicon.LICENSE there; ledger entry E1 in LICENSES.md): generated at build time by running espeak-ng over a word list, using espeak-ng
+  1.52.0.1 as bundled in piper-tts 1.8.0 (pinned; exact upstream commit UNVERIFIED). Treated conservatively as data
+  derived from espeak-ng, i.e. GPL-3.0-or-later. Generator and inputs: voice/tools/ in the app source repository
+  (build_lexicon_bundle.py, fetch_inputs.sh, README.md; Corresponding Source). Word list inputs: CMUdict keys (below), the key list of sherpa-onnx's published lexicon-en-us.txt (words only, no
+  pronunciations) and a corpus vocabulary from Project Gutenberg books. This file is NOT covered by the section 7 ML Kit permission (it cannot be: see LICENSE).
+  - espeak-ng (the program itself is NOT included in the app, only data generated from it):
+    GPL-3.0-or-later ("GPL version 3 or later", README; COPYING is GPL-3.0)
+    Source: https://github.com/espeak-ng/espeak-ng (release 1.52.0, 2024-12-12)
+    Copyright holders named in the header of dictsource/en_rules: Copyright (C) 2005 to 2014 Jonathan Duddington;
+    Copyright (C) 2016-2017 Reece H. Dunn. eSpeak NG is based on the eSpeak engine created by Jonathan Duddington.
+    The repository has no AUTHORS file (checked 2026-11-27); other contributors are listed in its git history only.
+
+- sherpa-onnx v2.0.3 (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx
+  Copyright is stated per source file, e.g. "Copyright (c) 2023 Xiaomi Corporation" (sherpa-onnx/csrc/offline-tts.cc).
+  The v2.0.3 tree has no NOTICE file, so there is no NOTICE text to reproduce. Statically linked into libsherpa-onnx-jni.so:
+  kaldi-native-fbank 1.23.1, kaldi-decoder 0.4.0, simple-sentencepiece 0.7, openfst/kaldifst (all Apache-2.0),
+  nlohmann/json 3.12.0 (MIT); their copyright lines to be generated from their LICENSE files (TODO).
+- ONNX Runtime 1.28.2 (MIT), as built into the sherpa-onnx 2.0.3 Android AAR (https://github.com/csukuangfj/onnxruntime-libs):
+  MIT License, Copyright (c) Microsoft Corporation (text from the LICENSE inside the PyPI onnxruntime 1.28.0 package;
+  the 1.28.2 Android build itself: UNVERIFIED). Its ThirdPartyNotices.txt (6,121 lines in the 1.28.0 package) must ship
+  with release builds (TODO; the notice set for 1.28.2 is UNVERIFIED, regenerate from the ORT release).
+      MIT License
+
+      Copyright (c) Microsoft Corporation
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy
+      of this software and associated documentation files (the "Software"), to deal
+      in the Software without restriction, including without limitation the rights
+      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+      copies of the Software, and to permit persons to whom the Software is
+      furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all
+      copies or substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+      IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+      FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+      AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+      LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+      OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+      SOFTWARE.
+- g2p_en (Apache-2.0), https://github.com/Kyubyong/g2p, authors Kyubyong Park and Jongseok Kim (setup.py; its LICENSE.txt
+  carries no copyright line): used as the out-of-vocabulary pronunciation model. Changes: the GRU inference is ported
+  to Kotlin, only the 3.3 MB checkpoint20.npz weights are used (no NLTK). The model is trained on CMUdict.
+- CMUdict (https://github.com/cmusphinx/cmudict), used as a word list for the lexicon build and for g2p_en's training
+  data (and the fallback lexicon). Licence text, reproduced as the licence requires:
+      Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+      Redistribution and use in source and binary forms, with or without
+      modification, are permitted provided that the following conditions
+      are met:
+
+      1. Redistributions of source code must retain the above copyright
+         notice, this list of conditions and the following disclaimer.
+         The contents of this file are deemed to be source code.
+
+      2. Redistributions in binary form must reproduce the above copyright
+         notice, this list of conditions and the following disclaimer in
+         the documentation and/or other materials provided with the
+         distribution.
+
+      This work was supported in part by funding from the Defense Advanced
+      Research Projects Agency, the Office of Naval Research and the National
+      Science Foundation of the United States of America, and by member
+      companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge
+      the contributions of many volunteers to the expansion and improvement of
+      this dictionary.
+
+      THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND
+      ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+      THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+      PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY
+      NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+      SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+      LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+      DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+      THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+      (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+      OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Play flavor only
 - Google ML Kit Text Recognition v2, bundled (proprietary, ML Kit Terms of Service), under the section 7 permission

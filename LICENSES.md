@@ -1,0 +1,43 @@
+# Licence ledger (app repository)
+
+> **DRAFT, NEEDS LEGAL REVIEW.** Started 2026-11-27 for the voice stack, because CONTRIBUTING.md rules 1 and 2 ask for an app
+> ledger "once it exists". The OCR/PDF/Tesseract rows live in `ocr/LICENSES.md` (owned by Lens, a submodule); this file does not
+> repeat them. Machine-checked policy: `scripts/licence-policy.json` (Maven licences via `scripts/licence-report.py`; voice
+> assets and forbidden espeak-ng material via `scripts/check-voice-licences.py`). Not legal advice.
+
+## D. Voice and read-aloud components (voice/LICENSE_AUDIT.md has the primary-source citations)
+
+| Component | Licence | Flavours | What ships | Status |
+|---|---|---|---|---|
+| Piper base voice `en_US-hifi_tts_92-medium` (fine-tuned) | CC BY 4.0 (dataset: Hi-Fi TTS, NVIDIA Corporation) | play, free | one `.onnx` + `tokens.txt` | OK with credit (NOTICE, in-app) |
+| sherpa-onnx 2.0.3 | Apache-2.0 | play, free | `.so` (arm64) | OK; no NOTICE file upstream |
+| ONNX Runtime 1.28.2 (inside sherpa's AAR) | MIT | play, free | `libonnxruntime.so` | OK; ThirdPartyNotices TODO (1.28.2 set UNVERIFIED) |
+| g2p_en (OOV model, Kotlin port) | Apache-2.0 | play, free | 3.3 MB weights | OK |
+| CMUdict | BSD-2-style (CMU notice) | play, free | word list only (build input); fallback pack | OK; notice in NOTICE |
+| **espeak-ng-generated lexicon (data)** | **GPL-3.0-or-later (conservative treatment)** | **play, free** | `tts/src/main/assets/voice/lexicon/` | **Recorded exception, see E** |
+| espeak-ng runtime, `espeak-ng-data`, piper-phonemize, piper1-gpl | GPL-3.0-or-later | none | nothing | **Forbidden in the APK** (gate: `check-voice-licences.py`) |
+| OpenPhonemizer, MFA aligner models, Kokoro/misaki | BSD-3-Clause-Clear (BY-SA-trained) / CC BY with non-commercial corpora / Apache-2.0 | none | nothing | Not shipped (audit sections 2.5-2.7) |
+
+## E. Recorded exceptions to CONTRIBUTING.md rule 1 (third-party GPL material)
+
+### E1. espeak-ng-generated pronunciation lexicon (data only)
+
+* **Licence:** GPL-3.0-or-later (conservative treatment; arguably data derived from espeak-ng).
+* **Flavours:** `play` and `free`.
+* **Asset path:** `tts/src/main/assets/voice/lexicon/` (`lexicon.txt`, `manifest.json`, `lexicon.LICENSE`, `README.md`).
+  `lexicon.txt` is not committed yet (6.9 MB generated file; see the README there).
+* **Generator source:** `voice/tools/build_lexicon_bundle.py` and its helpers (our own GPL-3.0-or-later code).
+* **Pinned input:** espeak-ng 1.52.0.1 as bundled in `piper-tts==1.8.0` (`voice/tools/requirements.txt`); the other pinned inputs are
+  in `voice/tools/fetch_inputs.sh` and `inputs.sha256`. Expected `lexicon.txt` sha256
+  `ea67e4c1945957d962849f8d7802dfe5adbebefc898b3c2baf48f9066f9d3d59`.
+* **Decision:** the user, relayed by Jojo, 2026-11-27 (America/New_York): "I recommend using espeak if it is the preferred
+  pronunciation dictionary for both android and f Droid." Reference: `voice/LICENSE_AUDIT.md` section D; CONTRIBUTING.md rule 1.
+* **Risk note:** not covered by the GPLv3 section 7 ML Kit permission (`LICENSE`, draft), because that permission cannot release
+  espeak-ng's authors' terms. In `play`, where the app also contains proprietary ML Kit, the lexicon may be a GPL-covered input to a
+  combined work that the permission does not reach. **Risk accepted by the user, no counsel review requested** (2026-11-27, relayed
+  by Jojo: "I accept the risk, no lawyer review needed."). Mitigation: the lexicon is a swappable data asset with a CMUdict +
+  g2p_en fallback (PER 5.76 % vs 2.20 %), so the choice can be reversed without re-fine-tuning the voice.
+* **Out-of-vocabulary words:** g2p_en (Apache-2.0) in both flavours (user, 2026-11-27, relayed by Jojo: "Yes, use g2p_en for unknown
+  words in both versions."). Not OpenPhonemizer (BY-SA-trained weights), not the espeak-ng runtime (GPL code).
+* **Does not allow:** the espeak-ng runtime or code (`libespeak-ng`, `espeakbridge`, piper-phonemize), `espeak-ng-data/`, or any
+  other espeak-ng material in an APK. `scripts/check-voice-licences.py` fails on all of those.

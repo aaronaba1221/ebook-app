@@ -72,6 +72,12 @@ Check a branch before opening a pull request: `scripts/check-dco.sh origin/main.
 1. **No third-party GPL/AGPL/LGPL code in anything the `play` flavor builds.** The ML Kit permission only covers code whose
    copyright we hold; it cannot cover someone else's GPL code (MuPDF, Ghostscript, iText, DjVuLibre, espeak-ng, ...). Such code may be
    proposed for `free` only, behind a flavor source set, with an entry in `ocr/LICENSES.md` section E (or the app ledger once it exists).
+   **Recorded exception, data only:** the English pronunciation lexicon *generated* from espeak-ng data
+   (`tts/src/main/assets/voice/lexicon/`, treated as GPL-3.0-or-later data) is allowed in both flavors, by the user's decision of
+   2026-11-27 (`voice/LICENSE_AUDIT.md` section D; ledger entry in `LICENSES.md`; policy in `scripts/licence-policy.json`). It is
+   not covered by the section 7 permission and the user has accepted that risk. The ban stands for the espeak-ng runtime and code
+   (`libespeak-ng`, `espeakbridge`, piper-phonemize) and for `espeak-ng-data/` in `play` (and in `free` unless it gets its own
+   recorded entry); `scripts/check-voice-licences.py` enforces it on built APKs.
 2. Every new dependency needs a `LICENSES.md` row (licence read from the artifact's POM or LICENSE file, checked against what,
    flavor(s)) in the same pull request. Apache-2.0, MIT, BSD, MPL-2.0 are fine; GPL-2.0-only is not (incompatible with Apache-2.0 code we ship).
 3. **No Google SDKs in `free`** (no `com.google.mlkit`, `com.google.android.gms`, `com.google.firebase`,
