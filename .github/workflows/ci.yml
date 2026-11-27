@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# CI baseline (Gauge, QA). GitHub Actions syntax; Forgejo/Codeberg notes in docs/qa/ci-notes.md.
+# Every third-party action is pinned to a full commit SHA, resolved 2026-11-27 with `git ls-remote <repo> refs/tags/<tag>`:
+#   actions/checkout        v7.0.1  3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/setup-java      v6.3.0  d1374f8ac74474200d16ef8ecee22c7ae7a51880
+#   android-actions/setup-android v4.0.4 be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+#   gradle/actions          v6.4.1  8da46b539cd8fe6ab27ca75128919a18d757604c (setup-gradle, wrapper-validation)
+#   actions/upload-artifact v7.0.2  cf430e030ddbb5b0abf93d22962f4752f3646cd9
+# Toolchain mirrors README.md: JDK 21, AGP 9.5.3 (max API 37 per its release notes), compileSdk 37.0 (:ocr) + 37.2
+# (app modules), build-tools 36.0.0, NDK 27.3.13750724 (r27d), CMake 3.31.6, targetSdk 36.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Builds are not reused on hosted runners; no daemon (also matches F-Droid's buildserver gradle.properties).
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  JAVA_VERSION: "21"
+  NDK_VERSION: "27.3.13750724"
+  SDK_PACKAGES: >-
+    platform-tools
+    platforms;android-36
+    platforms;android-37.0
+    platforms;android-37.2
+    build-tools;36.0.0
+    ndk;27.3.13750724
+    cmake;3.31.6
+
+jobs:
+  wrapper:
+    name: Gradle wrapper + DCO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: DCO (every non-merge commit in the PR/push range is signed off)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "${BASE_SHA}" ] && [ "${BASE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            scripts/check-dco.sh "${BASE_SHA}..HEAD"
+          else
+            scripts/check-dco.sh HEAD
+          fi
+
+  verify:
+    name: Lint, tests, release builds, F-Droid + Play gates
+    needs: wrapper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ${{ env.SDK_PACKAGES }}
+          log-accepted-android-sdk-licenses: false
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Only main writes the cache; PRs read it (no cache poisoning from forks).
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          validate-wrappers: false # done in the wrapper job
+
+      # Dependency verification is implicit: gradle/verification-metadata.xml (verify-metadata=true) makes every
+      # resolution strict. Checked 2026-11-27: lint and androidTest assembly also pass verification (docs/qa/ci-notes.md).
+
+      # `test` covers every module. `testPlayDebugUnitTest testFreeDebugUnitTest` (README) only reaches :app and :ocr;
+      # the unflavoured modules (:core:*, :feature:*, :tts, :ui:theme) have testDebugUnitTest / test instead.
+      - name: Unit tests (all modules; AGP 9 runs debug unit tests only)
+        run: ./gradlew --stacktrace test
+
+      - name: Release builds (both flavours, R8 on, unsigned)
+        run: ./gradlew --stacktrace assemblePlayRelease assembleFreeRelease
+
+      - name: Stash unsigned release APKs (the signing-block gate below re-packages freeRelease)
+        run: |
+          mkdir -p ci-out/apk
+          cp app/build/outputs/apk/play/release/app-play-release-unsigned.apk app/build/outputs/apk/free/release/app-free-release-unsigned.apk ci-out/apk/
+
+      - name: F-Droid gate 1 - resolved classpath (gms / firebase / mlkit / io.legere / *pdfium*)
+        run: ./gradlew checkFreeClasspath
+
+      - name: F-Droid gate 2 - built free APK (dex classes + native libs)
+        run: scripts/check-free-apk.sh ci-out/apk/app-free-release-unsigned.apk
+
+      - name: 16 KB page size - zip alignment + LOAD p_align (64-bit fail, 32-bit report)
+        run: scripts/check-16kb.sh ci-out/apk/*.apk
+
+      - name: 16 KB page size - GNU_RELRO end alignment (64-bit fail, 32-bit report)
+        run: scripts/check-16kb-relro.py ci-out/apk/*.apk
+
+      # AGP adds the encrypted dependency-metadata block (0x504B4453) only when IT signs, so sign through Gradle with
+      # a throwaway key (android.injected.signing.*), never apksigner. Fails today until :app sets
+      # android { dependenciesInfo { includeInApk = false } } (Jojo, P1). fdroidserver/scanner.py rejects this block.
+      - name: F-Droid gate 3 - extra APK signing blocks on a Gradle-signed (throwaway key) free APK
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass throwaway \
+            -alias t -keyalg RSA -keysize 2048 -validity 1 -dname CN=ci-throwaway -noprompt
+          ./gradlew assembleFreeRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/throwaway.p12" \
+            -Pandroid.injected.signing.store.password=throwaway \
+            -Pandroid.injected.signing.key.alias=t -Pandroid.injected.signing.key.password=throwaway
+          scripts/check-signing-blocks.py app/build/outputs/apk/free/release/app-free-release.apk
+
+      - name: Licence report (fail on GPL-incompatible, AGPL/EPL/CC review, unknown; free also fails on Google SDKs)
+        run: |
+          mkdir -p build/licence
+          for v in free play; do
+            ./gradlew -q :app:dependencies --configuration "${v}ReleaseRuntimeClasspath" > "build/licence/deps-${v}.txt"
+            scripts/licence-report.py --variant "$v" --deps "build/licence/deps-${v}.txt" --out "build/licence/licence-${v}.tsv"
+          done
+
+      # lintRelease reaches the unflavoured library modules. Today :ocr fails (20 errors: NewApi on PdfRendererPreV /
+      # S-extension 13 and WrongConstant in TessNative) and :app has abortOnError = false. Kept non-blocking until Lens
+      # fixes or baselines :ocr and Jojo sets abortOnError = true with a lint-baseline.xml; then delete continue-on-error.
+      - name: Android lint (release variants, all modules)
+        id: lint
+        continue-on-error: true
+        run: ./gradlew --stacktrace --continue lintPlayRelease lintFreeRelease lintRelease
+
+      - name: detekt (only if configured)
+        if: hashFiles('config/detekt/detekt.yml') != ''
+        run: ./gradlew detekt
+
+      - name: APK sizes
+        if: always()
+        run: |
+          {
+            echo "| APK | bytes | MiB |"; echo "|---|---:|---:|"
+            for f in ci-out/apk/*.apk; do
+              [ -f "$f" ] || continue
+              b=$(stat -c %s "$f"); echo "| $(basename "$f") | $b | $(awk "BEGIN{printf \"%.1f\", $b/1048576}") |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-apks-unsigned
+          path: ci-out/apk/*.apk
+          retention-days: 14
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports
+          path: |
+            **/build/reports/
+            **/build/test-results/
+            build/licence/
+            app/build/outputs/mapping/
+          retention-days: 14
+          if-no-files-found: warn

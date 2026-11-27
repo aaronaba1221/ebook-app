@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Reproducible-build check for the F-Droid flavour (sketch, Gauge). F-Droid can publish the developer-signed APK only
+# if its own build from the fdroiddata recipe is byte-identical apart from the signature (Binaries: +
+# AllowedAPKSigningKeys, https://f-droid.org/docs/Reproducible_Builds/). This job builds freeRelease twice from two
+# different checkout paths (different absolute paths catch embedded build paths in native code) and compares the
+# unsigned APKs. It does not sign anything. Pins: see ci.yml header.
+name: reproducible
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  SDK_PACKAGES: >-
+    platform-tools
+    platforms;android-37.0
+    platforms;android-37.2
+    build-tools;36.0.0
+    ndk;27.3.13750724
+    cmake;3.31.6
+
+jobs:
+  rebuild-twice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          path: a
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          path: second-copy/b
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ${{ env.SDK_PACKAGES }}
+          log-accepted-android-sdk-licenses: false
+      - name: Build A (no build cache, so outputs are really rebuilt)
+        working-directory: a
+        run: ./gradlew --no-build-cache assembleFreeRelease
+      - name: Build B (different absolute path, fresh Gradle project dir)
+        working-directory: second-copy/b
+        run: ./gradlew --no-build-cache assembleFreeRelease
+      - name: Compare unsigned APKs
+        run: |
+          A=a/app/build/outputs/apk/free/release/app-free-release-unsigned.apk
+          B=second-copy/b/app/build/outputs/apk/free/release/app-free-release-unsigned.apk
+          sha256sum "$A" "$B" | tee -a "$GITHUB_STEP_SUMMARY"
+          if cmp -s "$A" "$B"; then echo "REPRODUCIBLE: byte-identical" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          echo "NOT reproducible; listing differing entries" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - "$A" "$B" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys, zipfile, hashlib
+          za, zb = zipfile.ZipFile(sys.argv[1]), zipfile.ZipFile(sys.argv[2])
+          h = lambda z, n: hashlib.sha256(z.read(n)).hexdigest()
+          na, nb = set(za.namelist()), set(zb.namelist())
+          for n in sorted(na ^ nb): print("only in one:", n)
+          for n in sorted(na & nb):
+              if h(za, n) != h(zb, n): print("differs:", n)
+          PY
+          exit 1
+      # Next step when this is green: sign A with the release key (apksigner from build-tools 34, see F-Droid docs on
+      # apksigner >= 35 and apksigcopier #105) and run `apksigcopier compare` against an F-Droid buildserver rebuild.
