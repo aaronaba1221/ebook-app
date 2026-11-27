@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import app.ebook.core.model.TextRange
+import app.ebook.feature.reader.ReadAloudText
+import app.ebook.ui.theme.HighlightSettings
+import app.ebook.ui.theme.HighlightStyle
+import app.ebook.ui.theme.PageTheme
+import app.ebook.ui.theme.ReaderPalettes
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.ebook.ui.theme.ArtThemeSpec
+import app.ebook.ui.theme.ThemePickerGrid
+
+@Composable
+fun SettingsScreen(onDisplay: () -> Unit, onNotices: () -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onBack) { Text("Back") }
+        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+        TextButton(onClick = onDisplay) { Text("Display") }
+        TextButton(onClick = onNotices) { Text("Open-source licences & credits") }
+    }
+}
+
+/**
+ * Settings > Display: Theme entry, Highlight style (Pill default / Underline / Off) and "Tint current sentence" (off).
+ * STUB: values live in MainActivity state until DataStore is added.
+ */
+@Composable
+fun DisplayScreen(
+    highlight: HighlightSettings,
+    onHighlightChange: (HighlightSettings) -> Unit,
+    onTheme: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val palette = ReaderPalettes.of(if (isSystemInDarkTheme()) PageTheme.DARK else PageTheme.LIGHT)
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onBack) { Text("Back") }
+        Text("Display", style = MaterialTheme.typography.headlineSmall)
+        TextButton(onClick = onTheme) { Text("Theme") }
+        Text("Highlight style", style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.selectableGroup()) {
+            HighlightStyle.entries.forEach { style ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .selectable(selected = highlight.style == style, role = Role.RadioButton) { onHighlightChange(highlight.copy(style = style)) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = highlight.style == style, onClick = null)
+                    Text(style.label + if (style == HighlightStyle.PILL) " (default)" else "", modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(value = highlight.tintCurrentSentence, role = Role.Switch) { onHighlightChange(highlight.copy(tintCurrentSentence = it)) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Tint current sentence", modifier = Modifier.weight(1f))
+            Switch(checked = highlight.tintCurrentSentence, onCheckedChange = null)
+        }
+        Box(Modifier.fillMaxWidth().background(Color(palette.page)).padding(12.dp)) {
+            val sample = "The quick brown fox reads aloud. Then it stops."
+            ReadAloudText(sample, sentence = TextRange(0, 32), word = TextRange(10, 15), settings = highlight, colors = palette)
+        }
+    }
+}
+
+/** Settings > Display > Theme. Appearance (Light/Dark/Auto) control is a TODO; it stays separate from the art theme. */
+@Composable
+fun ThemeScreen(themes: List<ArtThemeSpec>, selectedId: String, artEnabled: Boolean, onSelect: (String) -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onBack) { Text("Back") }
+        Text("Theme", style = MaterialTheme.typography.headlineSmall)
+        Text("Art theme", style = MaterialTheme.typography.titleMedium)
+        ThemePickerGrid(themes = themes, selectedId = selectedId, artEnabled = artEnabled, onSelect = onSelect)
+    }
+}

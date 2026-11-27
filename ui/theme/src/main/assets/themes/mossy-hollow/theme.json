@@ -1,0 +1,32 @@
+{
+ "id": "mossy-hollow",
+ "name": "Mossy Hollow",
+ "default": false,
+ "seed": "#E86BFF",
+ "neutral": [
+  "#0A0F0A",
+  "#121C12",
+  "#1E2D1B",
+  "#2F4528",
+  "#4A6637",
+  "#6F8C4C",
+  "#9FB872",
+  "#D3E2B0"
+ ],
+ "accent_ramp": [
+  "#5A1E70",
+  "#E86BFF",
+  "#F3B0FF"
+ ],
+ "void": "#000000",
+ "internal_scale": 4,
+ "files": {
+  "library_still": 9900,
+  "library_band": 2076,
+  "continue_card": 358,
+  "tile": 1702,
+  "onboarding": 7152,
+  "voices": 5710,
+  "loop": 323688
+ }
+}

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// :app -- single activity, Compose, product flavors play | free (dimension "distribution", same as :ocr).
+//   play: ML Kit (through :ocr's playImplementation) + an opt-in Crashlytics hook that is STUBBED (no Firebase dependency,
+//         no google-services.json). Enabling real Crashlytics needs (1) the user's go-ahead, (2) a Firebase project and
+//         (3) a wider GPLv3 section 7 permission: today's draft covers only the Firebase parts that ML Kit itself requires.
+//   free: no com.google.android.gms, com.google.firebase, com.google.mlkit, and no PdfiumAndroid (io.legere / *pdfium*)
+//         anywhere (F-Droid). Enforced by
+//         :app:checkFreeClasspath (below) and scripts/check-free-apk.sh.
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+val crashlyticsHook = providers.gradleProperty("crashlytics.enabled").orElse("false").get().toBoolean()
+
+android {
+    namespace = "app.ebook"
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = libs.versions.compileSdkMinor.get().toInt() }
+    }
+
+    // Same NDK as :tesseract4android (overridable the same way). Used here only to strip native debug symbols.
+    ndkVersion = providers.gradleProperty("ocr.ndk.version").orElse(libs.versions.ndk).get()
+
+    defaultConfig {
+        applicationId = "app.ebook.reader"
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
+        versionCode = 1
+        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+            // Opt-in crash reporting hook: present in play only, OFF unless built with -Pcrashlytics.enabled=true AND the
+            // user opts in at runtime. Today it is a no-op stub either way.
+            buildConfigField("boolean", "CRASH_REPORTING_AVAILABLE", crashlyticsHook.toString())
+        }
+        create("free") {
+            dimension = "distribution"
+            applicationIdSuffix = ".fdroid"
+            buildConfigField("boolean", "CRASH_REPORTING_AVAILABLE", "false")
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signing is configured by CI from secrets (Gauge's plan); a local release build is unsigned.
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        // 16 KB page sizes: keep native libraries uncompressed and page-aligned in the APK (AGP aligns them to 16 KB when
+        // not using legacy packaging). The .so files themselves are linked with flexible page sizes (:tesseract4android
+        // passes -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON). Checked by scripts/check-16kb.sh.
+        jniLibs.useLegacyPackaging = false
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions { unitTests.all { it.useJUnitPlatform() } }
+
+    lint {
+        // Lint is not part of this scaffold's gate yet (Gauge's CI adds it).
+        abortOnError = false
+    }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+}
+
+dependencies {
+    implementation(project(":core:model"))
+    implementation(project(":core:text"))
+    implementation(project(":feature:library"))
+    implementation(project(":feature:reader"))
+    implementation(project(":feature:player"))
+    implementation(project(":tts"))
+    implementation(project(":ui:theme"))
+    implementation(project(":ocr")) // flavor-aware: play -> ML Kit + Tesseract, free -> Tesseract only
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// F-Droid gate: fail if any free runtime classpath resolves a Google SDK. Positive control: the play graph must contain
+// ML Kit, otherwise the check could not detect anything. Configuration-cache compatible (graph passed as a provider).
+// ---------------------------------------------------------------------------------------------------------------------
+abstract class CheckNoGoogleSdks : DefaultTask() {
+    @get:Input abstract val forbiddenGroups: ListProperty<String>
+    /** Module-name substrings banned in free regardless of group (PDFium wrappers: play-only, steering 2026-11-27). */
+    @get:Input abstract val forbiddenNameParts: ListProperty<String>
+    @get:Input abstract val freeGraphs: MapProperty<String, ResolvedComponentResult>
+    @get:Input abstract val playControl: Property<ResolvedComponentResult>
+
+    private fun modules(root: ResolvedComponentResult): Set<String> {
+        val seen = mutableSetOf<ResolvedComponentResult>()
+        val queue = ArrayDeque(listOf(root))
+        val out = sortedSetOf<String>()
+        while (queue.isNotEmpty()) {
+            val c = queue.removeFirst()
+            if (!seen.add(c)) continue
+            c.moduleVersion?.let { out += "${it.group}:${it.name}:${it.version}" }
+            c.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { queue += it.selected }
+        }
+        return out
+    }
+
+    private fun bad(mods: Set<String>) = mods.filter { m ->
+        forbiddenGroups.get().any { g -> m.startsWith("$g:") || m.startsWith("$g.") } ||
+            forbiddenNameParts.get().any { part -> m.split(':').getOrNull(1)?.contains(part, ignoreCase = true) == true }
+    }
+
+    @TaskAction fun check() {
+        val control = bad(modules(playControl.get()))
+        if (control.none { it.startsWith("com.google.mlkit") }) {
+            throw GradleException("checkFreeClasspath: control failed, ML Kit not in playReleaseRuntimeClasspath; the check would be meaningless")
+        }
+        logger.lifecycle("ok  control: playReleaseRuntimeClasspath has ${control.size} Google SDK modules (check is sensitive)")
+        val failures = mutableListOf<String>()
+        freeGraphs.get().forEach { (name, root) ->
+            val mods = modules(root)
+            val b = bad(mods)
+            if (b.isEmpty()) logger.lifecycle("ok  $name (${mods.size} modules, none from ${forbiddenGroups.get()})")
+            else failures += "$name:\n    " + b.joinToString("\n    ")
+        }
+        if (failures.isNotEmpty()) throw GradleException("Forbidden SDKs in the free flavor (Google SDKs or PdfiumAndroid):\n" + failures.joinToString("\n"))
+    }
+}
+
+fun graph(cfg: String) = configurations.named(cfg).flatMap { it.incoming.resolutionResult.rootComponent }
+
+tasks.register<CheckNoGoogleSdks>("checkFreeClasspath") {
+    group = "verification"
+    description = "Fails if the free runtime classpath contains com.google.android.gms, com.google.firebase, com.google.mlkit, io.legere or any *pdfium* module."
+    // io.legere (PdfiumAndroid) is PLAY-ONLY (decision relayed 2026-11-27 07:37 EST): the free flavor's PDF path is
+    // PdfRenderer -> OCR (Lens, in the ocr repo).
+    forbiddenGroups.set(listOf("com.google.android.gms", "com.google.firebase", "com.google.mlkit", "io.legere"))
+    forbiddenNameParts.set(listOf("pdfium"))
+    freeGraphs.put("freeDebugRuntimeClasspath", graph("freeDebugRuntimeClasspath"))
+    freeGraphs.put("freeReleaseRuntimeClasspath", graph("freeReleaseRuntimeClasspath"))
+    playControl.set(graph("playReleaseRuntimeClasspath"))
+}
+tasks.named("check") { dependsOn("checkFreeClasspath") }

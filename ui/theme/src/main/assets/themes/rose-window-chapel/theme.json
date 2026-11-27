@@ -1,0 +1,32 @@
+{
+ "id": "rose-window-chapel",
+ "name": "Rose Window Chapel",
+ "default": false,
+ "seed": "#20E0A0",
+ "neutral": [
+  "#0C0A14",
+  "#17122A",
+  "#251D40",
+  "#3A2E5E",
+  "#56478A",
+  "#7F70B0",
+  "#B0A5D6",
+  "#E2DCF2"
+ ],
+ "accent_ramp": [
+  "#0A6E50",
+  "#20E0A0",
+  "#A0FFC8"
+ ],
+ "void": "#000000",
+ "internal_scale": 4,
+ "files": {
+  "library_still": 9310,
+  "library_band": 2574,
+  "continue_card": 690,
+  "tile": 2214,
+  "onboarding": 7896,
+  "voices": 3894,
+  "loop": 316196
+ }
+}

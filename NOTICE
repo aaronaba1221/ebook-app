@@ -1,0 +1,36 @@
+Ebook Reader (working title)
+Copyright (C) 2026 the Ebook Reader contributors (holder list to be confirmed in legal review).
+Licensed under GPL-3.0-or-later with a GPLv3 section 7 additional permission for Google ML Kit (DRAFT, needs legal
+review); see LICENSE. The in-app notices screen (Settings > Open-source licences & credits) shows this per flavor.
+
+This product includes third-party components under their own licences:
+
+Both flavors
+- Tesseract4Android 4.9.0 (Apache-2.0), built from source (git submodule ocr/third_party/Tesseract4Android), containing:
+  - Tesseract 5.5.1 (Apache-2.0)
+  - Leptonica 1.85.0 (BSD-2-Clause style Leptonica licence)
+  - libjpeg 9f: "This software is based in part on the work of the Independent JPEG Group."
+  - libpng 1.6.48 (PNG Reference Library License version 2):
+      Copyright (c) 1995-2025 The PNG Reference Library Authors.
+      Copyright (c) 2018-2025 Cosmin Truta.
+      Copyright (c) 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson.
+      Copyright (c) 1996-1997 Andreas Dilger.
+      Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+- tessdata_fast eng.traineddata (Apache-2.0)
+- AndroidX, Jetpack Compose (Apache-2.0); Kotlin, kotlinx.coroutines, kotlinx.serialization (Apache-2.0)
+- MaterialKolor material-color-utilities 6.1.0 (MIT; upstream Material Color Utilities, Apache-2.0, Google LLC)
+- Theme art (themes/<slug>/*.webp, theme.json): original work made for this project (see /workspace/ebook-app/ui/LICENSES.md)
+
+Voice model (when bundled; separate data file, NOT under the GPL)
+- Fine-tuned from the Piper en_US-hifi_tts_92-medium base checkpoint
+  (https://huggingface.co/datasets/rhasspy/piper-checkpoints), trained on reader 92 (Cori Samuel) of the Hi-Fi
+  Multi-Speaker English TTS Dataset, (c) NVIDIA Corporation, Bakhturina, Lavrukhin, Ginsburg & Zhang, Interspeech 2021
+  (https://www.openslr.org/109/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  Changes: further trained (fine-tuned) and exported to ONNX. No endorsement by the licensors is implied.
+
+Play flavor only
+- Google ML Kit Text Recognition v2, bundled (proprietary, ML Kit Terms of Service), under the section 7 permission
+- PdfiumAndroid 2.0.3 (Apache-2.0) and PDFium (BSD-3-Clause / Apache-2.0)
+
+The full Apache-2.0 NOTICE files of Tesseract, Leptonica and PDFium must ship with release builds (TODO, see
+ocr/LICENSES.md section G).

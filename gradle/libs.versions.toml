@@ -1,0 +1,130 @@
+# Root version catalog for the app. Merged 2026-11-27 (America/New_York) by Jojo from :ocr's catalog (ocr/gradle/libs.versions.toml,
+# entries copied unchanged except the compileSdk comment) plus the app's own entries below.
+# Every version carries "checked against <URL>, <date>" or UNVERIFIED. "Checked" = present in the repository metadata on that date.
+
+[versions]
+# --- build toolchain -------------------------------------------------------------------------------------------------
+# AGP 9.5.3 = newest non-alpha/beta/rc in https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/maven-metadata.xml, 2026-11-27 (9.6.0-alpha07 exists, not used)
+agp = "9.5.3"
+# Kotlin 2.4.21 = newest stable in https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/maven-metadata.xml, 2026-11-27 (2.5.0-RC2 exists, not used). AGP 9 has built-in Kotlin: do NOT apply org.jetbrains.kotlin.android.
+# The plain-JVM source set was compile-checked with kotlinc 2.4.21 (not through Gradle). Whether AGP 9.5.3's built-in Kotlin resolves to 2.4.21 is UNVERIFIED; if it pins another KGP, set kotlin = that version (the serialization plugin must equal the KGP in use).
+kotlin = "2.4.21"
+# compileSdk 37 (platform android-37.0 r2, installed on the box 2026-11-27): REQUIRED by io.legere:pdfiumandroid 2.0.3 and
+# pdfiumandroid-core 2.0.3, whose AAR metadata demands compileSdk >= 37 (AGP checkAarMetadata failed at 36). compileSdk only
+# selects the API stubs we compile against; runtime behaviour is set by targetSdk (36, below). Lens's gradle-verify.sh did
+# not run checkAarMetadata, so this did not show up there. Built with AGP 9.5.3 on the box 2026-11-27.
+compileSdk = "37"
+# Minor API level for OUR modules (:app, :ui:theme, :feature:*, :tts): Compose BOM 2026.11.01 (Compose 1.13.0) demands
+# compileSdk >= 37.1 (AGP checkAarMetadata). Platform android-37.2 r2 installed 2026-11-27. :ocr reads only the major
+# value above (Lens's build file uses an Int), which its own dependencies accept.
+compileSdkMinor = "2"
+# minSdk 26 is a PRODUCT decision (open question 2 in the report), not a technical floor: ML Kit bundled needs 23 (docs, audit 2026-11-27), PdfRenderer text APIs need API 35 / S-ext 13. UNVERIFIED as the app's choice.
+minSdk = "26"
+
+# --- Kotlin libs -----------------------------------------------------------------------------------------------------
+# checked against https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core/maven-metadata.xml (release 1.11.0, lastUpdated 2026-05-08), 2026-11-27
+coroutines = "1.11.0"
+# checked against https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json/maven-metadata.xml (release 1.13.0, lastUpdated 2026-11-11), 2026-11-27
+kotlinxSerialization = "1.13.0"
+
+# --- ML Kit ----------------------------------------------------------------------------------------------------------
+# Bundled artifacts: checked against https://dl.google.com/dl/android/maven2/com/google/mlkit/text-recognition/maven-metadata.xml (and -chinese/-devanagari/-japanese/-korean: all 16.0.1, lastUpdated 2024-08-07), 2026-11-27
+mlkitTextRecognition = "16.0.1"
+# Unbundled (Play services) artifacts: NOT USED (v1 is bundled only). Versions recorded so they are not "invented" later.
+# checked against https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-mlkit-text-recognition/maven-metadata.xml (19.0.2, lastUpdated 2026-10-26; script variants 16.0.2), 2026-11-27
+mlkitTextRecognitionPlayServices = "19.0.2"
+mlkitTextRecognitionPlayServicesScripts = "16.0.2"
+
+# --- fallback engines ------------------------------------------------------------------------------------------------
+# Built FROM SOURCE from the git submodule third_party/Tesseract4Android (tag 4.9.0 = commit 15c534717b1cb58261b58d4e4c1200c7f81f668c), module native/tesseract4android. No binary artifact is consumed (F-Droid). Version here = the upstream tag; checked against the tag via GitHub API 2026-11-27.
+tesseract4android = "4.9.0"
+# checked against https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/maven-metadata.xml (release 1.32.0, lastUpdated 2026-11-13), 2026-11-27. Not wired into :ocr yet (Paddle engine is a stub).
+onnxruntime = "1.32.0"
+# checked against https://repo1.maven.org/maven2/org/opencv/opencv/maven-metadata.xml (release 5.1.0, lastUpdated 2026-11-10), 2026-11-27. OPTIONAL, not in build.gradle.kts: only if Leptonica preprocessing proves insufficient on the corpus.
+opencv = "5.1.0"
+# STABLE 2.0.3 (2026-07-26), chosen over 3.0.4-alpha01 on 2026-11-27: PdfiumTextProbe/PdfiumText compile unchanged against it and the arm64 native libraries are byte-identical (docs/PDFIUM_VERSION_DECISION.md). Apache-2.0 POMs. AAR SHA-256 = Maven Central .sha256 (listed in that doc). On-device behaviour UNVERIFIED.
+pdfiumandroid = "2.0.3"
+
+# --- AndroidX / reader side ------------------------------------------------------------------------------------------
+# checked against https://dl.google.com/dl/android/maven2/androidx/work/work-runtime-ktx/maven-metadata.xml (2.12.0, lastUpdated 2026-09-23), 2026-11-27
+workManager = "2.12.0"
+# checked against https://repo1.maven.org/maven2/org/readium/kotlin-toolkit/readium-shared/maven-metadata.xml (3.4.0, lastUpdated 2026-09-11), 2026-11-27. Not a dependency of :ocr (locator mapping is DESIGN.md 1.6, implemented in the reader module).
+readium = "3.4.0"
+
+# --- tests -----------------------------------------------------------------------------------------------------------
+# checked against https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter/maven-metadata.xml (6.1.3 = newest non-milestone; 6.2.0-M1 exists), 2026-11-27. The JVM tests were run with junit-platform-console-standalone 6.1.3 from the same repository.
+junit = "6.1.3"
+# checked against https://dl.google.com/dl/android/maven2/androidx/test/ext/junit/maven-metadata.xml (1.3.0 newest stable; 1.4.0-alpha04 exists), 2026-11-27
+androidxTestExtJunit = "1.3.0"
+# checked against https://dl.google.com/dl/android/maven2/androidx/test/runner/maven-metadata.xml (1.7.0 newest stable), 2026-11-27
+androidxTestRunner = "1.7.0"
+# checked against https://dl.google.com/dl/android/maven2/androidx/test/core/maven-metadata.xml (1.7.0 newest stable), 2026-11-27
+androidxTestCore = "1.7.0"
+
+# --- app-side (Jojo, 2026-11-27) ----------------------------------------------------------------------------------------
+# NDK r27d = 27.3.13750724 (source.properties on the box), the same pin as Lens's :tesseract4android. :app needs it set so
+# AGP can strip native debug symbols (without it libtesseract.so shipped unstripped at ~40 MB per ABI).
+ndk = "27.3.13750724"
+# targetSdk 36 = Play target-API requirement for new apps and updates from 2026-08-31 (roadmap v0.4).
+targetSdk = "36"
+# checked against https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/maven-metadata.xml (release 2026.11.01, lastUpdated 2026-11-19), 2026-11-27
+composeBom = "2026.11.01"
+# checked against https://dl.google.com/dl/android/maven2/androidx/activity/activity-compose/maven-metadata.xml (1.13.0 newest stable; 1.14.0-alpha03 exists), 2026-11-27
+activityCompose = "1.13.0"
+# checked against https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/maven-metadata.xml (1.19.1 newest stable; 1.20.0-alpha01 exists), 2026-11-27
+coreKtx = "1.19.1"
+# checked against https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime-compose/maven-metadata.xml (2.11.1 newest stable), 2026-11-27
+lifecycle = "2.11.1"
+# MaterialKolor's Kotlin port of material-color-utilities (MIT + Apache-2.0 upstream MCU), used for TonalSpot schemes from Pixel's seeds.
+# checked against https://repo1.maven.org/maven2/com/materialkolor/material-color-utilities-android/maven-metadata.xml (release 6.1.0, lastUpdated 2026-11-26; POM: kotlin-stdlib 2.4.21), 2026-11-27
+materialColorUtilities = "6.1.0"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" } # POM HTTP 200 at 1.11.0 on Maven Central, 2026-11-27 (not used by :ocr main code; for the app)
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+
+ocr-mlkit-latin = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTextRecognition" }
+ocr-mlkit-chinese = { module = "com.google.mlkit:text-recognition-chinese", version.ref = "mlkitTextRecognition" }
+ocr-mlkit-devanagari = { module = "com.google.mlkit:text-recognition-devanagari", version.ref = "mlkitTextRecognition" }
+ocr-mlkit-japanese = { module = "com.google.mlkit:text-recognition-japanese", version.ref = "mlkitTextRecognition" }
+ocr-mlkit-korean = { module = "com.google.mlkit:text-recognition-korean", version.ref = "mlkitTextRecognition" }
+
+# androidx.annotation 1.3.0: the version Tesseract4Android 4.9.0 itself uses (no kotlin-stdlib dependency). Apache-2.0.
+androidx-annotation-legacy = { module = "androidx.annotation:annotation", version = "1.3.0" }
+ocr-onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+ocr-pdfiumandroid = { module = "io.legere:pdfiumandroid", version.ref = "pdfiumandroid" }
+
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workManager" }
+
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" } # version comes from the junit BOM below
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" } # https://repo1.maven.org/maven2/org/junit/junit-bom/6.1.3/junit-bom-6.1.3.pom HTTP 200, 2026-11-27
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
+
+
+# --- app-side --------------------------------------------------------------------------------------------------------
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
+androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
+androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+material-color-utilities = { module = "com.materialkolor:material-color-utilities", version.ref = "materialColorUtilities" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+# checked against https://repo1.maven.org/maven2/org/jetbrains/kotlin/plugin/serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin/maven-metadata.xml (2.4.21 newest stable), 2026-11-27
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+android-application = { id = "com.android.application", version.ref = "agp" }
+# Compose compiler plugin ships with Kotlin; same version as KGP. checked against https://repo1.maven.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/maven-metadata.xml (2.4.21 newest stable), 2026-11-27
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

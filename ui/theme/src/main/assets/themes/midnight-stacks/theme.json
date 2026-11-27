@@ -1,0 +1,32 @@
+{
+ "id": "midnight-stacks",
+ "name": "Midnight Stacks",
+ "default": true,
+ "seed": "#FFB02E",
+ "neutral": [
+  "#0B0E14",
+  "#151B26",
+  "#222B3A",
+  "#34415A",
+  "#4D5F7E",
+  "#7487A6",
+  "#A3B3C9",
+  "#D6DEE8"
+ ],
+ "accent_ramp": [
+  "#6B3410",
+  "#FFB02E",
+  "#FFE9A6"
+ ],
+ "void": "#000000",
+ "internal_scale": 4,
+ "files": {
+  "library_still": 10160,
+  "library_band": 3120,
+  "continue_card": 450,
+  "tile": 2516,
+  "onboarding": 8334,
+  "voices": 8070,
+  "loop": 367616
+ }
+}

@@ -1,0 +1,32 @@
+{
+ "id": "ice-crypt",
+ "name": "Ice Crypt",
+ "default": false,
+ "seed": "#FF6B3D",
+ "neutral": [
+  "#060C10",
+  "#0C1A20",
+  "#142A33",
+  "#1F3F4B",
+  "#2F5B69",
+  "#4E8494",
+  "#86B8C4",
+  "#CFEDF2"
+ ],
+ "accent_ramp": [
+  "#6E1E0C",
+  "#FF6B3D",
+  "#FFC2A6"
+ ],
+ "void": "#000000",
+ "internal_scale": 4,
+ "files": {
+  "library_still": 9288,
+  "library_band": 2110,
+  "continue_card": 266,
+  "tile": 1796,
+  "onboarding": 7290,
+  "voices": 6340,
+  "loop": 343998
+ }
+}

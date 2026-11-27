@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook
+
+import app.ebook.flavor.FlavorCrashReporter
+import app.ebook.notices.Notices
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+
+class FreeFlavorAppTest {
+    @Test fun noticesDoNotClaimProprietaryOrPdfiumComponents() {
+        val components = Notices.all.joinToString("\n") { it.component }
+        assertFalse(components.contains("ML Kit"))
+        assertFalse(components.contains("Pdfium", ignoreCase = true))
+    }
+
+    @Test fun noCrashReporting() {
+        assertFalse(BuildConfig.CRASH_REPORTING_AVAILABLE)
+        val r = FlavorCrashReporter()
+        r.setUserOptIn(true)
+        assertFalse(r.available)
+        assertEquals("free", BuildConfig.FLAVOR)
+    }
+}

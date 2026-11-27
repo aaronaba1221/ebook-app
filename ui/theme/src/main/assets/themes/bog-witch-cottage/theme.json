@@ -1,0 +1,32 @@
+{
+ "id": "bog-witch-cottage",
+ "name": "Bog Witch Cottage",
+ "default": false,
+ "seed": "#B24DFF",
+ "neutral": [
+  "#070A0A",
+  "#0E1615",
+  "#172422",
+  "#233733",
+  "#344F49",
+  "#4E6E64",
+  "#7D9C8C",
+  "#BCD3C2"
+ ],
+ "accent_ramp": [
+  "#4A2080",
+  "#B24DFF",
+  "#F3B0FF"
+ ],
+ "void": "#000000",
+ "internal_scale": 4,
+ "files": {
+  "library_still": 8720,
+  "library_band": 1702,
+  "continue_card": 522,
+  "tile": 1506,
+  "onboarding": 6562,
+  "voices": 6774,
+  "loop": 288248
+ }
+}

@@ -1,0 +1,32 @@
+{
+ "id": "alchemist-lab",
+ "name": "Alchemist's Lab",
+ "default": false,
+ "seed": "#5A9CFF",
+ "neutral": [
+  "#0F0B08",
+  "#1D150F",
+  "#2E2218",
+  "#453325",
+  "#634A35",
+  "#8A6A4C",
+  "#B89A76",
+  "#E6D5B8"
+ ],
+ "accent_ramp": [
+  "#12306E",
+  "#5A9CFF",
+  "#C6DCFF"
+ ],
+ "void": "#000000",
+ "internal_scale": 4,
+ "files": {
+  "library_still": 8956,
+  "library_band": 2192,
+  "continue_card": 456,
+  "tile": 1858,
+  "onboarding": 7874,
+  "voices": 5254,
+  "loop": 324326
+ }
+}
