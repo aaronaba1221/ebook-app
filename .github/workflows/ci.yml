@@ -114,8 +114,9 @@ jobs:
         run: scripts/check-16kb-relro.py ci-out/apk/*.apk
 
       # AGP adds the encrypted dependency-metadata block (0x504B4453) only when IT signs, so sign through Gradle with
-      # a throwaway key (android.injected.signing.*), never apksigner. Fails today until :app sets
-      # android { dependenciesInfo { includeInApk = false } } (Jojo, P1). fdroidserver/scanner.py rejects this block.
+      # a throwaway key (android.injected.signing.*), never apksigner. :app sets
+      # android { dependenciesInfo { includeInApk = false; includeInBundle = false } } since 2026-11-27 (Gauge P1), so this
+      # passes; it guards against regressions. fdroidserver/scanner.py rejects this block.
       - name: F-Droid gate 3 - extra APK signing blocks on a Gradle-signed (throwaway key) free APK
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass throwaway \

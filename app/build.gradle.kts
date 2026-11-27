@@ -63,6 +63,14 @@ android {
         buildConfig = true
     }
 
+    // F-Droid: AGP otherwise adds an encrypted dependency-metadata block (0x504B4453) to the APK Signing Block when it
+    // signs, which fdroidserver's scanner rejects (Gauge P1, 2026-11-27). Off for the AAB too, so Play and F-Droid
+    // builds carry the same metadata (Play Console's SDK dependency insights are given up).
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging {
         // 16 KB page sizes: keep native libraries uncompressed and page-aligned in the APK (AGP aligns them to 16 KB when
         // not using legacy packaging). The .so files themselves are linked with flexible page sizes (:tesseract4android
@@ -166,7 +174,10 @@ tasks.register<CheckNoGoogleSdks>("checkFreeClasspath") {
     description = "Fails if the free runtime classpath contains com.google.android.gms, com.google.firebase, com.google.mlkit, io.legere or any *pdfium* module."
     // io.legere (PdfiumAndroid) is PLAY-ONLY (decision relayed 2026-11-27 07:37 EST): the free flavor's PDF path is
     // PdfRenderer -> OCR (Lens, in the ocr repo).
-    forbiddenGroups.set(listOf("com.google.android.gms", "com.google.firebase", "com.google.mlkit", "io.legere"))
+    // datatransport and odml: ML Kit's transitive Google runtime (Gauge P3), banned like the SDKs that pull them in.
+    forbiddenGroups.set(
+        listOf("com.google.android.gms", "com.google.firebase", "com.google.mlkit", "com.google.android.datatransport", "com.google.android.odml", "io.legere"),
+    )
     forbiddenNameParts.set(listOf("pdfium"))
     freeGraphs.put("freeDebugRuntimeClasspath", graph("freeDebugRuntimeClasspath"))
     freeGraphs.put("freeReleaseRuntimeClasspath", graph("freeReleaseRuntimeClasspath"))

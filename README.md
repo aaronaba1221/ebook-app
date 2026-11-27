@@ -27,15 +27,34 @@ GPL-3.0-or-later (+ draft GPLv3 section 7 permission for ML Kit, see `LICENSE`).
 Gradle 9.9.2 (wrapper) / AGP 9.5.3 (built-in Kotlin) / Kotlin 2.4.21 / JDK 21 (OpenJDK 21.0.13) / NDK r27d 27.3.13750724 /
 CMake 3.31.6 / compileSdk 37 (37.2 for our modules; see gradle/libs.versions.toml for why) / targetSdk 36 / minSdk 26.
 
+## Repository layout for publishing
+
+The `ocr` submodule URL is **relative** (`../ocr` in `.gitmodules`): the ocr repository must be published **next to**
+this repository on the same host and under the same owner (e.g. `https://codeberg.org/<owner>/app` and
+`https://codeberg.org/<owner>/ocr`), and keep the name `ocr`. Otherwise `git submodule update --init` fails. ocr's own
+nested submodule (`third_party/Tesseract4Android`) uses an absolute GitHub URL and is unaffected.
+
 ## Build
 
     git submodule update --init --recursive
-    ./gradlew assemblePlayDebug assembleFreeDebug testPlayDebugUnitTest testFreeDebugUnitTest
-    ./gradlew checkFreeClasspath        # F-Droid gate on the resolved graph (gms, firebase, mlkit, io.legere, *pdfium*)
+    ./gradlew test                      # every module's JVM unit tests, both flavors (228 tests on 2026-11-27)
+    ./gradlew assemblePlayDebug assembleFreeDebug assemblePlayRelease assembleFreeRelease
+    ./gradlew checkFreeClasspath        # F-Droid gate on the resolved graph (gms, firebase, mlkit, datatransport, odml, io.legere, *pdfium*)
     scripts/check-free-apk.sh           # same gate on the built free APK (dex classes + native libs)
     scripts/check-16kb.sh               # 16 KB page-size alignment (zip + ELF LOAD segments, 64-bit ABIs)
     scripts/check-dco.sh                # every commit signed off
 
 Dev shortcut: `-Pocr.abis=arm64-v8a` builds Tesseract for one ABI only.
-Dependency verification: `gradle/verification-metadata.xml` (sha256). After changing dependencies:
-`./gradlew --write-verification-metadata sha256 assemblePlayDebug assembleFreeDebug testPlayDebugUnitTest testFreeDebugUnitTest checkFreeClasspath`.
+Gradle wrapper: `distributionSha256Sum` is pinned in `gradle/wrapper/gradle-wrapper.properties` (matches
+`https://services.gradle.org/distributions/gradle-9.9.2-bin.zip.sha256`, checked 2026-11-27).
+
+Dependency verification: `gradle/verification-metadata.xml` (sha256, 507 components). It covers the debug and release
+builds, unit tests, Android lint (`com.android.tools.lint:*`) and androidTest APK assembly (verified by Gauge,
+2026-11-27, `docs/qa/ci-notes.md`). Not covered yet: `connectedAndroidTest` on a device and tools not yet added. Regenerate
+whenever dependencies change or Robolectric, Roborazzi, Kover, detekt or Macrobenchmark are added:
+`./gradlew --write-verification-metadata sha256 test assemblePlayDebug assembleFreeDebug assemblePlayRelease assembleFreeRelease checkFreeClasspath lintPlayRelease lintFreeRelease`.
+
+F-Droid: `dependenciesInfo` is off in `:app` (APK and AAB), so AGP adds no 0x504B4453 dependency-metadata signing block;
+CI checks a Gradle-signed free APK with `scripts/check-signing-blocks.py`.
+
+Design decisions: `docs/adr/`.

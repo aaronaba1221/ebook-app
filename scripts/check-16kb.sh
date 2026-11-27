@@ -5,10 +5,10 @@
 # (Play's 16 KB requirement applies to 64-bit devices).
 # Usage: scripts/check-16kb.sh [apk ...]   (default: app/build/outputs/apk/*/*/*.apk)
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 SDK="${ANDROID_SDK_ROOT:-/workspace/android-sdk}"
-BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
-READELF=$(ls "$SDK"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf | sort -V | tail -1)
+BT=$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+READELF=$(find "$SDK/ndk" -path "*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" | sort -V | tail -1)
 apks=("$@"); [[ ${#apks[@]} -eq 0 ]] && apks=(app/build/outputs/apk/*/*/*.apk)
 fail=0
 for apk in "${apks[@]}"; do
@@ -18,7 +18,6 @@ for apk in "${apks[@]}"; do
   for so in "$tmp"/lib/*/*.so; do
     [[ -f "$so" ]] || continue
     abi=$(basename "$(dirname "$so")")
-    min=$("$READELF" -lW "$so" | awk '$1=="LOAD"{print $NF}' | sort -u | head -1)
     bad=$("$READELF" -lW "$so" | awk '$1=="LOAD"{print $NF}' | while read -r a; do (( a < 0x4000 )) && echo "$a"; done | head -1)
     if [[ -n "$bad" ]]; then
       if [[ "$abi" == arm64-v8a || "$abi" == x86_64 ]]; then echo "FAIL: $abi/$(basename "$so") LOAD align $bad"; fail=1
