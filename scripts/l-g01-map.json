@@ -21,6 +21,10 @@
       "kind": "first_party"
     },
     {
+      "component": "Launcher icon (Read by Firelight)",
+      "kind": "first_party"
+    },
+    {
       "component": "GPLv3 section 7 additional permission for Google ML Kit",
       "kind": "first_party",
       "variant": "play"

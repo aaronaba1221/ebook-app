@@ -79,6 +79,12 @@ object Notices {
                 "loops at 12 fps). Midnight Stacks (amber #FFB02E) is the default. See ui/LICENSES.md.",
         ),
         Notice(
+            "Launcher icon (Read by Firelight)",
+            "GPL-3.0-or-later",
+            "Original launcher art, 'Read by Firelight' (Midnight Stacks). The adaptive icon " +
+                "ships in both flavours; the Play store 512 px asset is not packaged in the APK.",
+        ),
+        Notice(
             "AndroidX, Jetpack Compose, Kotlin, kotlinx",
             "Apache-2.0",
             "Copyright The Android Open Source Project / JetBrains s.r.o. This entry also covers " +

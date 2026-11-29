@@ -200,3 +200,6 @@ Apache-2.0 NOTICE files and packaged licence texts (checked 2026-11-29 against t
 
 Art themes
 The six bundled painterly-splat art themes (Midnight Stacks, Mossy Hollow, Ice Crypt, Rose Window Chapel, Bog Witch Cottage, and Alchemist's Lab) are original works of this project, licensed under GPL-3.0-or-later. See ui/LICENSES.md.
+
+Launcher icon
+The launcher icon, "Read by Firelight" (Midnight Stacks), is original art of this project, licensed under GPL-3.0-or-later. The adaptive icon ships in both flavours; the Play store 512 px asset is not packaged in the APK.
