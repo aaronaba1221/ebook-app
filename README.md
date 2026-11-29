@@ -21,7 +21,7 @@ GPL-3.0-or-later (+ GPLv3 section 7 permission for ML Kit, see `LICENSE` and `oc
                          Kokoro (stub), System TextToSpeech (onRangeStart)
     :ui:theme            Pixel's 6 art themes (assets/themes/<slug>), TonalSpot M3 schemes, theme picker grid
     :ocr                 git submodule ./ocr (Lens's repo), flavors play|free
-    :tesseract4android   ocr/native/tesseract4android, builds the nested submodule from source with the NDK
+    :tesseract4android   ocr/native/tesseract4android, builds the vendored Tesseract4Android tree from source with the NDK
 
 ## Toolchain (verified on the box, 2026-11-27)
 
@@ -32,12 +32,12 @@ CMake 3.31.6 / compileSdk 37 (37.2 for our modules; see gradle/libs.versions.tom
 
 The `ocr` submodule URL is **relative** (`../ocr.git` in `.gitmodules`): the ocr repository must be published **next to**
 this repository on the same host and under the same owner (e.g. `https://github.com/<owner>/app` and
-`https://github.com/<owner>/ocr`), and keep the name `ocr`. Otherwise `git submodule update --init` fails. ocr's own
-nested submodule (`third_party/Tesseract4Android`) uses an absolute GitHub URL and is unaffected.
+`https://github.com/<owner>/ocr`), and keep the name `ocr`. Otherwise `git submodule update --init` fails.
+Tesseract4Android is vendored and pruned inside the ocr repo (no nested submodule).
 
 ## Build
 
-    git submodule update --init --recursive
+    git submodule update --init
     ./gradlew test                      # every module's JVM unit tests, both flavors (228 tests on 2026-11-27)
     ./gradlew assemblePlayDebug assembleFreeDebug assemblePlayRelease assembleFreeRelease
     ./gradlew checkFreeClasspath        # F-Droid gate on the resolved graph (gms, firebase, mlkit, datatransport, odml, io.legere, *pdfium*)

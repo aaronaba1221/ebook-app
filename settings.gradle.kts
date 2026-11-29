@@ -27,9 +27,9 @@ include(":feature:player")
 include(":tts")
 include(":ui:theme")
 
-// Lens's OCR, brought in unchanged as the git submodule ./ocr (its own repo, with the nested submodule
-// third_party/Tesseract4Android pinned to 4.9.0). Wiring copied from ocr/settings-snippet.gradle.kts.
-// After cloning:  git submodule update --init --recursive
+// Lens's OCR, brought in unchanged as the git submodule ./ocr (its own repo).
+// Tesseract4Android is vendored and pruned in that tree (no nested submodule). Wiring copied from
+// ocr/settings-snippet.gradle.kts. After cloning:  git submodule update --init
 include(":ocr")
 project(":ocr").projectDir = file("ocr")
 include(":tesseract4android")

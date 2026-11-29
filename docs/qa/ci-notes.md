@@ -59,7 +59,11 @@ unit tests only.
 | Licence | pass: free 108 ok; play 149 = 138 ok + 11 play-only §7 |
 | Lint | **0 errors in all 10 reports** (`:ocr` play: 1 UseKtx warning). CI step now blocking. |
 | Reproducible | **byte-identical** across two normal clones at different paths (e37c74c). A git *worktree* checkout differs only in `META-INF/version-control-info.textproto` (AGP cannot read a worktree `.git` file: `NO_VALID_GIT_FOUND`). |
-| `fdroid build` (local, fdroidserver 2.4.6, not the buildserver VM) | success at e37c74c; output byte-identical to a plain Gradle build from another clone. Source scan needs `rm:` of 3 leptonica fuzzing zips. |
+| `fdroid build` (local, fdroidserver 2.4.6, not the buildserver VM) | success at e37c74c; output byte-identical to a plain Gradle build from another clone. Source scan needed `rm:` of 3 leptonica fuzzing zips (historical; see the 2026-11-29 note below). |
+
+**Update 2026-11-29 (Jojo).** ocr `b0ecbed` vendors a pruned Tesseract4Android tree (no nested submodule) and
+removes the three Leptonica OSS-Fuzz seed-corpus ZIPs that forced the F-Droid `rm:` / scanignore lines. CI checkouts
+now use `submodules: true` (the app's `ocr` submodule only). The F-Droid recipe drops those `rm:` lines.
 
 ## 3. Things CI needs that the box hides
 
@@ -113,8 +117,6 @@ Builds:
     commit: <tag>
     subdir: app
     submodules: true
-    rm:
-      - ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/leptonica/src/prog/fuzzing/*.zip
     sudo:
       - sdkmanager 'platforms;android-37.0' 'platforms;android-37.2' 'cmake;3.31.6'
     gradle:

@@ -63,7 +63,7 @@ Check a branch before opening a pull request: `scripts/check-dco.sh origin/main.
 
 ## Build and checks before a pull request
 
-    git submodule update --init --recursive
+    git submodule update --init
     ./gradlew assemblePlayDebug assembleFreeDebug testPlayDebugUnitTest testFreeDebugUnitTest checkFreeClasspath
     scripts/check-free-apk.sh && scripts/check-16kb.sh
     scripts/check-dco.sh
