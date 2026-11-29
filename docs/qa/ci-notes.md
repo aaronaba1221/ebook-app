@@ -1,4 +1,7 @@
-# CI notes (Gauge, QA) — branch `qa/ci-baseline`
+# CI notes (Gauge, QA) — branches `qa/ci-baseline` (merged as af587cb), `qa/voice-licence-gate`
+
+**2026-11-29 update:** re-verified on main 20e501b (ocr afb2d92); see section 2a. New on `qa/voice-licence-gate`: voice
+licence gate steps, blocking lint (+ `scripts/check-lint-results.py`), draft `.github/workflows/release.yml`.
 
 Written 2026-11-27 (US Eastern). Every result below was run on the shared box in a separate worktree
 (`/workspace/ebook-app/app-qa`, fresh `git submodule update --init --recursive`), with `--no-daemon`. Logs:
@@ -12,6 +15,9 @@ Written 2026-11-27 (US Eastern). Every result below was run on the shared box in
 | `.github/workflows/reproducible.yml` | Weekly/manual: builds `freeRelease` twice from two absolute paths without the build cache and compares the unsigned APKs. |
 | `scripts/licence-report.py` + `scripts/licence-policy.json` | Stdlib-only licence gate from `:app:dependencies` + POMs in the Gradle cache. Fails on deny-listed, unknown, and review-listed (AGPL/EPL/CC) licences; free also fails on Google SDK / io.legere groups. Proprietary Google SDKs pass only for `play` (GPLv3 §7 permission in LICENSE). |
 | `scripts/check-16kb-relro.py` | GNU_RELRO end-alignment rule from developer.android.com/guide/practices/page-sizes, which `check-16kb.sh` does not check. 64-bit fails, 32-bit reports. |
+| `.github/workflows/release.yml` | **DRAFT.** Tag `v*.*.*` / manual, protected `release` environment: tests, blocking lint, classpath gate, decode upload keystore, signed play AAB + APK (+ optional signed free APK), shred keystore, signature + fingerprint check, voice / F-Droid / 16 KB / signing-block / licence gates, SHA256SUMS, artifacts; Play upload step commented out. Needs Jojo's env-only signingConfig patch (`qa/patches/0001-app-upload-signing-from-env.patch`, outside the repo). |
+| `scripts/check-lint-results.py` | Fails on any Error/Fatal in `**/build/reports/lint-results-*.xml`, because `:app` keeps `lint { abortOnError = false }`. |
+| `scripts/check-voice-licences.py` (Echo/Jojo) | Voice-stack licence gate; CI runs `--self-test`, `--tree .`, `--variant play` and `--variant free` on the release APKs. |
 | `scripts/check-signing-blocks.py` | Fails if a signed APK carries signing-block IDs that `fdroidserver/scanner.py` rejects (0x504B4453 dependency metadata, Frosting, Meituan). |
 
 Action pins (resolved with `git ls-remote … refs/tags/<tag>` on 2026-11-27): checkout v7.0.1 `3d3c42e5…`, setup-java
@@ -41,6 +47,20 @@ Why the CI step for tests is `./gradlew test`: README's `testPlayDebugUnitTest t
 `:ocr` (207 tests); the unflavoured modules (`:core:*`, `:tts`, `:ui:theme`, `:feature:reader`) add 21 more. AGP 9 runs debug
 unit tests only.
 
+## 2a. Re-verification 2026-11-29 (main 20e501b, ocr afb2d92; cold, `--no-daemon --no-build-cache`)
+
+| Step | Result |
+|---|---|
+| Unit tests | pass, **240** tests, 0 failures (app 12, ocr 207, ui/theme 9, tts 3, feature/reader 3, core/model 3, core/text 3) |
+| 4 assembles + checkFreeClasspath + lint (one run) | pass, 7 m 01 s wall |
+| Voice gate | self-test 10/10 PASS; `--tree .` ok; play APK 409 files ok; free APK 150 files ok |
+| F-Droid gate 2 / 16 KB / RELRO | pass (play control fails gate 2 as it should) |
+| F-Droid gate 3 | **pass** (v2 + verity padding only); `fdroid scanner` 2.4.6 on the signed APK: no problems |
+| Licence | pass: free 108 ok; play 149 = 138 ok + 11 play-only §7 |
+| Lint | **0 errors in all 10 reports** (`:ocr` play: 1 UseKtx warning). CI step now blocking. |
+| Reproducible | **byte-identical** across two normal clones at different paths (e37c74c). A git *worktree* checkout differs only in `META-INF/version-control-info.textproto` (AGP cannot read a worktree `.git` file: `NO_VALID_GIT_FOUND`). |
+| `fdroid build` (local, fdroidserver 2.4.6, not the buildserver VM) | success at e37c74c; output byte-identical to a plain Gradle build from another clone. Source scan needs `rm:` of 3 leptonica fuzzing zips. |
+
 ## 3. Things CI needs that the box hides
 
 - SDK packages: `platforms;android-36`, `android-37.0` (`:ocr` uses the Int API), `android-37.2` (app modules), `build-tools;36.0.0`,
@@ -68,8 +88,8 @@ Also add `distributionSha256Sum=971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473ea
   when that file exists. Version: UNVERIFIED, look up the newest release that supports Kotlin 2.4 before pinning.
 - ktlint via detekt's formatting rules or the ktlint Gradle plugin (pick one).
 - Kover (Apache-2.0, JetBrains) for coverage on JVM + Android unit tests; thresholds in qa/unit-robolectric-strategy.md.
-- `lint { abortOnError = true; baseline = file("lint-baseline.xml") }` in `:app` and `:ocr`.
-- `dependenciesInfo { includeInApk = false; includeInBundle = true }` (F-Droid gate 3).
+- `lint { abortOnError = true }` in `:app` (no baseline needed today: 0 errors). Until then `check-lint-results.py` covers it.
+- ~~`dependenciesInfo`~~ done in 3f9869f. ~~Native build-id~~ fixed via ocr bumps (native `.so` identical 2026-11-29). Was:
 - Native reproducibility: `-Wl,--build-id=none` (or a content-only build-id) and `-ffile-prefix-map=${rootDir}=.` for the
   `:tesseract4android` CMake build (F-Droid Reproducible Builds page, "NDK build-id" / "embedded build paths").
 
@@ -93,6 +113,8 @@ Builds:
     commit: <tag>
     subdir: app
     submodules: true
+    rm:
+      - ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/leptonica/src/prog/fuzzing/*.zip
     sudo:
       - sdkmanager 'platforms;android-37.0' 'platforms;android-37.2' 'cmake;3.31.6'
     gradle:
@@ -102,4 +124,4 @@ Builds:
 
 `gradle: [free]` builds the free flavour only. `ndk: r27d` is installed by fdroidserver's `auto_install_ndk` through its
 `sdkmanager`; platforms 37.x: AGP can also auto-install them (the buildserver grants Gradle write access to `platforms/`). The
-recipe has not been tried with `fdroid build`; do that locally with the fdroidserver buildserver image before submitting.
+recipe (with `rm:`) was built locally with fdroidserver 2.4.6 on 2026-11-29 (not in the buildserver VM; `sudo:` not exercised); run it in the buildserver image before submitting.
