@@ -34,7 +34,7 @@ fun interface PlayheadSource {
 /**
  * Polls [PlayheadSource] every [pollInterval] (default 50 ms, DESIGN.md §9 / Q12) and emits a
  * [WordHighlight] only when the current word (utterance, sentence index, and range) changes.
- * [refresh] samples immediately so a seek does not wait for the next tick. While paused, the last
+ * The first sample is taken on construction so the opening word is not delayed by a tick. [refresh] also samples immediately so a seek does not wait for the next tick. While paused, the last
  * highlight is held and playhead movement is ignored. A null snapshot (stopped) clears [current].
  *
  * Tests should launch the clock on `backgroundScope` and use `advanceTimeBy` from
@@ -51,6 +51,11 @@ class PollingWordHighlightClock(
     private var lastKey: WordKey? = null
     private var hasEmitted = false
     private val job: Job = scope.launch { loop() }
+
+    init {
+        // First highlight immediately, not after the first [pollInterval] tick (Jojo review).
+        sample()
+    }
 
     override val current: StateFlow<WordHighlight?> = _current.asStateFlow()
     override val highlights: Flow<WordHighlight> = _highlights.asSharedFlow()

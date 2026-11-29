@@ -36,6 +36,15 @@ class PollingWordHighlightClockTest {
         timing = timing,
     )
 
+    @Test fun emitsFirstHighlightImmediatelyWithoutWaitingForPollInterval() = runTest {
+        val source = MutablePlayhead(snap(0))
+        val clock = PollingWordHighlightClock(source, backgroundScope, pollInterval = 50.milliseconds)
+        // No advanceTimeBy: construction samples immediately.
+        assertEquals(timing.words[0].range, clock.current.value?.word)
+        assertEquals(0L, clock.current.value?.atFrame)
+        clock.close()
+    }
+
     @Test fun emitsOnWordChangeEveryFiftyMsAndIgnoresSameWordTicks() = runTest {
         val source = MutablePlayhead(snap(0))
         val clock = PollingWordHighlightClock(source, backgroundScope, pollInterval = 50.milliseconds)
@@ -43,26 +52,22 @@ class PollingWordHighlightClockTest {
         val collect = backgroundScope.launch { clock.highlights.collect { emitted += it.word } }
 
         runCurrent()
-        assertNull(clock.current.value) // first sample is after the first delay
-
-        advanceTimeBy(50)
-        runCurrent()
         assertEquals(timing.words[0].range, clock.current.value?.word)
         assertEquals(0L, clock.current.value?.atFrame)
 
         source.value = snap(20) // still word 0
         advanceTimeBy(50)
         runCurrent()
-        assertEquals(1, emitted.size)
+        assertEquals(0, emitted.size) // same word as the (already-emitted) first highlight
 
         source.value = snap(50) // word 1
         advanceTimeBy(49)
         runCurrent()
-        assertEquals(1, emitted.size)
+        assertEquals(0, emitted.size)
         advanceTimeBy(1)
         runCurrent()
         assertEquals(timing.words[1].range, clock.current.value?.word)
-        assertEquals(2, emitted.size)
+        assertEquals(1, emitted.size)
         collect.cancel()
         clock.close()
     }
@@ -70,8 +75,6 @@ class PollingWordHighlightClockTest {
     @Test fun pauseFreezesHighlightEvenIfPlayheadMoves() = runTest {
         val source = MutablePlayhead(snap(0))
         val clock = PollingWordHighlightClock(source, backgroundScope, pollInterval = 50.milliseconds)
-        advanceTimeBy(50)
-        runCurrent()
         assertEquals(timing.words[0].range, clock.current.value?.word)
 
         source.value = snap(50, playing = false)
@@ -84,8 +87,6 @@ class PollingWordHighlightClockTest {
     @Test fun refreshEmitsImmediatelyOnSeekToANewWord() = runTest {
         val source = MutablePlayhead(snap(0))
         val clock = PollingWordHighlightClock(source, backgroundScope, pollInterval = 50.milliseconds)
-        advanceTimeBy(50)
-        runCurrent()
         assertEquals(timing.words[0].range, clock.current.value?.word)
 
         source.value = snap(50)
@@ -97,8 +98,7 @@ class PollingWordHighlightClockTest {
     @Test fun stoppedPlayheadClearsCurrent() = runTest {
         val source = MutablePlayhead(snap(0))
         val clock = PollingWordHighlightClock(source, backgroundScope, pollInterval = 50.milliseconds)
-        advanceTimeBy(50)
-        runCurrent()
+        assertEquals(timing.words[0].range, clock.current.value?.word)
         source.value = null
         clock.refresh()
         assertNull(clock.current.value)

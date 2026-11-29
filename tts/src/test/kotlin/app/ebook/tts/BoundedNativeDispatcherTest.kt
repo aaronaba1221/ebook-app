@@ -7,6 +7,10 @@ import app.ebook.tts.playback.BoundedNativeDispatcher
 import app.ebook.tts.playback.NativeCallOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -101,4 +105,107 @@ class BoundedNativeDispatcherTest {
         }
         releaseHung.countDown()
     }
+
+    @Test fun cancelledWaiterAbandonsWorkerTheSameAsATimeout() = runBlocking {
+        BoundedNativeDispatcher().use { dispatcher ->
+            val started = CountDownLatch(1)
+            val releaseHung = CountDownLatch(1)
+            val job = launch(Dispatchers.Default) {
+                dispatcher.run(5_000.milliseconds) {
+                    started.countDown()
+                    releaseHung.await()
+                    "never"
+                }
+            }
+            assertTrue(started.await(1, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+            assertEquals(1, dispatcher.abandonedWorkerCount)
+
+            val second = dispatcher.run(200.milliseconds) { "next" }
+            assertTrue(second is NativeCallOutcome.Ok, "was $second")
+            assertEquals("next", (second as NativeCallOutcome.Ok).value)
+            releaseHung.countDown()
+        }
+    }
+
+    @Test fun closeDoesNotCloseAnInjectedDispatcher() = runBlocking {
+        BoundedNativeDispatcher().use { dispatcher ->
+            val factory = {
+                object : SpeechEngine {
+                    override val id = "fake"
+                    override val displayName = "fake"
+                    override val isSyntheticVoice = true
+                    override val producesPcm = true
+                    override suspend fun isAvailable() = true
+                    override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                        emit(SpeechEvent.Done(request.utteranceId))
+                    }
+                    override fun close() = Unit
+                }
+            }
+            val engine = TimedSpeechEngine(factory, dispatcher, timeout = 200.milliseconds)
+            assertFalse(engine.ownsDispatcher)
+            engine.close()
+            val outcome = dispatcher.run(200.milliseconds) { "still-open" }
+            assertTrue(outcome is NativeCallOutcome.Ok, "was $outcome")
+            assertEquals("still-open", (outcome as NativeCallOutcome.Ok).value)
+        }
+    }
+
+    @Test fun closeShutsDownAnOwnedDispatcher() = runBlocking {
+        val factory = {
+            object : SpeechEngine {
+                override val id = "fake"
+                override val displayName = "fake"
+                override val isSyntheticVoice = true
+                override val producesPcm = true
+                override suspend fun isAvailable() = true
+                override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                    emit(SpeechEvent.Done(request.utteranceId))
+                }
+                override fun close() = Unit
+            }
+        }
+        val engine = TimedSpeechEngine(factory, timeout = 200.milliseconds)
+        assertTrue(engine.ownsDispatcher)
+        engine.close()
+        val events = engine.speak(SpeechRequest("after-close", "x")).toList()
+        assertEquals(1, events.size)
+        assertTrue(events[0] is SpeechEvent.Failed, "was $events")
+    }
+
+    @Test fun isAvailableIsBoundByTimeoutAndReturnsFalse() = runBlocking {
+        val entered = CountDownLatch(1)
+        val releaseHung = CountDownLatch(1)
+        val created = AtomicInteger(0)
+        val factory = {
+            created.incrementAndGet()
+            object : SpeechEngine {
+                override val id = "fake"
+                override val displayName = "fake"
+                override val isSyntheticVoice = true
+                override val producesPcm = true
+                override suspend fun isAvailable(): Boolean {
+                    entered.countDown()
+                    releaseHung.await()
+                    return true
+                }
+                override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                    emit(SpeechEvent.Done(request.utteranceId))
+                }
+                override fun close() = Unit
+            }
+        }
+        BoundedNativeDispatcher().use { dispatcher ->
+            TimedSpeechEngine(factory, dispatcher, timeout = 80.milliseconds).use { engine ->
+                val firstCreated = created.get()
+                val available = engine.isAvailable()
+                assertFalse(available)
+                assertTrue(entered.await(1, TimeUnit.SECONDS))
+                assertNotEquals(firstCreated, created.get(), "hung isAvailable should recreate the inner engine")
+            }
+        }
+        releaseHung.countDown()
+    }
+
 }

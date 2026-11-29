@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.tts.playback
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Callable
@@ -87,7 +88,13 @@ class BoundedNativeDispatcher(
         } catch (e: ExecutionException) {
             NativeCallOutcome.Failed(e.cause ?: e)
         } catch (e: InterruptedException) {
+            // A cancelled waiter must abandon the worker the same way a timeout does:
+            // the JNI call cannot be interrupted, so this thread is given up.
             Thread.currentThread().interrupt()
+            abandonAndReplace(exec)
+            throw e
+        } catch (e: CancellationException) {
+            abandonAndReplace(exec)
             throw e
         }
     }
