@@ -4,7 +4,6 @@ package app.ebook.tts.service
 
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
-import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeechService
 
 /**
@@ -26,18 +25,23 @@ import android.speech.tts.TextToSpeechService
  * - Call [SynthesisCallback.rangeStart] with phoneme-weighted frame markers so clients receive
  *   [android.speech.tts.UtteranceProgressListener.onRangeStart] (API 26+, our minSdk).
  *
- * Prep behaviour: every language request is "not supported" and synthesis reports
- * [TextToSpeech.ERROR_NOT_INSTALLED_YET] until the trained voice passes the eval gates and the
- * user has opted in. The component is declared in the manifest but this gating keeps the voice
- * off the system engine list until that decision is made.
+ * Until the user decides Q1, this service **outright rejects** synthesis and stays off the
+ * system TTS engine list:
+ * - [onIsLanguageAvailable] and [onLoadLanguage] return [android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED].
+ * - [onSynthesizeText] calls [ClonedVoiceTtsRejection.reject]: [SynthesisCallback.error] and
+ *   then [SynthesisCallback.done], and never calls [SynthesisCallback.start] or
+ *   [SynthesisCallback.audioAvailable].
+ * - The component is declared `android:exported="true"` (required for the framework to bind
+ *   after a future opt-in) and `android:enabled="false"` so it is excluded from engine
+ *   discovery. See [ClonedVoiceTtsComponent] for the official-doc citations. The unused
+ *   [ClonedVoiceTtsComponent] helper can flip that later; it is not called from here.
  */
 class ClonedVoiceTtsService : TextToSpeechService() {
 
     @Volatile private var stopRequested = false
 
     override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int {
-        // Opt-in + model-ready gate lands in the full build. Until then, stay off the system list.
-        return TextToSpeech.LANG_NOT_SUPPORTED
+        return ClonedVoiceTtsRejection.languageResult
     }
 
     override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int =
@@ -52,9 +56,7 @@ class ClonedVoiceTtsService : TextToSpeechService() {
     override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
         if (callback == null) return
         stopRequested = false
-        // SynthesisCallback.error + done must both be called; done() is required even after error.
-        callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
-        callback.done()
+        ClonedVoiceTtsRejection.reject(callback)
     }
 
     override fun onStop() {

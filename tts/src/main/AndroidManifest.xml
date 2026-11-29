@@ -8,14 +8,27 @@
     </queries>
 
     <!--
-      System TTS engine entry. exported=true is required for the framework and other apps to bind.
-      The stub currently returns LANG_NOT_SUPPORTED until the user opts in and the voice is ready
-      (docs/read-aloud/DESIGN.md open question).
+      System TTS engine entry. exported=true is required for the framework and other apps to bind
+      after a future Q1 opt-in. enabled=false until the user decides Q1, so the service is excluded
+      from TextToSpeech engine discovery (queryIntentServices of android.intent.action.TTS_SERVICE).
+
+      Citations (checked 2026-11-29):
+      - https://developer.android.com/guide/topics/manifest/service-element#enabled
+        (android:enabled="false": "the service is disabled and can't be instantiated")
+      - https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_DISABLED_COMPONENTS
+        ("PackageInfo flag: include disabled components in the returned info" — without this flag,
+        disabled components are omitted from PackageManager query results)
+      - https://developer.android.com/reference/android/content/pm/PackageManager#queryIntentServices(android.content.Intent,%20int)
+      - AOSP TtsEngines.getEngines() / getEngineInfo() call queryIntentServices with
+        MATCH_DEFAULT_ONLY only, never MATCH_DISABLED_COMPONENTS
+        (https://cs.android.com/android/platform/frameworks/base/+/master:core/java/android/speech/tts/TtsEngines.java)
+      ClonedVoiceTtsComponent can flip this later; it is not called yet.
     -->
     <application>
         <service
             android:name=".service.ClonedVoiceTtsService"
             android:exported="true"
+            android:enabled="false"
             android:label="@string/tts_engine_label">
             <intent-filter>
                 <action android:name="android.intent.action.TTS_SERVICE" />
