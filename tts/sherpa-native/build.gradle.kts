@@ -3,6 +3,9 @@
 // both built FROM SOURCE by third_party/sherpa-android-build/build.sh. The Kotlin API (Tts.kt)
 // is vendored unchanged from sherpa-onnx v2.0.3 (Apache-2.0). The .so files are not committed;
 // F-Droid / CI build them in the `build:` / CI step and this module packages them.
+import java.io.File
+import java.security.MessageDigest
+
 plugins { alias(libs.plugins.android.library) }
 
 android {
@@ -41,7 +44,7 @@ abstract class SyncSherpaNativeJni : DefaultTask() {
 
     @TaskAction
     fun sync() {
-        val srcRoot = artifactCandidates.get().map { java.io.File(it) }.firstOrNull { dir ->
+        val srcRoot = artifactCandidates.get().map { File(it) }.firstOrNull { dir ->
             dir.resolve("jniLibs/arm64-v8a/libsherpa-onnx-jni.so").isFile
         } ?: error(
             "sherpa-onnx native artifacts not found. Build them with:\n" +
@@ -62,7 +65,7 @@ abstract class SyncSherpaNativeJni : DefaultTask() {
                 parts[0] to parts[1]
             }
         check(expected.isNotEmpty()) { "expected-shas.txt is empty" }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
         for ((rel, want) in expected) {
             val so = src.resolve(rel)
             check(so.isFile) { "missing $rel under $src" }
@@ -75,7 +78,7 @@ abstract class SyncSherpaNativeJni : DefaultTask() {
                     digest.update(buf, 0, n)
                 }
             }
-            val got = digest.digest().joinToString("") { b -> "%02x".format(b) }
+            val got = digest.digest().joinToString("") { b: Byte -> "%02x".format(b) }
             check(got == want) { "sha256 mismatch for $rel: expected $want, got $got" }
             val out = dest.resolve(rel)
             out.parentFile.mkdirs()
