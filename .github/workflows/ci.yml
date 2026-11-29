@@ -116,6 +116,12 @@ jobs:
       - name: Voice licence gate - free release APK
         run: python3 scripts/check-voice-licences.py --variant free ci-out/apk/app-free-release-unsigned.apk
 
+      # L-G04 (scripts/check-l-g04.py, from qa/tools/check-l-g04.py): section 7 permission is word-identical
+      # in LICENSE, NOTICE and ocr/docs/GPL_EXCEPTION.md, and both unsigned release APKs ship assets/LICENSE
+      # byte-identical to the repository LICENSE.
+      - name: L-G04 - section 7 text and LICENSE asset in both unsigned release APKs
+        run: python3 scripts/check-l-g04.py LICENSE NOTICE ocr/docs/GPL_EXCEPTION.md ci-out/apk/app-play-release-unsigned.apk ci-out/apk/app-free-release-unsigned.apk
+
       - name: F-Droid gate 1 - resolved classpath (gms / firebase / mlkit / io.legere / *pdfium*)
         run: ./gradlew checkFreeClasspath
 
@@ -150,10 +156,10 @@ jobs:
             scripts/licence-report.py --variant "$v" --deps "build/licence/deps-${v}.txt" --out "build/licence/licence-${v}.tsv"
           done
 
-      # lintRelease reaches the unflavoured library modules. Blocking since 2026-11-29: Gauge's cold run on main e37c74c
-      # (ocr 2d6d794) and 20e501b (ocr afb2d92) found 0 errors in all 10 lint reports (:ocr play 1 UseKtx warning, as Jojo reported). :app still has
-      # lint { abortOnError = false }, so Gradle alone would not fail on :app errors; check-lint-results.py fails the
-      # step on any Error/Fatal in any lint-results-*.xml.
+      # lintRelease reaches the unflavoured library modules. Blocking since 2026-11-29. :app has
+      # lint { abortOnError = true } (9003268), so this module's lint tasks fail on Error/Fatal;
+      # check-lint-results.py also fails the step on any Error/Fatal in any lint-results-*.xml,
+      # including library modules that do not set abortOnError.
       - name: Android lint (release variants, all modules; blocking)
         id: lint
         run: |
