@@ -3,6 +3,7 @@
 package app.ebook.tts.engines
 
 import app.ebook.tts.EngineUnavailableException
+import app.ebook.tts.OnDevicePcmEngine
 import app.ebook.tts.SpeechEngine
 import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
@@ -19,7 +20,12 @@ import java.io.File
  * Not wired: needs the sherpa-onnx AAR (source build for F-Droid) and the trained model (5090 run in progress).
  * Base model en_US-hifi_tts_92-medium is CC BY 4.0: attribution is in the notices screen.
  */
-class OwnerVoiceEngine(private val modelDir: File) : SpeechEngine {
+class OwnerVoiceEngine(
+    private val modelDir: File,
+    override val sampleRateHz: Int = 22_050,
+    override val noiseScale: Float = 0.5f,
+    override val noiseW: Float = 0.333f,
+) : OnDevicePcmEngine {
     override val id = "owner-voice"
     override val displayName = "Your voice"
     override val isSyntheticVoice = true

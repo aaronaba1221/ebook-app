@@ -5,24 +5,110 @@ package app.ebook.tts
 import app.ebook.core.model.TextRange
 
 /**
- * Character-proportional word timing fallback, used when the forced aligner (sherpa ForcedAligner) gives nothing:
- * each word gets a share of [totalFrames] proportional to its length plus one trailing gap char.
+ * Builds a per-word map from character offsets (half-open UTF-16 into [text]) to PCM sample frames.
+ *
+ * Primary rule (product decision: no MFA, and sherpa-onnx 2.0.3's Kotlin API does not expose word
+ * timings): weight each word by its **phoneme token count**. Tokens are whitespace-separated in the
+ * lexicon / g2p_en output; Piper vowel clusters mapped to U+E000..U+E004 count as one token each.
+ *
+ * The character-length fallback remains for when the frontend has not yet produced phones (tests,
+ * system-TTS path without a lexicon lookup).
+ *
+ * All frame math is integer: `startFrame = totalFrames * acc / totalWeight`. The last word's
+ * [TimedWord.endFrame] is always [totalFrames] so the map covers the whole utterance.
  */
 object WordTimingEstimator {
-    data class Timed(val range: TextRange, val startFrame: Long)
+    data class TimedWord(
+        val range: TextRange,
+        val startFrame: Long,
+        val endFrame: Long,
+        val phonemeCount: Int,
+    )
+
+    /**
+     * Timing map for one synthesised sentence. [words] is in source order; [totalFrames] is the PCM
+     * frame count at [sampleRateHz] (mono).
+     */
+    data class TimingMap(
+        val utteranceId: String,
+        val text: String,
+        val sampleRateHz: Int,
+        val totalFrames: Long,
+        val words: List<TimedWord>,
+    ) {
+        fun wordAtFrame(frame: Long): TimedWord? {
+            if (words.isEmpty() || frame < 0) return null
+            return words.lastOrNull { frame >= it.startFrame && (frame < it.endFrame || it === words.last()) }
+        }
+
+        fun wordAtOffset(offset: Int): TimedWord? = words.firstOrNull { offset in it.range }
+    }
 
     fun words(text: String): List<TextRange> =
         Regex("""\S+""").findAll(text).map { TextRange(it.range.first, it.range.last + 1) }.toList()
 
-    fun estimate(text: String, totalFrames: Long): List<Timed> {
+    /**
+     * Count phoneme tokens in a lexicon / g2p string. Tokens are split on whitespace; empty input is 0.
+     */
+    fun phonemeTokenCount(phonemes: String): Int =
+        phonemes.trim().split(Regex("""\s+""")).count { it.isNotEmpty() }
+
+    /**
+     * Character-proportional fallback: each word's weight is its UTF-16 length plus one (a stand-in
+     * for the following gap). Prefer [estimateByPhonemes] in the read-aloud pipeline.
+     */
+    fun estimate(text: String, totalFrames: Long): List<TimedWord> {
+        val ranges = words(text)
+        val weights = ranges.map { it.length + 1L }
+        return allocate(ranges, weights, weights.map { it.toInt() }, totalFrames)
+    }
+
+    /**
+     * Phoneme-weighted estimate. [phonemeCounts] must have one entry per whitespace-delimited word
+     * in [text]. A count of 0 is treated as weight 1 so a word still occupies some audio.
+     */
+    fun estimateByPhonemes(text: String, totalFrames: Long, phonemeCounts: List<Int>): List<TimedWord> {
+        val ranges = words(text)
+        require(phonemeCounts.size == ranges.size) {
+            "phonemeCounts.size (${phonemeCounts.size}) must equal word count (${ranges.size})"
+        }
+        val weights = phonemeCounts.map { maxOf(1, it).toLong() }
+        return allocate(ranges, weights, phonemeCounts.map { maxOf(1, it) }, totalFrames)
+    }
+
+    fun estimateByPhonemeStrings(text: String, totalFrames: Long, phonemeStrings: List<String>): List<TimedWord> =
+        estimateByPhonemes(text, totalFrames, phonemeStrings.map { phonemeTokenCount(it) })
+
+    fun timingMap(
+        utteranceId: String,
+        text: String,
+        sampleRateHz: Int,
+        totalFrames: Long,
+        phonemeCounts: List<Int>,
+    ): TimingMap = TimingMap(
+        utteranceId = utteranceId,
+        text = text,
+        sampleRateHz = sampleRateHz,
+        totalFrames = totalFrames,
+        words = estimateByPhonemes(text, totalFrames, phonemeCounts),
+    )
+
+    private fun allocate(
+        ranges: List<TextRange>,
+        weights: List<Long>,
+        reportedCounts: List<Int>,
+        totalFrames: Long,
+    ): List<TimedWord> {
         require(totalFrames >= 0) { "totalFrames must be >= 0" }
-        val words = words(text)
-        if (words.isEmpty()) return emptyList()
-        val weights = words.map { it.length + 1L }
+        if (ranges.isEmpty()) return emptyList()
         val total = weights.sum()
+        require(total > 0) { "total weight must be > 0" }
         var acc = 0L
-        return words.mapIndexed { i, w ->
-            Timed(w, totalFrames * acc / total).also { acc += weights[i] }
+        return ranges.mapIndexed { i, range ->
+            val start = totalFrames * acc / total
+            acc += weights[i]
+            val end = if (i == ranges.lastIndex) totalFrames else totalFrames * acc / total
+            TimedWord(range, start, end, reportedCounts[i])
         }
     }
 }

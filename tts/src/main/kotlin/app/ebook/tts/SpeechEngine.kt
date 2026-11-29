@@ -62,3 +62,17 @@ class SpeechEngineRegistry(private val enginesInPreferenceOrder: List<SpeechEngi
         return enginesInPreferenceOrder.firstOrNull { it.isAvailable() }
     }
 }
+
+/**
+ * On-device PCM engine (sherpa-onnx running a Piper/VITS model). Inference defaults are the
+ * product values used for the 5090 fine-tune eval: [noiseScale] 0.5, [noiseW] 0.333.
+ * Phonemes are passed as codepoints (U+E000..U+E004 for aɪ aʊ eɪ oʊ ɔɪ).
+ *
+ * The Kotlin sherpa-onnx 2.0.3 binding does not provide word timings; callers must attach a
+ * [WordTimingEstimator] map.
+ */
+interface OnDevicePcmEngine : SpeechEngine {
+    val sampleRateHz: Int
+    val noiseScale: Float
+    val noiseW: Float
+}

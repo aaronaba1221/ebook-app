@@ -1,9 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Android 11+ package visibility: needed to bind the system TTS engine. -->
+    <!-- Android 11+ package visibility: needed to bind the system TTS engine (SystemTtsEngine). -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
+
+    <!--
+      System TTS engine entry. exported=true is required for the framework and other apps to bind.
+      The stub currently returns LANG_NOT_SUPPORTED until the user opts in and the voice is ready
+      (docs/read-aloud/DESIGN.md open question).
+    -->
+    <application>
+        <service
+            android:name=".service.ClonedVoiceTtsService"
+            android:exported="true"
+            android:label="@string/tts_engine_label">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech.tts"
+                android:resource="@xml/tts_engine" />
+        </service>
+    </application>
 </manifest>
