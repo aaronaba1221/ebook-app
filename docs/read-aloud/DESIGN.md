@@ -43,7 +43,10 @@ Book / Readium ─► :core:text ─┴► SentenceSegmenter ─► LookaheadSyn
   so the framework and other apps can bind with `android.intent.action.TTS_SERVICE`. It is a
   **different** entry point from the in-app player: the framework calls `onSynthesizeText` on a
   dedicated synthesis thread and plays or writes the PCM itself. See open question 1 — shipping
-  this without a consent gate would let any app speak in the user's cloned voice.
+  this without a consent gate would let any app speak in the user's cloned voice. Until that
+  decision, the service is declared `android:enabled="false"` (excluded from engine discovery;
+  see §14 Q1), `onIsLanguageAvailable` / `onLoadLanguage` return `LANG_NOT_SUPPORTED`, and
+  `onSynthesizeText` calls `callback.error(...)` then `done()` and never produces audio.
 - **System TTS fallback.** `SystemTtsEngine` already exists. It plays through the phone's engine
   (no PCM) and reports words via `UtteranceProgressListener.onRangeStart` (API 26+, our minSdk).
   It does not use our Media3 session unless we later route it through file synthesis (open
@@ -301,6 +304,28 @@ button while we already have a session).
 
 `FOREGROUND_SERVICE` remains required for apps targeting API 28+ (MediaSessionService docs).
 
+**Play Console declaration (Gauge, 2026-11-29).** Apps targeting Android 14+ must declare each
+foreground-service type on the App content page (Monitor and improve > App content) in Play
+Console
+([Understanding foreground service and full-screen intent requirements](https://support.google.com/googleplay/android-developer/answer/13392821),
+checked 2026-11-29). For `ReadAloudPlaybackService`:
+
+- **Type:** `mediaPlayback` (`TYPE_MEDIA_PLAYBACK`). Play's listed use case is "Media Playback",
+  described as "Continue audio or video playback from the background, including streaming."
+- **User-visible purpose:** when the user starts Read aloud, book narration continues if they
+  leave the reader (Home, lock screen, or another app). The MediaSession notification and
+  lock-screen / shade media controls are the visible, user-initiated playback UI. We do not
+  start this service at boot, and we do not play automatic soundtracks on app open.
+- **A demo video is required.** Official video requirement on the same Help page: "Show a user
+  starting video or audio playback. Playback must be user-initiated; any automatic soundtracks
+  that play when you open an app do not qualify (for example, background game soundtracks)."
+  The video should show a user opening a book, starting Read aloud from a tap, leaving the app
+  or locking the screen, and confirming that narration plus media controls continue. The video
+  has not been recorded yet; Gauge needs it for the Play Console declaration.
+
+The manifest already declares `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and
+`android:foregroundServiceType="mediaPlayback"` on `ReadAloudPlaybackService`.
+
 ## 8. Notification and lock-screen controls
 
 From the Media3 [background-playback](https://developer.android.com/media/media3/session/background-playback) guide:
@@ -325,8 +350,9 @@ From the Media3 [background-playback](https://developer.android.com/media/media3
 [`POST_NOTIFICATIONS`](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 (Android 13+): **media-session notifications are exempt**. Apps also do not need that permission
 to *launch* an FGS, but they must still supply a notification when entering the foreground. We
-declare the permission for any future non-media notices, and we do **not** block playback if the
-user denies it.
+declare the permission for any future non-media notices. We must **never prompt** for
+`POST_NOTIFICATIONS` as a condition of starting or continuing playback, and we do **not** block
+playback if the user denies it.
 
 `MediaButtonReceiver` is documented on the same Media3 page. **If** we declare
 `androidx.media3.session.MediaButtonReceiver`, we **must** implement
@@ -455,6 +481,33 @@ Defaults in **bold** will be used if nobody answers before the full build. Q14 w
    any app could then speak as the user. **Default: keep the component declared, but
    `onIsLanguageAvailable` returns not-supported until the user opts in (off by default) and
    the voice has passed the gates.** Need an explicit user decision to ever turn this on.
+
+   Follow-up (Gauge / Jojo, 2026-11-29), still pending that decision: until then,
+   `ClonedVoiceTtsService` must **outright reject** synthesis, not merely report
+   not-supported. `onSynthesizeText` calls `callback.error(...)` and then `done()`, and never
+   produces audio (`start` / `audioAvailable` are not called). `onIsLanguageAvailable` and
+   `onLoadLanguage` return `LANG_NOT_SUPPORTED`. The service component is also declared
+   `android:enabled="false"` so it does not appear in the system TTS engine list. A tiny unused
+   helper, `ClonedVoiceTtsComponent`, wraps
+   [`PackageManager.setComponentEnabledSetting`](https://developer.android.com/reference/android/content/pm/PackageManager#setComponentEnabledSetting(android.content.ComponentName,%20int,%20int))
+   for a future opt-in and is not called from anywhere yet.
+
+   Official docs on whether a disabled service is excluded from engine discovery (checked
+   2026-11-29):
+   - [`<service> android:enabled`](https://developer.android.com/guide/topics/manifest/service-element#enabled):
+     if the attribute is `"false"`, "the service is disabled and can't be instantiated."
+   - [`PackageManager.MATCH_DISABLED_COMPONENTS`](https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_DISABLED_COMPONENTS)
+     (API 24): "PackageInfo flag: include disabled components in the returned info." Without
+     this flag, disabled components are not included in PackageManager query results.
+   - [`PackageManager.queryIntentServices(Intent, int)`](https://developer.android.com/reference/android/content/pm/PackageManager#queryIntentServices(android.content.Intent,%20int)):
+     "Retrieve all services that can match the given intent."
+   - AOSP [`TtsEngines`](https://cs.android.com/android/platform/frameworks/base/+/master:core/java/android/speech/tts/TtsEngines.java)
+     (frameworks/base, retrieved 2026-11-29 from aosp-mirror `master`) is what Settings and
+     `TextToSpeech` use to list engines. `getEngines()` and `getEngineInfo()` call
+     `queryIntentServices(new Intent(Engine.INTENT_ACTION_TTS_SERVICE),
+     PackageManager.MATCH_DEFAULT_ONLY)` and never pass `MATCH_DISABLED_COMPONENTS`. A service
+     declared `android:enabled="false"` (or later set to `COMPONENT_ENABLED_STATE_DISABLED`) is
+     therefore omitted from the system TTS engine list.
 2. **Confirm `SimpleBasePlayer` + AudioTrack** over waiting-for-a-full-sentence ExoPlayer?
    **Default: SimpleBasePlayer**, as in §2.3.
 3. **Notification prev/next = sentence skip**, plus an in-app intra-sentence scrubber?
@@ -502,10 +555,12 @@ Defaults in **bold** will be used if nobody answers before the full build. Q14 w
     Settings > Read aloud > Voice, permanent supporting text: "Books are read aloud by an AI
     copy of your voice."
 
-    Implementation in this prep: `ReadAloudMediaCopy` (pure Kotlin, unit-tested) plus string
-    resources in `:feature:player`. The bottom-sheet UI, DataStore flag, and settings row are
-    documented TODOs in `ReadAloudDisclosureUi` (Compose is already a `:feature:player`
-    dependency; DataStore is not, and is not added here).
+    Implementation (round 3, uncommitted): `ReadAloudMediaCopy` (pure Kotlin, unit-tested) plus
+    string resources in `:feature:player`; `ReadAloudExplainerBottomSheet` (modal, vertical
+    scroll, no fixed heights; only "Got it" sets the flag); DataStore Preferences 1.3.0
+    (`read_aloud_disclosure`); Settings > Read aloud (`ReadAloudSettingsScreen`). A Compose UI
+    test at `fontScale` 2f was not added (no `compose-ui-test` on the classpath); layouts must
+    be checked manually at 200% font.
 
 ## 15. Source list (all retrieved 2026-11-29)
 
@@ -533,4 +588,10 @@ Defaults in **bold** will be used if nobody answers before the full build. Q14 w
 - https://developer.android.com/develop/ui/compose/notifications/notification-permission
 - https://developer.android.com/reference/android/speech/tts/TextToSpeechService
 - https://developer.android.com/reference/android/speech/tts/SynthesisCallback
+- https://developer.android.com/guide/topics/manifest/service-element#enabled
+- https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_DISABLED_COMPONENTS
+- https://developer.android.com/reference/android/content/pm/PackageManager#queryIntentServices(android.content.Intent,%20int)
+- https://developer.android.com/reference/android/content/pm/PackageManager#setComponentEnabledSetting(android.content.ComponentName,%20int,%20int)
+- https://cs.android.com/android/platform/frameworks/base/+/master:core/java/android/speech/tts/TtsEngines.java
+- https://support.google.com/googleplay/android-developer/answer/13392821 (Play Console FGS declaration; checked 2026-11-29)
 - https://developer.android.com/reference/java/text/BreakIterator
