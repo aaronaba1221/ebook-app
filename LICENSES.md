@@ -44,3 +44,9 @@
   words in both versions."). Not OpenPhonemizer (BY-SA-trained weights), not the espeak-ng runtime (GPL code).
 * **Does not allow:** the espeak-ng runtime or code (`libespeak-ng`, `espeakbridge`, piper-phonemize), `espeak-ng-data/`, or any
   other espeak-ng material in an APK. `scripts/check-voice-licences.py` fails on all of those.
+
+## F. Original art
+
+| Component | Licence | Flavours | What ships | Status |
+|---|---|---|---|---|
+| Launcher icon ("Read by Firelight", Midnight Stacks) | GPL-3.0-or-later | play, free | Adaptive icon in `app/src/main/res/` (`mipmap/`, `drawable/`). The Play store 512 px asset lives in `design/launcher-icon/play_store_512.png` and is not packaged in `res/`. | Original art by the project. |
