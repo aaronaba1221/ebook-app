@@ -48,8 +48,8 @@ Both flavors
       Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
 - tessdata_fast eng.traineddata (Apache-2.0)
 - AndroidX, Jetpack Compose (Apache-2.0); Kotlin, kotlinx.coroutines, kotlinx.serialization (Apache-2.0)
-- AndroidX Media3 1.11.1 (media3-exoplayer, media3-session, media3-common; Apache-2.0). Catalog pin
-  only as of 2026-11-29 (not yet a module dependency). Checked 2026-11-29 against the official
+- AndroidX Media3 1.11.1 (media3-exoplayer, media3-session, media3-common; Apache-2.0). Wired as a
+  :feature:player dependency (2026-11-29). Checked 2026-11-29 against the official
   androidx/media repository at tag 1.11.1 (https://github.com/androidx/media/tree/1.11.1). That
   tree has a root LICENSE (Apache License 2.0,
   https://raw.githubusercontent.com/androidx/media/1.11.1/LICENSE) and no NOTICE file (8,621
