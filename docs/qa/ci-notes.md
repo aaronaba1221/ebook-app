@@ -78,10 +78,20 @@ late results are discarded), rebuilds `ocr-device-run.json` atomically from the
 append-only ndjson after every event, and added `-Pocr.androidTestAbis` so the play
 androidTest APK can ship arm64-v8a only.
 
+**Update 2026-11-29 (Jojo), sherpa-onnx from source.** Play and free APKs ship
+`libsherpa-onnx-jni.so` and `libonnxruntime.so` for arm64-v8a and x86_64, built
+from source by `third_party/sherpa-android-build` (Echo 1d802ad; ORT 1.28.0
+minimal, sherpa-onnx v2.0.3). The `.so` files are not committed; CI and the
+F-Droid recipe run `build.sh` and check `tts/sherpa-native/expected-shas.txt`.
+NDK pin is r28c (`28.2.13676358`) everywhere; `:tesseract4android` is pointed at
+the same revision via `ocr.ndk.version` (the ocr repo is not edited). The CI
+verify job timeout is 180 minutes to cover the from-source native build.
+
+
 ## 3. Things CI needs that the box hides
 
 - SDK packages: `platforms;android-36`, `android-37.0` (`:ocr` uses the Int API), `android-37.2` (app modules), `build-tools;36.0.0`,
-  `ndk;27.3.13750724`, `cmake;3.31.6`. All present as stable (channel-0) packages in https://dl.google.com/android/repository/repository2-3.xml (read 2026-11-27).
+  `ndk;28.2.13676358` (r28c), `cmake;3.31.6`. All present as stable (channel-0) packages in https://dl.google.com/android/repository/repository2-3.xml (read 2026-11-27).
 - JDK 21 (Temurin in CI; the box used Debian OpenJDK 21.0.13.1).
 - Memory: the box ran these builds with ~1 GB free RAM and needed swap. Hosted runners (16 GB) are fine; keep
   `org.gradle.workers.max=2` only if the box is the CI host.
@@ -144,9 +154,10 @@ Builds:
       - sdkmanager 'platforms;android-37.0' 'platforms;android-37.2' 'cmake;3.31.6'
     gradle:
       - free
-    ndk: r27d
+    ndk: 28.2.13676358
+    timeout: 14400
 ```
 
-`gradle: [free]` builds the free flavour only. `ndk: r27d` is installed by fdroidserver's `auto_install_ndk` through its
+`gradle: [free]` builds the free flavour only. `ndk: 28.2.13676358` (r28c) is installed by fdroidserver's `auto_install_ndk` through its
 `sdkmanager`; platforms 37.x: AGP can also auto-install them (the buildserver grants Gradle write access to `platforms/`). The
 recipe (with `rm:`) was built locally with fdroidserver 2.4.6 on 2026-11-29 (not in the buildserver VM; `sudo:` not exercised); run it in the buildserver image before submitting.

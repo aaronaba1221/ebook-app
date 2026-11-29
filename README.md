@@ -19,13 +19,15 @@ GPL-3.0-or-later (+ GPLv3 section 7 permission for ML Kit, see `LICENSE` and `oc
     :tts                 SpeechEngine API, registry, phoneme-weighted word timing, synthesis queue,
                          TextToSpeechService stub; engines: OwnerVoice (sherpa-onnx, stub),
                          Kokoro (stub), System TextToSpeech (onRangeStart)
+    :tts:sherpa-native   sherpa-onnx v2.0.3 Tts.kt + from-source JNI / ORT 1.28.0 (arm64-v8a, x86_64);
+                         see docs/voice/SHERPA-NATIVE.md
     :ui:theme            Pixel's 6 art themes (assets/themes/<slug>), TonalSpot M3 schemes, theme picker grid
     :ocr                 git submodule ./ocr (Lens's repo), flavors play|free
     :tesseract4android   ocr/native/tesseract4android, builds the vendored Tesseract4Android tree from source with the NDK
 
 ## Toolchain (verified on the box, 2026-11-27)
 
-Gradle 9.9.2 (wrapper) / AGP 9.5.3 (built-in Kotlin) / Kotlin 2.4.21 / JDK 21 (OpenJDK 21.0.13) / NDK r27d 27.3.13750724 /
+Gradle 9.9.2 (wrapper) / AGP 9.5.3 (built-in Kotlin) / Kotlin 2.4.21 / JDK 21 (OpenJDK 21.0.13) / NDK r28c 28.2.13676358 /
 CMake 3.31.6 / compileSdk 37 (37.2 for our modules; see gradle/libs.versions.toml for why) / targetSdk 36 / minSdk 26.
 
 ## Repository layout for publishing

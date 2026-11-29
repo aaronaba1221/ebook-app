@@ -42,14 +42,14 @@ env:
     platforms;android-37.0
     platforms;android-37.2
     build-tools;36.0.0
-    ndk;27.3.13750724
+    ndk;28.2.13676358
     cmake;3.31.6
 
 jobs:
   release:
     name: Signed Play AAB (+ optional signed free APK), all gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     # Protected environment: required reviewer = the user, deployment branches/tags limited to v*.*.* tags and main.
     # The four UPLOAD_* secrets live ONLY in this environment, never as repository secrets.
     environment: release
@@ -77,6 +77,12 @@ jobs:
         with:
           # Release builds neither read nor write the shared Gradle cache (no cache poisoning, no secrets in cache entries).
           cache-disabled: true
+
+      - name: Build sherpa-onnx and ONNX Runtime from source
+        env:
+          ANDROID_SDK: ${{ env.ANDROID_HOME }}
+          JOBS: "2"
+        run: scripts/ci-build-sherpa-native.sh
 
       - name: Unit tests (all modules)
         run: ./gradlew --no-build-cache --stacktrace test

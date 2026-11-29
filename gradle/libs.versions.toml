@@ -62,9 +62,11 @@ androidxTestRunner = "1.7.0"
 androidxTestCore = "1.7.0"
 
 # --- app-side (Jojo, 2026-11-27) ----------------------------------------------------------------------------------------
-# NDK r27d = 27.3.13750724 (source.properties on the box), the same pin as Lens's :tesseract4android. :app needs it set so
-# AGP can strip native debug symbols (without it libtesseract.so shipped unstripped at ~40 MB per ABI).
-ndk = "27.3.13750724"
+# NDK r28c = 28.2.13676358. sherpa-onnx / ORT from-source libs are built with this pin (Echo 1d802ad WIRING.md).
+# :tesseract4android still defaults to r27d (27.3.13750724); the app overrides via gradle.properties
+# ocr.ndk.version so one full revision is used everywhere, without editing the ocr submodule.
+# :app needs ndkVersion set so AGP can strip native debug symbols.
+ndk = "28.2.13676358"
 # targetSdk 36 = Play target-API requirement for new apps and updates from 2026-08-31 (roadmap v0.4).
 targetSdk = "36"
 # checked against https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/maven-metadata.xml (release 2026.11.01, lastUpdated 2026-11-19), 2026-11-27
