@@ -1,0 +1,57 @@
+{
+  "_comment": "L-G01 map for scripts/check-l-g01.py. assets: APK path relative to assets/ -> repository path. notices: every on-screen component; maven notices must cover every licence-report module (longest group prefix wins). Edit with the notices screen, not independently.",
+  "assets": {
+    "LICENSE": "LICENSE",
+    "licenses/NOTICE": "NOTICE",
+    "licenses/APACHE-2.0.txt": "ocr/third_party/Tesseract4Android/LICENSE",
+    "licenses/LEPTONICA-BSD-2.txt": "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/leptonica/src/leptonica-license.txt",
+    "licenses/LIBPNG.txt": "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/libpng/src/LICENSE",
+    "licenses/LIBJPEG-IJG-README.txt": "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/libjpeg/src/README",
+    "licenses/LICENSE.sherpa-onnx": "tts/sherpa-native/src/main/assets/licenses/LICENSE.sherpa-onnx",
+    "licenses/LICENSE.onnxruntime": "tts/sherpa-native/src/main/assets/licenses/LICENSE.onnxruntime",
+    "licenses/ThirdPartyNotices.onnxruntime.txt": "tts/sherpa-native/src/main/assets/licenses/ThirdPartyNotices.onnxruntime.txt"
+  },
+  "notices": [
+    {"component": "Ebook Reader", "kind": "first_party"},
+    {"component": "GPLv3 section 7 additional permission for Google ML Kit", "kind": "first_party", "variant": "play"},
+    {"component": "libjpeg 9f (in Tesseract4Android)", "kind": "non_maven"},
+    {"component": "libpng 1.6.48 (in Tesseract4Android)", "kind": "non_maven"},
+    {"component": "Tesseract4Android 4.9.0 and Tesseract 5.5.1", "kind": "non_maven"},
+    {"component": "Leptonica 1.85.0 (in Tesseract4Android)", "kind": "non_maven"},
+    {"component": "NOTICE (third-party attributions)", "kind": "non_maven"},
+    {"component": "Voice model base: Piper en_US-hifi_tts_92-medium", "kind": "non_maven"},
+    {"component": "espeak-ng-generated pronunciation lexicon (data only, exception E1)", "kind": "non_maven"},
+    {"component": "sherpa-onnx 2.0.3 (from source)", "kind": "non_maven"},
+    {"component": "ONNX Runtime 1.28.0 (from-source minimal, reduced ops)", "kind": "non_maven"},
+    {"component": "g2p_en (out-of-vocabulary pronunciation model)", "kind": "non_maven"},
+    {
+      "component": "AndroidX, Jetpack Compose, Kotlin, kotlinx",
+      "kind": "maven",
+      "groups": [
+        "androidx",
+        "org.jetbrains",
+        "com.squareup.okio",
+        "com.google.guava",
+        "com.google.errorprone",
+        "com.google.j2objc",
+        "javax.inject",
+        "org.jspecify",
+        "dev.drewhamilton.poko"
+      ]
+    },
+    {"component": "MaterialKolor material-color-utilities", "kind": "maven", "groups": ["com.materialkolor"]},
+    {
+      "component": "Google ML Kit Text Recognition v2 (bundled)",
+      "kind": "maven",
+      "variant": "play",
+      "groups": [
+        "com.google.mlkit",
+        "com.google.android.gms",
+        "com.google.android.odml",
+        "com.google.firebase",
+        "com.google.android.datatransport"
+      ]
+    },
+    {"component": "PdfiumAndroid 2.0.3 and PDFium", "kind": "maven", "variant": "play", "groups": ["io.legere"]}
+  ]
+}

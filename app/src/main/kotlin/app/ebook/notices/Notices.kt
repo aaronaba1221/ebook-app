@@ -72,7 +72,13 @@ object Notices {
                 "Changes: the GRU inference is ported to Kotlin, only the 3.3 MB checkpoint20.npz weights are used " +
                 "(no NLTK). The model is trained on CMUdict.",
         ),
-        Notice("AndroidX, Jetpack Compose, Kotlin, kotlinx", "Apache-2.0", "Copyright The Android Open Source Project / JetBrains s.r.o."),
+        Notice(
+            "AndroidX, Jetpack Compose, Kotlin, kotlinx",
+            "Apache-2.0",
+            "Copyright The Android Open Source Project / JetBrains s.r.o. This entry also covers " +
+                "the transitive runtime libraries those components pull in (Guava, Okio, JSpecify, " +
+                "Poko, Error Prone annotations, J2ObjC annotations, and JSR-330 / javax.inject).",
+        ),
         Notice("MaterialKolor material-color-utilities", "MIT and Apache-2.0", "Copyright Jordon de Hoog; Material Color Utilities copyright Google LLC."),
     )
 

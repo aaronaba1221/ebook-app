@@ -118,4 +118,22 @@ class NoticesTest {
         assertTrue(ex.message!!.contains("licenses/DOES-NOT-EXIST.txt"))
         assertTrue(ex.message!!.contains("missing from classpath"))
     }
+
+    @Test fun lG01MapListsEveryPackagedAsset() {
+        val map = LicenseTestAssets.repoFile("scripts/l-g01-map.json").readText()
+        for (asset in LicenseAssets.ALL_ASSETS) {
+            assertTrue(map.contains("\"" + asset + "\""), "l-g01-map.json must list asset $asset")
+        }
+    }
+
+    @Test fun lG01MapListsEveryOnScreenNotice() {
+        val map = LicenseTestAssets.repoFile("scripts/l-g01-map.json").readText()
+        for (notice in notices) {
+            assertTrue(
+                map.contains("\"component\": \"" + notice.component + "\""),
+                "l-g01-map.json must list notices-screen component ${notice.component}",
+            )
+        }
+    }
+
 }

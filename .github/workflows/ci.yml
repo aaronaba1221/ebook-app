@@ -165,6 +165,18 @@ jobs:
             scripts/licence-report.py --variant "$v" --deps "build/licence/deps-${v}.txt" --out "build/licence/licence-${v}.tsv"
           done
 
+      # L-G01 (scripts/check-l-g01.py): APK assets/licenses texts are byte-identical to the
+      # repository sources, and every licence-report module appears on the notices screen
+      # (play-release-checklist L-G01). Self-test first so a broken gate cannot pass.
+      - name: L-G01 - APK licence assets match the repo, and licence-report entries appear on the notices screen
+        run: |
+          python3 scripts/check-l-g01.py --self-test
+          for v in play free; do
+            python3 scripts/check-l-g01.py --repo . --variant "$v" \
+              --apk "ci-out/apk/app-${v}-release-unsigned.apk" \
+              --report "build/licence/licence-${v}.tsv"
+          done
+
       # lintRelease reaches the unflavoured library modules. Blocking since 2026-11-29. :app has
       # lint { abortOnError = true } (9003268), so this module's lint tasks fail on Error/Fatal;
       # check-lint-results.py also fails the step on any Error/Fatal in any lint-results-*.xml,
