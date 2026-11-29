@@ -1,0 +1,14 @@
+src/
+work/
+work-b/
+distfiles/
+mirror/
+.venv-tools/
+research/fdroiddata/
+models/onnx/
+models/ort/
+artifacts/
+bench-host/ref/
+bench-host/ortbench
+bench-host/host-ort/
+*.log

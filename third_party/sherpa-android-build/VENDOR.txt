@@ -1,0 +1,14 @@
+Vendored from /workspace/voice-training/echo/sherpa-android-build
+upstream commit: 1d802ad3be07e83824b70d2e872eea8c8751b995
+  (x86_64 repro OK; host RTF minimal vs full; final status)
+
+This tree contains only the reproducible build system: build.sh, scripts/,
+config/, patches/, and docs/. It does not contain binaries, unpacked
+sources, distfiles, or the work/ tree.
+
+Deltas from 1d802ad are listed at the end of this file.
+
+Deltas from 1d802ad:
+- scripts/common.sh: honour pre-set ORT_SRC and SHERPA_SRC (F-Droid srclibs).
+- scripts/fetch-sources.sh: skip clone/tarball extract when those paths already
+  point at unpacked sources; still hash-check remaining dep downloads.

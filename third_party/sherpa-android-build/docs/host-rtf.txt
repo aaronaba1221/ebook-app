@@ -1,0 +1,8 @@
+== threads 1
+full+onnx: load_ms=613.9 rtf_total=0.0619 rtf_p50=0.0580 rtf_p90=0.0669 audio_s=532.4 n=64
+full+ort:  load_ms=450.1 rtf_total=0.0628 rtf_p50=0.0595 rtf_p90=0.0692 audio_s=533.7 n=64
+min+ort:   load_ms=428.2 rtf_total=0.0892 rtf_p50=0.0842 rtf_p90=0.0959 audio_s=530.3 n=64
+== threads 2
+full+onnx: load_ms=554.1 rtf_total=0.0366 rtf_p50=0.0355 rtf_p90=0.0394 audio_s=530.6 n=64
+full+ort:  load_ms=447.2 rtf_total=0.0369 rtf_p50=0.0359 rtf_p90=0.0401 audio_s=532.1 n=64
+min+ort:   load_ms=422.0 rtf_total=0.0481 rtf_p50=0.0459 rtf_p90=0.0520 audio_s=531.2 n=64
