@@ -35,6 +35,15 @@ this repository on the same host and under the same owner (e.g. `https://github.
 `https://github.com/<owner>/ocr`), and keep the name `ocr`. Otherwise `git submodule update --init` fails.
 Tesseract4Android is vendored and pruned inside the ocr repo (no nested submodule).
 
+On the box, `../ocr.git` resolves to `/workspace/ebook-app/ocr.git`, which does not exist (the working
+clone is `/workspace/ebook-app/ocr`). Do not change `.gitmodules`. In each local clone, set a per-clone
+override:
+
+    git config submodule.ocr.url /workspace/ebook-app/ocr
+
+`git submodule sync` overwrites that override from `.gitmodules`; set it again afterwards. See
+`CONTRIBUTING.md` and `docs/qa/ci-notes.md`.
+
 ## Build
 
     git submodule update --init

@@ -85,8 +85,18 @@ androidTest APK can ship arm64-v8a only.
 - JDK 21 (Temurin in CI; the box used Debian OpenJDK 21.0.13.1).
 - Memory: the box ran these builds with ~1 GB free RAM and needed swap. Hosted runners (16 GB) are fine; keep
   `org.gradle.workers.max=2` only if the box is the CI host.
-- The `ocr` submodule URL is relative (`../ocr`). On GitHub/Codeberg it resolves next to the app repo, so the `ocr` repo must be
-  published at the same host/org before CI or F-Droid can clone it.
+- The `ocr` submodule URL in `.gitmodules` is relative (`../ocr.git`). Leave that value as-is: on GitHub/Codeberg it
+  resolves next to the app repo, so the `ocr` repo must be published at the same host/org, named `ocr`, before CI or
+  F-Droid can clone it. On this box `/workspace/ebook-app/ocr.git` does not exist; the working clone is
+  `/workspace/ebook-app/ocr`. Every fresh local clone (and every local fdroid `submodules: true` checkout) needs a
+  **per-clone** override, not a change to `.gitmodules`:
+
+      git config submodule.ocr.url /workspace/ebook-app/ocr
+
+  `git submodule sync` rewrites that config from `.gitmodules` to the unresolved `../ocr.git` path
+  (`/workspace/ebook-app/ocr.git`) and must be followed by setting the override again. For a one-shot command without
+  writing the clone's config, use env-only git config (for example `GIT_CONFIG_COUNT=2` with
+  `protocol.file.allow=always` and `submodule.ocr.url=/workspace/ebook-app/ocr`).
 
 ## 4. Dependency verification
 

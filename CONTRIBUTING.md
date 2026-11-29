@@ -68,6 +68,15 @@ Check a branch before opening a pull request: `scripts/check-dco.sh origin/main.
     scripts/check-free-apk.sh && scripts/check-16kb.sh
     scripts/check-dco.sh
 
+On this box, `.gitmodules` still uses `../ocr.git` (correct for GitHub). After cloning, set a
+**per-clone** override so `git submodule update --init` can find the local ocr repo:
+
+    git config submodule.ocr.url /workspace/ebook-app/ocr
+
+Do not edit `.gitmodules`. `git submodule sync` resets the override to the unresolved
+`../ocr.git` path (`/workspace/ebook-app/ocr.git`); set the override again if you run sync.
+Details: `docs/qa/ci-notes.md` §3.
+
 ## Rules that protect the licence
 
 1. **No third-party GPL/AGPL/LGPL code in anything the `play` flavor builds.** The ML Kit permission only covers code whose
