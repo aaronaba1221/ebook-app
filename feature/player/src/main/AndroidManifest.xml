@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      Media3 MediaSessionService as a mediaPlayback FGS.
+      Citations (checked 2026-11-29):
+      - https://developer.android.com/media/media3/session/background-playback
+      - https://developer.android.com/develop/background-work/services/fgs/service-types
+      - https://developer.android.com/about/versions/14/changes/fgs-types-required
+      FOREGROUND_SERVICE is required for apps targeting API 28+.
+      FOREGROUND_SERVICE_MEDIA_PLAYBACK is required for the typed FGS on API 34+.
+      mediaPlayback has no extra runtime prerequisite and is not subject to the Android 15
+      6-hour dataSync/mediaProcessing timeout.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!--
+      Declared so we can show non-media notifications later. Media-session notifications are
+      exempt from the Android 13 POST_NOTIFICATIONS behaviour change
+      (https://developer.android.com/develop/ui/compose/notifications/notification-permission).
+      Playback must not be blocked if the user denies this permission.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <service
+            android:name=".ReadAloudPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+        <!--
+          MediaButtonReceiver is NOT declared in this prep stub. Official Media3 docs say that if
+          you add it, you must also implement MediaSession.Callback.onPlaybackResumption().
+          That is an open question (v1 default: off).
+        -->
+    </application>
+</manifest>

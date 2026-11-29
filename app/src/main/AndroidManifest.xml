@@ -6,7 +6,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <!-- Media3 MediaSessionService (foregroundServiceType="mediaPlayback") arrives with :feature:player. -->
+        <!-- Media3 MediaSessionService (foregroundServiceType="mediaPlayback") is declared in :feature:player and merges here. See docs/read-aloud/DESIGN.md. -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
