@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Media notification / lock-screen disclosure (Wren, 2026-11-29). The book title is the
+      MediaMetadata title (not a resource). Subtitle and TalkBack lines are built by
+      app.ebook.tts.ReadAloudMediaCopy — keep these literals in sync with that helper.
+      Keep "AI voice" / "Device voice" first so truncated System UI still discloses the voice.
+    -->
+    <string name="read_aloud_disclosure_ai_voice">AI voice</string>
+    <string name="read_aloud_disclosure_device_voice">Device voice</string>
+    <!-- %1$s is the disclosure, %2$s is the chapter title. Middle dot is U+00B7. -->
+    <string name="read_aloud_media_subtitle_with_chapter">%1$s · %2$s</string>
+    <!-- TalkBack: comma and space, no middle dot. Example: "AI voice, Chapter 3". -->
+    <string name="read_aloud_media_content_description_with_chapter">%1$s, %2$s</string>
+
+    <!--
+      First-run explainer, shown once before the first cloned-voice playback as a modal
+      bottom sheet. TODO: implement the sheet in :feature:player (Compose is already a
+      dependency). It must scale to 200% font. Persist dismissal as a DataStore flag
+      (DataStore is not a dependency yet — do not add it in this prep). Button: Got it.
+    -->
+    <string name="read_aloud_explainer_headline">Read in your AI voice</string>
+    <string name="read_aloud_explainer_body">Books are read aloud by an AI copy of your voice. Your lock screen and media controls show “AI voice” so anyone listening knows it isn\'t a recording.</string>
+    <string name="read_aloud_explainer_got_it">Got it</string>
+
+    <!--
+      Settings > Read aloud > Voice, permanent supporting text.
+      TODO: add the settings row (SettingsScreens is still a stub; DataStore is not wired).
+    -->
+    <string name="read_aloud_settings_voice_supporting">Books are read aloud by an AI copy of your voice.</string>
+</resources>
