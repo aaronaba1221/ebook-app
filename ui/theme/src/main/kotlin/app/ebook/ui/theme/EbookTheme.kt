@@ -73,7 +73,7 @@ fun EbookTheme(
     val seed = spec?.seedArgb ?: parseHexColor("#FFB02E")
     val scheme = remember(slug, seed, dark, artNeutralTable) {
         val tokens = if (artNeutralTable != null) {
-            ArtNeutralSchemes.schemeFor(slug, seed, dark, artNeutralTable)
+            ArtNeutralSchemes.schemeFor(slug, dark, artNeutralTable)
         } else {
             SeedScheme.tonalSpot(seed, dark)
         }

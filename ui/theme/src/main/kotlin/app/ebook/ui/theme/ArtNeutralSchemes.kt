@@ -7,8 +7,9 @@ import kotlinx.serialization.json.Json
 
 /**
  * Pixel's contrast-checked art-neutral M3 tokens (MCU 0.3.0, PICKER_SPEC §5).
- * Primary/secondary come from TonalSpot; neutrals take the hue of the art N4.
- * The JSON only lists the pairs Gauge/Pixel measured; other roles stay TonalSpot.
+ * Primary/secondary/tertiary come from TonalSpot at the theme's accent seed;
+ * neutrals take the hue of the art N4. The JSON lists the 15 measured roles;
+ * those always win. Unsupplied roles come from the per-theme seed and hue baseline.
  */
 @Serializable
 data class ArtNeutralColors(
@@ -37,6 +38,7 @@ data class ArtNeutralMode(val colors: ArtNeutralColors)
 @Serializable
 data class ArtNeutralTheme(
     val seed: String,
+    val neutralHue: Double,
     val light: ArtNeutralMode,
     val dark: ArtNeutralMode,
 )
@@ -80,8 +82,12 @@ object ArtNeutralSchemes {
         )
     }
 
-    fun schemeFor(slug: String, seedArgb: Int, dark: Boolean, table: Map<String, ArtNeutralTheme>): SeedScheme {
-        val base = SeedScheme.tonalSpot(seedArgb, dark)
-        return overlay(base, colors(table, slug, dark))
+    fun themeOrDefault(themes: Map<String, ArtNeutralTheme>, slug: String): ArtNeutralTheme =
+        themes[slug] ?: themes.getValue(ArtThemes.DEFAULT_SLUG)
+
+    fun schemeFor(slug: String, dark: Boolean, table: Map<String, ArtNeutralTheme>): SeedScheme {
+        val theme = themeOrDefault(table, slug)
+        val base = SeedScheme.artNeutralTonalSpot(parseHexColor(theme.seed), dark, theme.neutralHue)
+        return overlay(base, if (dark) theme.dark.colors else theme.light.colors)
     }
 }
