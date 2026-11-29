@@ -72,6 +72,12 @@ added `scripts/check-vendor-tesseract4android.sh`, and dropped the unused
 `:tesseract4android` with the repo-root Gradle wrapper, not the vendored one. fdroidserver 2.4.6
 auto-removes wrapper jars as INFO, but the jar is no longer in the tree.
 
+**Update 2026-11-29 (Jojo), ocr `b2671a24`.** Lens made Tesseract cancel non-blocking
+(`giveBack` of a cancelled worker no longer `awaitTermination` of the FindLines prefix;
+late results are discarded), rebuilds `ocr-device-run.json` atomically from the
+append-only ndjson after every event, and added `-Pocr.androidTestAbis` so the play
+androidTest APK can ship arm64-v8a only.
+
 ## 3. Things CI needs that the box hides
 
 - SDK packages: `platforms;android-36`, `android-37.0` (`:ocr` uses the Int API), `android-37.2` (app modules), `build-tools;36.0.0`,
