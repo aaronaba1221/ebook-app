@@ -1,7 +1,8 @@
 Ebook Reader (working title)
-Copyright (C) 2026 the Ebook Reader contributors (holder list to be confirmed in legal review).
-Licensed under GPL-3.0-or-later with a GPLv3 section 7 additional permission for Google ML Kit (DRAFT, needs legal
-review); see LICENSE. The in-app notices screen (Settings > Open-source licences & credits) shows this per flavor.
+Copyright (C) 2026 the Ebook Reader contributors (holder list still to be confirmed; attribution review is open).
+Licensed under GPL-3.0-or-later with a GPLv3 section 7 additional permission for Google ML Kit (finalized as is by the
+copyright holder, 2026-11-29; risk accepted without counsel review; attribution review still open); see LICENSE and
+ocr/docs/GPL_EXCEPTION.md. The in-app notices screen (Settings > Open-source licences & credits) shows this per flavor.
 
 This product includes third-party components under their own licences:
 
@@ -21,7 +22,7 @@ Both flavors
 - MaterialKolor material-color-utilities 6.1.0 (MIT; upstream Material Color Utilities, Apache-2.0, Google LLC)
 - Theme art (themes/<slug>/*.webp, theme.json): original work made for this project (see /workspace/ebook-app/ui/LICENSES.md)
 
-Voice and read-aloud stack (both flavors; DRAFT, needs attribution review; Echo, 2026-11-27)
+Voice and read-aloud stack (both flavors; attribution review still open; Echo, 2026-11-27)
 The voice model and the pronunciation lexicon are separate data files. Decision record and risk analysis:
 voice/LICENSE_AUDIT.md (section D). Not legal advice. Items marked UNVERIFIED could not be checked against a primary source.
 

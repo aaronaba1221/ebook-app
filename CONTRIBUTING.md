@@ -1,9 +1,10 @@
 # Contributing
 
-> **DRAFT, NEEDS LEGAL REVIEW.** The licensing wording depends on the GPLv3 section 7 additional permission in `LICENSE`
-> (copied from `ocr/docs/GPL_EXCEPTION_DRAFT.md`), which is itself a draft. Decision record: 2026-11-27 (America/New_York),
-> engineering decision by Jojo (lead dev): **DCO, not a CLA.** This file applies to the whole app repository; the `ocr`
-> submodule has its own, equivalent `ocr/CONTRIBUTING.md`.
+> The GPLv3 section 7 additional permission in `LICENSE` (copied from `ocr/docs/GPL_EXCEPTION.md`) was finalized as is
+> by the copyright holder on 2026-11-29, with the risk accepted without counsel review. Attribution review and the
+> AI-assisted authorship note remain open. Decision record: 2026-11-27 (America/New_York), engineering decision by Jojo
+> (lead dev): **DCO, not a CLA.** This file applies to the whole app repository; the `ocr` submodule has its own,
+> equivalent `ocr/CONTRIBUTING.md`.
 
 ## Licence of contributions
 
@@ -92,9 +93,10 @@ Check a branch before opening a pull request: `scripts/check-dco.sh origin/main.
 ## Copyright holders (record, not a guarantee)
 
 As reported by Jojo on 2026-11-27, **the user is currently the sole copyright holder** of the app code, so the section 7
-exception is theirs to grant. This was **not independently verified** by the `:ocr` author. Open points for legal review:
-code written with AI assistance (authorship/ownership is unsettled in many jurisdictions), any code an employer or school might
-claim, and any third-party files copied into the repository. The permission becomes effective only when the copyright
-holder publishes it in `LICENSE`; from the first outside contribution on, this DCO file governs what contributors agree to.
+exception is theirs to grant. This was **not independently verified** by the `:ocr` author. The copyright holder finalized
+the exception as is and accepted the risk without counsel review on 2026-11-29 (the permission text is in `LICENSE`).
+Open points: attribution review, code written with AI assistance (authorship/ownership is unsettled in many jurisdictions),
+any code an employer or school might claim, and any third-party files copied into the repository. From the first outside
+contribution on, this DCO file governs what contributors agree to.
 Changing the exception later (for example to allow another Google SDK) would need the consent of every contributor who
 signed off since the first outside contribution.

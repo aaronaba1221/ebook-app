@@ -10,7 +10,7 @@ Written 2026-11-27 (US Eastern). Every result below was run on the shared box in
 |---|---|
 | `.github/workflows/ci.yml` | PR/push gate: wrapper validation + DCO, unit tests (all modules), release builds (both flavours, R8), F-Droid gates 1–3, 16 KB (LOAD + RELRO), licence report, lint (non-blocking for now), detekt (if configured), APK sizes, artifacts. |
 | `.github/workflows/reproducible.yml` | Weekly/manual: builds `freeRelease` twice from two absolute paths without the build cache and compares the unsigned APKs. |
-| `scripts/licence-report.py` + `scripts/licence-policy.json` | Stdlib-only licence gate from `:app:dependencies` + POMs in the Gradle cache. Fails on deny-listed, unknown, and review-listed (AGPL/EPL/CC) licences; free also fails on Google SDK / io.legere groups. Proprietary Google SDKs pass only for `play` (GPLv3 §7 draft). |
+| `scripts/licence-report.py` + `scripts/licence-policy.json` | Stdlib-only licence gate from `:app:dependencies` + POMs in the Gradle cache. Fails on deny-listed, unknown, and review-listed (AGPL/EPL/CC) licences; free also fails on Google SDK / io.legere groups. Proprietary Google SDKs pass only for `play` (GPLv3 §7 permission in LICENSE). |
 | `scripts/check-16kb-relro.py` | GNU_RELRO end-alignment rule from developer.android.com/guide/practices/page-sizes, which `check-16kb.sh` does not check. 64-bit fails, 32-bit reports. |
 | `scripts/check-signing-blocks.py` | Fails if a signed APK carries signing-block IDs that `fdroidserver/scanner.py` rejects (0x504B4453 dependency metadata, Frosting, Meituan). |
 

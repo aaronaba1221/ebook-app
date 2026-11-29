@@ -1,7 +1,7 @@
 # Ebook Reader (working title)
 
 Kotlin/Compose ebook reader with read-aloud in the owner's own voice and OCR for scanned pages.
-GPL-3.0-or-later (+ draft GPLv3 section 7 permission for ML Kit, see `LICENSE`). Ships as two flavors:
+GPL-3.0-or-later (+ GPLv3 section 7 permission for ML Kit, see `LICENSE` and `ocr/docs/GPL_EXCEPTION.md`). Ships as two flavors:
 
 | Flavor | Store | OCR | PDF text layer | Crash reporting |
 |---|---|---|---|---|
@@ -15,8 +15,9 @@ GPL-3.0-or-later (+ draft GPLv3 section 7 permission for ML Kit, see `LICENSE`).
     :core:text           plain Kotlin/JVM: SpeakableTextNormalizer + NormalizedText offset map, SentenceSegmenter
     :feature:library     library screen (stub)
     :feature:reader      reader screen (stub; Readium 3.4.0 later)
-    :feature:player      player screen (stub; Media3 MediaSessionService later)
-    :tts                 SpeechEngine API, registry, word-timing fallback; engines: OwnerVoice (sherpa-onnx, stub),
+    :feature:player      player screen (stub); Media3 MediaSessionService skeleton (see docs/read-aloud/DESIGN.md)
+    :tts                 SpeechEngine API, registry, phoneme-weighted word timing, synthesis queue,
+                         TextToSpeechService stub; engines: OwnerVoice (sherpa-onnx, stub),
                          Kokoro (stub), System TextToSpeech (onRangeStart)
     :ui:theme            Pixel's 6 art themes (assets/themes/<slug>), TonalSpot M3 schemes, theme picker grid
     :ocr                 git submodule ./ocr (Lens's repo), flavors play|free
@@ -29,9 +30,9 @@ CMake 3.31.6 / compileSdk 37 (37.2 for our modules; see gradle/libs.versions.tom
 
 ## Repository layout for publishing
 
-The `ocr` submodule URL is **relative** (`../ocr` in `.gitmodules`): the ocr repository must be published **next to**
-this repository on the same host and under the same owner (e.g. `https://codeberg.org/<owner>/app` and
-`https://codeberg.org/<owner>/ocr`), and keep the name `ocr`. Otherwise `git submodule update --init` fails. ocr's own
+The `ocr` submodule URL is **relative** (`../ocr.git` in `.gitmodules`): the ocr repository must be published **next to**
+this repository on the same host and under the same owner (e.g. `https://github.com/<owner>/app` and
+`https://github.com/<owner>/ocr`), and keep the name `ocr`. Otherwise `git submodule update --init` fails. ocr's own
 nested submodule (`third_party/Tesseract4Android`) uses an absolute GitHub URL and is unaffected.
 
 ## Build
@@ -58,3 +59,5 @@ F-Droid: `dependenciesInfo` is off in `:app` (APK and AAB), so AGP adds no 0x504
 CI checks a Gradle-signed free APK with `scripts/check-signing-blocks.py`.
 
 Design decisions: `docs/adr/`.
+
+Read-aloud service / Media3 design (prep): [`docs/read-aloud/DESIGN.md`](docs/read-aloud/DESIGN.md).

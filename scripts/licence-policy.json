@@ -1,10 +1,10 @@
 {
-  "_comment": "Licence policy for scripts/licence-report.py. App licence: GPL-3.0-or-later (+ draft GPLv3 section 7 permission for ML Kit in the play flavour only). Keys are SPDX ids; 'aliases' maps POM <license><name>/<url> text (lower-cased substring) to SPDX. Edit only with Gauge + Jojo sign-off; every exception needs a reason. voice_assets: see its own _comment.",
+  "_comment": "Licence policy for scripts/licence-report.py. App licence: GPL-3.0-or-later (+ GPLv3 section 7 permission for ML Kit in the play flavour only; finalized as is 2026-11-29, risk accepted without counsel review, attribution review still open). Keys are SPDX ids; 'aliases' maps POM <license><name>/<url> text (lower-cased substring) to SPDX. Edit only with Gauge + Jojo sign-off; every exception needs a reason. voice_assets: see its own _comment.",
   "allow": ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "MPL-2.0", "LGPL-2.1-or-later", "LGPL-3.0-or-later", "LGPL-3.0-only", "GPL-3.0-or-later", "GPL-3.0-only", "GPL-2.0-or-later", "CC0-1.0", "Unlicense", "EPL-2.0+GPL-2.0-with-classpath-exception", "GPL-2.0-with-classpath-exception", "Public-Domain", "BSL-1.0", "Unicode-3.0", "ICU", "W3C"],
   "review": ["AGPL-3.0-only", "AGPL-3.0-or-later", "EPL-2.0", "CC-BY-4.0", "CC-BY-SA-4.0", "OFL-1.1"],
   "deny": ["GPL-2.0-only", "EPL-1.0", "CDDL-1.0", "CDDL-1.1", "CPML", "UnRAR", "SSPL-1.0", "BUSL-1.1", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "JSON", "Proprietary"],
   "play_only_allow": {
-    "_comment": "Proprietary Google SDKs allowed ONLY in play variants under the GPLv3 section 7 permission (LICENSE, draft, legal review pending). Never allowed in free.",
+    "_comment": "Proprietary Google SDKs allowed ONLY in play variants under the GPLv3 section 7 permission (LICENSE; finalized as is 2026-11-29). Never allowed in free.",
     "groups": ["com.google.mlkit", "com.google.android.gms", "com.google.android.odml", "com.google.firebase", "com.google.android.datatransport"]
   },
   "free_forbidden_groups": ["com.google.android.gms", "com.google.firebase", "com.google.mlkit", "com.google.android.odml", "io.legere"],
@@ -68,7 +68,7 @@
         "pinned_input": "espeak-ng 1.52.0.1 as bundled in piper-tts==1.8.0 (voice/tools/requirements.txt)",
         "decision": "User, relayed by Jojo, 2026-11-27 (America/New_York): \"I recommend using espeak if it is the preferred pronunciation dictionary for both android and f Droid.\"",
         "reference": "voice/LICENSE_AUDIT.md section D; CONTRIBUTING.md rule 1; LICENSES.md section E",
-        "risk": "Arguably data derived from GPL-3.0-or-later espeak-ng. NOT covered by the GPLv3 section 7 ML Kit permission (LICENSE, draft); may therefore conflict with ML Kit in play. Risk accepted by the user; no counsel review requested. Mitigation: swappable asset with a CMUdict + g2p_en fallback (PER 5.76 %).",
+        "risk": "Arguably data derived from GPL-3.0-or-later espeak-ng. NOT covered by the GPLv3 section 7 ML Kit permission (LICENSE); may therefore conflict with ML Kit in play. Risk accepted by the user; no counsel review requested. Mitigation: swappable asset with a CMUdict + g2p_en fallback (PER 5.76 %).",
         "risk_accepted_by_user": "2026-11-27 (relayed by Jojo): \"I accept the risk, no lawyer review needed.\"",
         "counsel_review": "declined by the user, 2026-11-27",
         "oov_fallback": "g2p_en (Apache-2.0) in both flavours; user, 2026-11-27 (relayed by Jojo): \"Yes, use g2p_en for unknown words in both versions.\""

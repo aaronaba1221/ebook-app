@@ -2,7 +2,7 @@
 // :app -- single activity, Compose, product flavors play | free (dimension "distribution", same as :ocr).
 //   play: ML Kit (through :ocr's playImplementation) + an opt-in Crashlytics hook that is STUBBED (no Firebase dependency,
 //         no google-services.json). Enabling real Crashlytics needs (1) the user's go-ahead, (2) a Firebase project and
-//         (3) a wider GPLv3 section 7 permission: today's draft covers only the Firebase parts that ML Kit itself requires.
+//         (3) a wider GPLv3 section 7 permission: the finalized permission covers only the Firebase parts that ML Kit itself requires.
 //   free: no com.google.android.gms, com.google.firebase, com.google.mlkit, and no PdfiumAndroid (io.legere / *pdfium*)
 //         anywhere (F-Droid). Enforced by
 //         :app:checkFreeClasspath (below) and scripts/check-free-apk.sh.

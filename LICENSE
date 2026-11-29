@@ -1,6 +1,7 @@
-DRAFT, NEEDS LEGAL REVIEW AND ATTRIBUTION REVIEW.
-The section 7 additional permission below is copied from ocr/docs/GPL_EXCEPTION_DRAFT.md (Lens, 2026-11-27). It is not
-in force until the copyright holder(s) publish it and a lawyer has reviewed it. Not legal advice.
+Exception text finalized as is by the copyright holder, risk accepted without counsel review, 2026-11-29.
+The section 7 additional permission below is copied from ocr/docs/GPL_EXCEPTION.md (Lens, 2026-11-27; finalized 2026-11-29).
+Attribution review is still open. The AI-assisted authorship note and other non-exception items in ocr/docs/GPL_EXCEPTION.md
+section 3 remain open. Not legal advice.
 
 SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
 (The `free` / F-Droid build contains no Google ML Kit Libraries; the permission is unused there.)
@@ -8,7 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exce
 ==========================================================================================================================
 
 Ebook Reader (working title)
-Copyright (C) 2026 the Ebook Reader contributors (holder list to be confirmed in legal review)
+Copyright (C) 2026 the Ebook Reader contributors (holder list still to be confirmed; attribution review is open)
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software

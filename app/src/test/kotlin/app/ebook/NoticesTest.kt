@@ -19,4 +19,18 @@ class NoticesTest {
         assertTrue(text.contains("CC BY 4.0"))
         assertTrue(text.contains("https://creativecommons.org/licenses/by/4.0/"))
     }
+
+    @Test fun voiceStackNoticesArePresent() {
+        assertTrue(text.contains("espeak-ng-generated pronunciation lexicon"))
+        assertTrue(text.contains("exception E1"))
+        assertTrue(text.contains("sherpa-onnx 2.0.3"))
+        assertTrue(text.contains("g2p_en"))
+        assertTrue(text.contains("https://github.com/k2-fsa/sherpa-onnx"))
+        assertTrue(text.contains("https://github.com/Kyubyong/g2p"))
+    }
+
+    @Test fun mlKitExceptionIsNoLongerMarkedDraft() {
+        assertTrue(!text.contains("DRAFT, needs legal review"))
+        assertTrue(text.contains("finalized as is by the copyright holder, 2026-11-29"))
+    }
 }
