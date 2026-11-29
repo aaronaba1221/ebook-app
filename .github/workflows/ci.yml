@@ -101,6 +101,21 @@ jobs:
           mkdir -p ci-out/apk
           cp app/build/outputs/apk/play/release/app-play-release-unsigned.apk app/build/outputs/apk/free/release/app-free-release-unsigned.apk ci-out/apk/
 
+      # Voice-stack licence gate (scripts/check-voice-licences.py, Echo/Jojo 2026-11-27): espeak-ng runtime/code and
+      # espeak-ng-data must never be in an APK; the generated lexicon data is allowed only as recorded exception
+      # "espeak-lexicon-data" in scripts/licence-policy.json (voice_assets). Self-test first so a broken gate cannot pass.
+      - name: Voice licence gate - self-test (forbidden items must fail, lexicon data must pass)
+        run: python3 scripts/check-voice-licences.py --self-test
+
+      - name: Voice licence gate - source tree (lexicon asset dir holds only allowed files + lexicon.LICENSE)
+        run: python3 scripts/check-voice-licences.py --tree .
+
+      - name: Voice licence gate - play release APK
+        run: python3 scripts/check-voice-licences.py --variant play ci-out/apk/app-play-release-unsigned.apk
+
+      - name: Voice licence gate - free release APK
+        run: python3 scripts/check-voice-licences.py --variant free ci-out/apk/app-free-release-unsigned.apk
+
       - name: F-Droid gate 1 - resolved classpath (gms / firebase / mlkit / io.legere / *pdfium*)
         run: ./gradlew checkFreeClasspath
 
@@ -135,13 +150,15 @@ jobs:
             scripts/licence-report.py --variant "$v" --deps "build/licence/deps-${v}.txt" --out "build/licence/licence-${v}.tsv"
           done
 
-      # lintRelease reaches the unflavoured library modules. Today :ocr fails (20 errors: NewApi on PdfRendererPreV /
-      # S-extension 13 and WrongConstant in TessNative) and :app has abortOnError = false. Kept non-blocking until Lens
-      # fixes or baselines :ocr and Jojo sets abortOnError = true with a lint-baseline.xml; then delete continue-on-error.
-      - name: Android lint (release variants, all modules)
+      # lintRelease reaches the unflavoured library modules. Blocking since 2026-11-29: Gauge's cold run on main e37c74c
+      # (ocr 2d6d794) and 20e501b (ocr afb2d92) found 0 errors in all 10 lint reports (:ocr play 1 UseKtx warning, as Jojo reported). :app still has
+      # lint { abortOnError = false }, so Gradle alone would not fail on :app errors; check-lint-results.py fails the
+      # step on any Error/Fatal in any lint-results-*.xml.
+      - name: Android lint (release variants, all modules; blocking)
         id: lint
-        continue-on-error: true
-        run: ./gradlew --stacktrace --continue lintPlayRelease lintFreeRelease lintRelease
+        run: |
+          ./gradlew --stacktrace --continue lintPlayRelease lintFreeRelease lintRelease
+          scripts/check-lint-results.py
 
       - name: detekt (only if configured)
         if: hashFiles('config/detekt/detekt.yml') != ''

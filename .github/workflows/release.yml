@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DRAFT release workflow (Gauge, QA, 2026-11-29). Not active until (1) Jojo applies the env-only signingConfig patch
+# (qa/patches/0001-app-upload-signing-from-env.patch, outside this repo), (2) the user creates the upload key and the
+# protected "release" environment with its secrets (qa/signing-and-ci-secrets.md). Until (1), the "signed" outputs
+# below come out unsigned and the signature-verification step fails, which is the intended safe default.
+#
+# User decisions (relayed via Jojo, 2026-11-29): Play App Signing with the user's own upload key (kept offline, stored as
+# CI secrets); F-Droid builds and signs the free flavour itself, after the Play release.
+#
+# Actions pinned to full commit SHAs (same pins as ci.yml, resolved 2026-11-27 with `git ls-remote`):
+#   actions/checkout v7.0.1 3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/setup-java v6.3.0 d1374f8ac74474200d16ef8ecee22c7ae7a51880
+#   android-actions/setup-android v4.0.4 be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+#   gradle/actions v6.4.1 8da46b539cd8fe6ab27ca75128919a18d757604c
+#   actions/upload-artifact v7.0.2 cf430e030ddbb5b0abf93d22962f4752f3646cd9
+#   (optional, commented out) r0adkll/upload-google-play v1.1.5 e738b9dd8f2476ea806d921b64aacd24f34515a5 (2026-11-29)
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      sign_free_apk:
+        description: "Also build a signed free APK for GitHub Releases (signed with the upload key; see qa/signing-and-ci-secrets.md)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  JAVA_VERSION: "21"
+  SDK_PACKAGES: >-
+    platform-tools
+    platforms;android-36
+    platforms;android-37.0
+    platforms;android-37.2
+    build-tools;36.0.0
+    ndk;27.3.13750724
+    cmake;3.31.6
+
+jobs:
+  release:
+    name: Signed Play AAB (+ optional signed free APK), all gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # Protected environment: required reviewer = the user, deployment branches/tags limited to v*.*.* tags and main.
+    # The four UPLOAD_* secrets live ONLY in this environment, never as repository secrets.
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: DCO (whole history up to the tag)
+        run: scripts/check-dco.sh HEAD
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ${{ env.SDK_PACKAGES }}
+          log-accepted-android-sdk-licenses: false
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Release builds neither read nor write the shared Gradle cache (no cache poisoning, no secrets in cache entries).
+          cache-disabled: true
+
+      - name: Unit tests (all modules)
+        run: ./gradlew --no-build-cache --stacktrace test
+
+      - name: Android lint (release variants, all modules; blocking)
+        run: |
+          ./gradlew --no-build-cache --stacktrace --continue lintPlayRelease lintFreeRelease lintRelease
+          scripts/check-lint-results.py
+
+      - name: F-Droid gate 1 - resolved classpath
+        run: ./gradlew --no-build-cache checkFreeClasspath
+
+      # ---- Upload key: lives on disk only between this step and the shred step below. ----
+      - name: Decode upload keystore to a temp file
+        env:
+          UPLOAD_KEYSTORE_B64: ${{ secrets.UPLOAD_KEYSTORE_B64 }}
+        run: |
+          umask 077
+          if [ -z "${UPLOAD_KEYSTORE_B64}" ]; then echo "::error::UPLOAD_KEYSTORE_B64 is not set in the release environment"; exit 1; fi
+          printf '%s' "${UPLOAD_KEYSTORE_B64}" | base64 --decode > "$RUNNER_TEMP/upload.p12"
+          echo "UPLOAD_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
+
+      - name: Build signed play AAB + play APK (and free APK if requested)
+        env:
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+          SIGN_FREE: ${{ inputs.sign_free_apk && 'true' || 'false' }}
+        run: |
+          tasks="bundlePlayRelease assemblePlayRelease"
+          if [ "${SIGN_FREE}" = "true" ]; then tasks="$tasks assembleFreeRelease"; fi
+          # shellcheck disable=SC2086 # word splitting of the task list is intended
+          ./gradlew --no-build-cache --stacktrace $tasks
+
+      - name: Shred upload keystore
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/upload.p12" ]; then shred -u -z -n 3 "$RUNNER_TEMP/upload.p12"; fi
+          test ! -e "$RUNNER_TEMP/upload.p12"
+          echo "UPLOAD_KEYSTORE_FILE=" >> "$GITHUB_ENV"
+      # ---- No key material on disk from here on. ----
+
+      - name: Unsigned free APK for the gates (when no signed free APK was requested)
+        if: ${{ !inputs.sign_free_apk }}
+        run: ./gradlew --no-build-cache assembleFreeRelease
+
+      - name: Collect outputs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab out/
+          cp app/build/outputs/apk/play/release/app-play-release.apk out/
+          cp app/build/outputs/apk/free/release/app-free-release*.apk out/
+          ls -l out
+
+      # UPLOAD_CERT_SHA256 is a plain environment VARIABLE (not a secret): the upload certificate's SHA-256 fingerprint as
+      # printed by `keytool -list -v`, colon-separated upper-case hex. It proves the right key was used.
+      - name: Verify signatures (AAB jar signature, APK v2/v3) and upload-certificate fingerprint
+        env:
+          EXPECTED: ${{ vars.UPLOAD_CERT_SHA256 }}
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          # jarsigner prints self-signed / JarInputStream warnings for every AAB (expected for an upload key); only the
+          # verdict matters. Checked locally 2026-11-29 with a throwaway key on e37c74c + Jojo's patch.
+          jarsigner -verify out/app-play-release.aab > out/jarsigner-aab.txt 2>&1 || { cat out/jarsigner-aab.txt; exit 1; }
+          grep -q '^jar verified\.' out/jarsigner-aab.txt
+          aab_fp=$(keytool -printcert -jarfile out/app-play-release.aab | awk '/SHA256:/{print $2; exit}')
+          "$BT/apksigner" verify --min-sdk-version 26 --print-certs out/app-play-release.apk | tee out/apksigner-play.txt
+          echo "AAB signer SHA-256: ${aab_fp}"
+          if [ -n "${EXPECTED}" ] && [ "${aab_fp}" != "${EXPECTED}" ]; then echo "::error::AAB not signed with the registered upload key"; exit 1; fi
+
+      - name: Voice licence gate - self-test
+        run: python3 scripts/check-voice-licences.py --self-test
+
+      - name: Voice licence gate - source tree
+        run: python3 scripts/check-voice-licences.py --tree .
+
+      - name: Voice licence gate - play APK (same build as the AAB)
+        run: python3 scripts/check-voice-licences.py --variant play out/app-play-release.apk
+
+      - name: Voice licence gate - free APK
+        run: python3 scripts/check-voice-licences.py --variant free out/app-free-release*.apk
+
+      - name: F-Droid gate 2 - built free APK
+        run: scripts/check-free-apk.sh out/app-free-release*.apk
+
+      - name: 16 KB page size (zip alignment, LOAD p_align, GNU_RELRO) on the release APKs
+        run: |
+          scripts/check-16kb.sh out/*.apk
+          scripts/check-16kb-relro.py out/*.apk
+
+      # An unsigned APK has no signing block (the script exits 2), so the free APK is checked here only when it was
+      # signed; otherwise ci.yml's F-Droid gate 3 (throwaway key) covers it on the same commit.
+      - name: APK signing blocks (no 0x504B4453 dependency-metadata block)
+        env:
+          SIGN_FREE: ${{ inputs.sign_free_apk && 'true' || 'false' }}
+        run: |
+          scripts/check-signing-blocks.py out/app-play-release.apk
+          if [ "${SIGN_FREE}" = "true" ]; then scripts/check-signing-blocks.py out/app-free-release.apk; fi
+
+      - name: Licence report (both flavours)
+        run: |
+          mkdir -p out/licence
+          for v in free play; do
+            ./gradlew -q :app:dependencies --configuration "${v}ReleaseRuntimeClasspath" > "out/licence/deps-${v}.txt"
+            scripts/licence-report.py --variant "$v" --deps "out/licence/deps-${v}.txt" --out "out/licence/licence-${v}.tsv"
+          done
+
+      - name: Checksums
+        run: (cd out && sha256sum ./*.aab ./*.apk > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.ref_name }}
+          path: |
+            out/
+            app/build/outputs/mapping/
+          retention-days: 90
+          if-no-files-found: error
+
+      # Optional, OFF: upload the AAB to the Play internal track. Needs a Play Console service account with release
+      # permission, stored as PLAY_SERVICE_ACCOUNT_JSON in the release environment, and the first AAB uploaded by hand
+      # (Play needs the package name to exist). Never targets production: production stays a manual Play Console step.
+      # - name: Upload to Google Play (internal track, draft)
+      #   uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+      #   with:
+      #     serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      #     packageName: app.ebook.reader
+      #     releaseFiles: out/app-play-release.aab
+      #     track: internal
+      #     status: draft
+      #     mappingFile: app/build/outputs/mapping/playRelease/mapping.txt
