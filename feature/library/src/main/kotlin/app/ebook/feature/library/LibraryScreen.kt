@@ -23,12 +23,13 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val content = LibraryContent(books)
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Library", style = MaterialTheme.typography.headlineMedium)
-        if (books.isEmpty()) {
+        if (content.isEmpty) {
             Text("No books yet. Import an EPUB, PDF or scanned pages to start.", style = MaterialTheme.typography.bodyLarge)
         } else {
-            books.forEach { b -> Button(onClick = { onOpenBook(b) }) { Text(b.title) } }
+            content.books.forEach { b -> Button(onClick = { onOpenBook(b) }) { Text(b.title) } }
         }
         Button(onClick = onImport) { Text("Import a book") }
         Button(onClick = onOpenSettings) { Text("Settings") }

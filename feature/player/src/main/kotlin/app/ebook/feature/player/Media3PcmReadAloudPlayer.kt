@@ -169,12 +169,13 @@ class Media3PcmReadAloudPlayer(
         val snapshot = controller.snapshot()
         val rate = snapshot?.sampleRateHz ?: 22_050
         val positionMs = if (rate > 0) (snapshot?.atFrame ?: 0L) * 1000L / rate else 0L
-        val playbackState = when {
-            session == null || playlist.isEmpty() -> Player.STATE_IDLE
-            controller.isEnded.value -> Player.STATE_ENDED
-            snapshot != null || controller.isPlaying.value -> Player.STATE_READY
-            else -> Player.STATE_BUFFERING
-        }
+        val playbackState = sessionPlaybackState(
+            hasSession = session != null,
+            playlistEmpty = playlist.isEmpty(),
+            isEnded = controller.isEnded.value,
+            hasPreparedSnapshot = snapshot != null,
+            isPlaying = controller.isPlaying.value,
+        )
         val safeIndex = if (playlist.isEmpty()) 0 else index.coerceIn(0, playlist.lastIndex)
         val builder = State.Builder()
             .setAvailableCommands(commands)
@@ -242,5 +243,23 @@ class Media3PcmReadAloudPlayer(
 
     companion object {
         const val PLAYHEAD_POLL_MS = 50L
+
+        /**
+         * Media3 [Player] state for a loaded read-aloud session. Idle when nothing is queued,
+         * ended after the last sentence, ready once PCM is prepared (or already playing),
+         * otherwise buffering.
+         */
+        fun sessionPlaybackState(
+            hasSession: Boolean,
+            playlistEmpty: Boolean,
+            isEnded: Boolean,
+            hasPreparedSnapshot: Boolean,
+            isPlaying: Boolean,
+        ): Int = when {
+            !hasSession || playlistEmpty -> Player.STATE_IDLE
+            isEnded -> Player.STATE_ENDED
+            hasPreparedSnapshot || isPlaying -> Player.STATE_READY
+            else -> Player.STATE_BUFFERING
+        }
     }
 }

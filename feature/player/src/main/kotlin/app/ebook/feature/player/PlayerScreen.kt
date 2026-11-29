@@ -24,7 +24,7 @@ fun PlayerScreen(engine: SpeechEngine?, onBack: () -> Unit, modifier: Modifier =
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Now playing", style = MaterialTheme.typography.headlineMedium)
         Text(engine?.displayName ?: "No voice available", style = MaterialTheme.typography.bodyLarge)
-        if (engine?.isSyntheticVoice == true) AssistChip(onClick = {}, label = { Text("AI voice") })
+        if (showsAiVoiceDisclosure(engine?.isSyntheticVoice)) AssistChip(onClick = {}, label = { Text("AI voice") })
         Button(onClick = onBack) { Text("Back") }
     }
 }

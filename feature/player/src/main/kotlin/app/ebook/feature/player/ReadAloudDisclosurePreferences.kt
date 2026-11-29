@@ -33,6 +33,10 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
 
         fun shouldShowExplainer(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
             voiceKind == ReadAloudVoiceKind.CLONED && !explainerDismissed
+
+        /** Playback may start only after the explainer has been dismissed, or when the voice is not cloned. */
+        fun mayStartPlayback(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
+            !shouldShowExplainer(explainerDismissed, voiceKind)
     }
 }
 
