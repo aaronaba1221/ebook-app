@@ -154,10 +154,14 @@ androidComponents {
 }
 
 // JVM tests: a plain File path (not a Provider) so the old SourceSet API accepts it,
-// with builtBy so tasks like compress*UnitTestJavaRes depend on the copy.
+// with builtBy so tasks like compress*UnitTestJavaRes depend on the copy. Also
+// depend explicitly: AGP's CompressJavaResTask did not always inherit builtBy.
 android.sourceSets.getByName("test").resources.srcDir(
     files("build/generated/licenseAsset").builtBy(copyLicenseAsset),
 )
+tasks.configureEach {
+    if (name.contains("UnitTest")) dependsOn(copyLicenseAsset)
+}
 
 dependencies {
     implementation(project(":core:model"))
