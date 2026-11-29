@@ -49,12 +49,34 @@ android {
         }
     }
 
+    // Upload-key signing for Play releases, read from environment variables ONLY (set by .github/workflows/release.yml
+    // from the protected "release" environment's secrets). Never read from gradle.properties or local.properties, never
+    // committed. If any variable is missing (local builds, ci.yml, F-Droid's buildserver) the release build stays unsigned.
+    val uploadKeystore = providers.environmentVariable("UPLOAD_KEYSTORE_FILE").orNull
+    val uploadStorePassword = providers.environmentVariable("UPLOAD_KEYSTORE_PASSWORD").orNull
+    val uploadKeyAlias = providers.environmentVariable("UPLOAD_KEY_ALIAS").orNull
+    val uploadKeyPassword = providers.environmentVariable("UPLOAD_KEY_PASSWORD").orNull
+    val hasUploadKey = listOf(uploadKeystore, uploadStorePassword, uploadKeyAlias, uploadKeyPassword).all { !it.isNullOrEmpty() }
+    if (hasUploadKey && uploadKeystore != null && uploadStorePassword != null &&
+        uploadKeyAlias != null && uploadKeyPassword != null
+    ) {
+        signingConfigs {
+            create("upload") {
+                storeFile = file(uploadKeystore)
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signing is configured by CI from secrets (Gauge's plan); a local release build is unsigned.
+            if (hasUploadKey) signingConfig = signingConfigs.getByName("upload")
         }
     }
 
