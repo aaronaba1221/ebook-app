@@ -48,6 +48,11 @@ Both flavors
       Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
 - tessdata_fast eng.traineddata (Apache-2.0)
 - AndroidX, Jetpack Compose (Apache-2.0); Kotlin, kotlinx.coroutines, kotlinx.serialization (Apache-2.0)
+- AndroidX DataStore Preferences 1.3.0 (datastore-preferences; Apache-2.0). Wired as a
+  :feature:player dependency (2026-11-29) for the cloned-voice explainer DataStore flag.
+  Checked against https://developer.android.com/jetpack/androidx/releases/datastore
+  (Version 1.3.0, 21 Oct 2026) and Google Maven metadata (`<release>1.3.0</release>`,
+  lastUpdated 20261021170535).
 - AndroidX Media3 1.11.1 (media3-exoplayer, media3-session, media3-common; Apache-2.0). Wired as a
   :feature:player dependency (2026-11-29). Checked 2026-11-29 against the official
   androidx/media repository at tag 1.11.1 (https://github.com/androidx/media/tree/1.11.1). That

@@ -14,6 +14,7 @@
 | Piper base voice `en_US-hifi_tts_92-medium` (fine-tuned) | CC BY 4.0 (dataset: Hi-Fi TTS, NVIDIA Corporation) | play, free | one `.onnx` + `tokens.txt` | OK with credit (NOTICE, in-app) |
 | sherpa-onnx 2.0.3 | Apache-2.0 | play, free | `.so` (arm64) | OK; no NOTICE file upstream |
 | AndroidX Media3 1.11.1 (`media3-exoplayer`, `media3-session`, `media3-common`) | Apache-2.0 | play, free | AAR (no native in these artifacts) | Wired as a `:feature:player` dependency (2026-11-29). Official androidx/media tag 1.11.1 and the 1.11.1 Google Maven AARs have **no NOTICE file** to excerpt (checked 2026-11-29; see NOTICE). Official notes: https://developer.android.com/jetpack/androidx/releases/media3 |
+| AndroidX DataStore Preferences 1.3.0 (`datastore-preferences`) | Apache-2.0 | play, free | AAR | Wired as a `:feature:player` dependency (2026-11-29) for the cloned-voice explainer DataStore flag. Checked against https://developer.android.com/jetpack/androidx/releases/datastore (Version 1.3.0, 21 Oct 2026) and Google Maven metadata (`<release>1.3.0</release>`, lastUpdated 20261021170535). |
 | ONNX Runtime 1.28.2 (inside sherpa's AAR) | MIT | play, free | `libonnxruntime.so` | OK; ThirdPartyNotices TODO (1.28.2 set UNVERIFIED) |
 | g2p_en (OOV model, Kotlin port) | Apache-2.0 | play, free | 3.3 MB weights | OK |
 | CMUdict | BSD-2-style (CMU notice) | play, free | word list only (build input); fallback pack | OK; notice in NOTICE |
