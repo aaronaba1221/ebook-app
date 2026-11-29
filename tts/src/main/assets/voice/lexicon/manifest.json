@@ -1,0 +1,28 @@
+{
+ "created": "2026-11-27T01:44:11.016245-05:00",
+ "voice_config": "en_US-hifi_tts_92-medium (piper_version 1.5.0)",
+ "espeak_via": "piper-tts 1.8.0",
+ "words": 178281,
+ "overlay_words": 3000,
+ "topn": 3000,
+ "books": [
+  "1342",
+  "11",
+  "1661",
+  "2701",
+  "36",
+  "120",
+  "1260"
+ ],
+ "context_sentences_used": 12345,
+ "cmudict": "cmusphinx/cmudict cmudict.dict (BSD-style)",
+ "sherpa_lexicon_keys_used_as_wordlist_only": true,
+ "lexicon_sha256": "ea67e4c1945957d962849f8d7802dfe5adbebefc898b3c2baf48f9066f9d3d59",
+ "cluster_pua": {
+  "a\u026a": "0xe000",
+  "a\u028a": "0xe001",
+  "\u0254\u026a": "0xe002",
+  "e\u026a": "0xe003",
+  "o\u028a": "0xe004"
+ }
+}
