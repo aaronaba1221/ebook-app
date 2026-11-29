@@ -1,0 +1,7 @@
+# Expected sha256 of stripped artifacts/minimal/jniLibs/<abi>/*.so
+# built from third_party/sherpa-android-build (Echo 1d802ad: NDK r28c, ORT 1.28.0 minimal, sherpa-onnx v2.0.3).
+# Verified 2026-11-29 (Echo STATUS.md and Jojo rebuild).
+arm64-v8a/libonnxruntime.so  a96c50ab8196b9de8d61a4dbaabc3094be3edce19ed5068b0948bf5a91d8e972
+arm64-v8a/libsherpa-onnx-jni.so  153b2962419fc912197dbd645705486922350ee6e682465bec991099693a6697
+x86_64/libonnxruntime.so  173aa5e4bcd9e41b6aa122755982309956aa4a190626878bac1e2fb05c59ee1d
+x86_64/libsherpa-onnx-jni.so  9a112dab3544fb9c2cc83d7b893b8379d777713d6ec64961a320da4560851ed2

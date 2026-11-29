@@ -25,6 +25,7 @@ include(":feature:library")
 include(":feature:reader")
 include(":feature:player")
 include(":tts")
+include(":tts:sherpa-native")
 include(":ui:theme")
 
 // Lens's OCR, brought in unchanged as the git submodule ./ocr (its own repo).

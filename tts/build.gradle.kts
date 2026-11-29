@@ -28,8 +28,9 @@ dependencies {
     api(project(":core:text"))
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
-    // sherpa-onnx (Apache-2.0) is NOT a dependency yet: it is not on Maven Central, and F-Droid needs it built from source
-    // (JNI + onnxruntime). Pin v2.0.3 (Echo's choice) when OwnerVoiceEngine is wired. UNVERIFIED packaging route.
+    // sherpa-onnx v2.0.3 + ORT 1.28.0, both built from source (third_party/sherpa-android-build).
+    // Apache-2.0 / MIT. The .so files are not committed; CI and F-Droid run build.sh first.
+    implementation(project(":tts:sherpa-native"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
