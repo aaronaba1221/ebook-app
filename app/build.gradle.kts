@@ -113,11 +113,6 @@ android {
         abortOnError = true
     }
 
-    // L-G04: ship the full repo LICENSE as an asset in both flavor APKs (notices screen can show it).
-    sourceSets {
-        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/licenseAsset"))
-        getByName("test").resources.srcDir(layout.buildDirectory.dir("generated/licenseAsset"))
-    }
 }
 
 kotlin {
@@ -125,19 +120,41 @@ kotlin {
 }
 
 // L-G04: copy the repo LICENSE into generated assets / unit-test resources so both APKs and
-// JVM tests read the same text as LICENSE at the repository root.
-val copyLicenseAsset = tasks.register<Copy>("copyLicenseAsset") {
+// JVM tests read the same text as LICENSE at the repository root. Wired through the Variant
+// API because AGP 9 rejects Provider paths on the old SourceSet.srcDir API.
+abstract class CopyLicenseAssetTask : DefaultTask() {
+    @get:InputFile
+    abstract val licenseFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val dest = outputDirectory.get().asFile
+        dest.mkdirs()
+        licenseFile.get().asFile.copyTo(dest.resolve("LICENSE"), overwrite = true)
+    }
+}
+
+val copyLicenseAsset = tasks.register<CopyLicenseAssetTask>("copyLicenseAsset") {
     group = "build"
     description = "Copy the repository LICENSE into generated APK assets and unit-test resources."
-    from(rootProject.file("LICENSE"))
-    into(layout.buildDirectory.dir("generated/licenseAsset"))
-    rename { "LICENSE" }
+    licenseFile.set(rootProject.layout.projectDirectory.file("LICENSE"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/licenseAsset"))
 }
-tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(copyLicenseAsset)
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            copyLicenseAsset,
+            CopyLicenseAssetTask::outputDirectory,
+        )
+    }
 }
-tasks.matching { it.name.startsWith("process") && it.name.contains("UnitTest") && it.name.endsWith("Resources") }
-    .configureEach { dependsOn(copyLicenseAsset) }
+
+// JVM tests: a plain File path (not a Provider) so the old SourceSet API accepts it.
+android.sourceSets.getByName("test").resources.srcDir(file("build/generated/licenseAsset"))
 tasks.withType<Test>().configureEach { dependsOn(copyLicenseAsset) }
 
 dependencies {
