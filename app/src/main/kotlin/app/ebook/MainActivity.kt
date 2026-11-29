@@ -60,15 +60,15 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val dark = settings.appearance.isDark(systemDark)
             val motionScale = remember { MotionPolicy.animatorDurationScale(contentResolver) }
-            EbookTheme(
-                spec = themes.firstOrNull { it.id == themeId },
-                dark = dark,
-                artNeutralTable = artNeutral,
-            ) {
-                Crossfade(
-                    targetState = themeId to dark,
-                    animationSpec = tween(MotionPolicy.transitionDurationMs(motionScale)),
-                    label = "theme",
+            Crossfade(
+                targetState = themeId to dark,
+                animationSpec = tween(MotionPolicy.transitionDurationMs(motionScale)),
+                label = "theme",
+            ) { (fadeThemeId, fadeDark) ->
+                EbookTheme(
+                    spec = themes.firstOrNull { it.id == fadeThemeId },
+                    dark = fadeDark,
+                    artNeutralTable = artNeutral,
                 ) {
                     Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                         when (stack.last()) {
@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = { go(Routes.SETTINGS) },
                                 artHeader = {
                                     LibraryArtHeader(
-                                        slug = themeId,
+                                        slug = fadeThemeId,
                                         animatedOptIn = settings.animatedLibraryHeader,
                                         libraryIsPopulated = true,
                                         animatorDurationScale = motionScale,
