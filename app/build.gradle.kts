@@ -153,9 +153,11 @@ androidComponents {
     }
 }
 
-// JVM tests: a plain File path (not a Provider) so the old SourceSet API accepts it.
-android.sourceSets.getByName("test").resources.srcDir(file("build/generated/licenseAsset"))
-tasks.withType<Test>().configureEach { dependsOn(copyLicenseAsset) }
+// JVM tests: a plain File path (not a Provider) so the old SourceSet API accepts it,
+// with builtBy so tasks like compress*UnitTestJavaRes depend on the copy.
+android.sourceSets.getByName("test").resources.srcDir(
+    files("build/generated/licenseAsset").builtBy(copyLicenseAsset),
+)
 
 dependencies {
     implementation(project(":core:model"))
