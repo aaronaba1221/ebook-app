@@ -141,6 +141,15 @@ abstract class CopyLicenseAssetTask : DefaultTask() {
     @get:InputFile
     abstract val libjpegReadmeFile: RegularFileProperty
 
+    @get:InputFile
+    abstract val sherpaOnnxLicenseFile: RegularFileProperty
+
+    @get:InputFile
+    abstract val onnxruntimeLicenseFile: RegularFileProperty
+
+    @get:InputFile
+    abstract val onnxruntimeThirdPartyNoticesFile: RegularFileProperty
+
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
@@ -167,6 +176,9 @@ abstract class CopyLicenseAssetTask : DefaultTask() {
         copyRequired(leptonicaFile, licenses.resolve("LEPTONICA-BSD-2.txt"))
         copyRequired(libpngFile, licenses.resolve("LIBPNG.txt"))
         copyRequired(libjpegReadmeFile, licenses.resolve("LIBJPEG-IJG-README.txt"))
+        copyRequired(sherpaOnnxLicenseFile, licenses.resolve("LICENSE.sherpa-onnx"))
+        copyRequired(onnxruntimeLicenseFile, licenses.resolve("LICENSE.onnxruntime"))
+        copyRequired(onnxruntimeThirdPartyNoticesFile, licenses.resolve("ThirdPartyNotices.onnxruntime.txt"))
         val testRoot = testLicenseRootDirectory.get().asFile
         testRoot.mkdirs()
         dest.resolve("LICENSE").copyTo(testRoot.resolve("LICENSE"), overwrite = true)
@@ -184,6 +196,10 @@ val copyLicenseAsset = tasks.register<CopyLicenseAssetTask>("copyLicenseAsset") 
     leptonicaFile.set(root.file("$t4aCpp/leptonica/src/leptonica-license.txt"))
     libpngFile.set(root.file("$t4aCpp/libpng/src/LICENSE"))
     libjpegReadmeFile.set(root.file("$t4aCpp/libjpeg/src/README"))
+    val sherpaLicenses = "tts/sherpa-native/src/main/assets/licenses"
+    sherpaOnnxLicenseFile.set(root.file("$sherpaLicenses/LICENSE.sherpa-onnx"))
+    onnxruntimeLicenseFile.set(root.file("$sherpaLicenses/LICENSE.onnxruntime"))
+    onnxruntimeThirdPartyNoticesFile.set(root.file("$sherpaLicenses/ThirdPartyNotices.onnxruntime.txt"))
     outputDirectory.set(layout.buildDirectory.dir("generated/licenseAsset"))
     testLicenseRootDirectory.set(layout.buildDirectory.dir("generated/licenseAssetTestRoot"))
 }

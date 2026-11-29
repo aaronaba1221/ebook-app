@@ -46,14 +46,23 @@ object Notices {
                 "covered by the section 7 ML Kit permission. See lexicon.LICENSE and voice/LICENSE_AUDIT.md section D.",
         ),
         Notice(
-            "sherpa-onnx 2.0.3",
+            "sherpa-onnx 2.0.3 (from source)",
             "Apache-2.0",
-            "https://github.com/k2-fsa/sherpa-onnx. Copyright is stated per source file, e.g. " +
-                "\"Copyright (c) 2023 Xiaomi Corporation\" (sherpa-onnx/csrc/offline-tts.cc). The v2.0.3 tree has " +
-                "no NOTICE file, so there is no NOTICE text to reproduce. Statically linked into " +
-                "libsherpa-onnx-jni.so: kaldi-native-fbank 1.23.1, kaldi-decoder 0.4.0, simple-sentencepiece 0.7, " +
-                "openfst/kaldifst (all Apache-2.0), nlohmann/json 3.12.0 (MIT); their copyright lines to be " +
-                "generated from their LICENSE files (TODO).",
+            "https://github.com/k2-fsa/sherpa-onnx. Built from source at tag v2.0.3 " +
+                "(38016c6e0622e90bf417c35e8b47e0eb805af417) for arm64-v8a and x86_64. Copyright is stated per " +
+                "source file, e.g. \"Copyright (c) 2023 Xiaomi Corporation\" (sherpa-onnx/csrc/offline-tts.cc). " +
+                "The v2.0.3 tree has no NOTICE file. Statically linked into libsherpa-onnx-jni.so: " +
+                "kaldi-native-fbank 1.23.1, kaldi-decoder 0.4.0, simple-sentencepiece 0.7, openfst/kaldifst " +
+                "(all Apache-2.0), nlohmann/json 3.12.0 (MIT). Upstream LICENSE:\n\n" + packaged.sherpaOnnx,
+        ),
+        Notice(
+            "ONNX Runtime 1.28.0 (from-source minimal, reduced ops)",
+            "MIT",
+            "Built from source (tag v1.28.0) together with sherpa-onnx, not taken from the sherpa-onnx " +
+                "Android AAR. The MIT licence and ThirdPartyNotices.txt are taken from that ORT 1.28.0 source " +
+                "tree and packaged as assets/licenses/LICENSE.onnxruntime and " +
+                "assets/licenses/ThirdPartyNotices.onnxruntime.txt.\n\n" +
+                packaged.onnxruntime + "\n\n" + packaged.onnxruntimeThirdPartyNotices,
         ),
         Notice(
             "g2p_en (out-of-vocabulary pronunciation model)",

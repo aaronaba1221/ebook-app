@@ -11,6 +11,9 @@ data class PackagedLicenses(
     val leptonicaBsd2: String,
     val libpng: String,
     val libjpegIjg: String,
+    val sherpaOnnx: String,
+    val onnxruntime: String,
+    val onnxruntimeThirdPartyNotices: String,
 )
 
 /**
@@ -25,6 +28,9 @@ object LicenseAssets {
     const val LEPTONICA_ASSET = "licenses/LEPTONICA-BSD-2.txt"
     const val LIBPNG_ASSET = "licenses/LIBPNG.txt"
     const val LIBJPEG_ASSET = "licenses/LIBJPEG-IJG-README.txt"
+    const val SHERPA_ONNX_ASSET = "licenses/LICENSE.sherpa-onnx"
+    const val ONNXRUNTIME_ASSET = "licenses/LICENSE.onnxruntime"
+    const val ONNXRUNTIME_THIRD_PARTY_ASSET = "licenses/ThirdPartyNotices.onnxruntime.txt"
 
     val ALL_ASSETS: List<String> = listOf(
         ASSET_NAME,
@@ -33,6 +39,9 @@ object LicenseAssets {
         LEPTONICA_ASSET,
         LIBPNG_ASSET,
         LIBJPEG_ASSET,
+        SHERPA_ONNX_ASSET,
+        ONNXRUNTIME_ASSET,
+        ONNXRUNTIME_THIRD_PARTY_ASSET,
     )
 
     private const val SECTION_7_START = "Additional permission under GNU GPL version 3 section 7"
@@ -59,5 +68,8 @@ object LicenseAssets {
         leptonicaBsd2 = read(open(LEPTONICA_ASSET)),
         libpng = read(open(LIBPNG_ASSET)),
         libjpegIjg = read(open(LIBJPEG_ASSET)),
+        sherpaOnnx = read(open(SHERPA_ONNX_ASSET)),
+        onnxruntime = read(open(ONNXRUNTIME_ASSET)),
+        onnxruntimeThirdPartyNotices = read(open(ONNXRUNTIME_THIRD_PARTY_ASSET)),
     )
 }

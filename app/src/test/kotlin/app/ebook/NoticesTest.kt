@@ -31,6 +31,7 @@ class NoticesTest {
         assertTrue(text.contains("espeak-ng-generated pronunciation lexicon"))
         assertTrue(text.contains("exception E1"))
         assertTrue(text.contains("sherpa-onnx 2.0.3"))
+        assertTrue(text.contains("ONNX Runtime 1.28.0"))
         assertTrue(text.contains("g2p_en"))
         assertTrue(text.contains("https://github.com/k2-fsa/sherpa-onnx"))
         assertTrue(text.contains("https://github.com/Kyubyong/g2p"))
@@ -70,6 +71,12 @@ class NoticesTest {
                 "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/libpng/src/LICENSE",
             LicenseAssets.LIBJPEG_ASSET to
                 "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/libjpeg/src/README",
+            LicenseAssets.SHERPA_ONNX_ASSET to
+                "tts/sherpa-native/src/main/assets/licenses/LICENSE.sherpa-onnx",
+            LicenseAssets.ONNXRUNTIME_ASSET to
+                "tts/sherpa-native/src/main/assets/licenses/LICENSE.onnxruntime",
+            LicenseAssets.ONNXRUNTIME_THIRD_PARTY_ASSET to
+                "tts/sherpa-native/src/main/assets/licenses/ThirdPartyNotices.onnxruntime.txt",
         )
         for ((asset, relative) in pairs) {
             val packagedBytes = LicenseTestAssets.require(asset).toByteArray(Charsets.UTF_8)
@@ -96,6 +103,12 @@ class NoticesTest {
         val libjpeg = notices.single { it.component.contains("libjpeg") }
         assertTrue(libjpeg.text.startsWith(app.ebook.notices.Notices.IJG_LINE))
         assertTrue(libjpeg.text.contains(packaged.libjpegIjg))
+        val sherpa = notices.single { it.component.startsWith("sherpa-onnx 2.0.3") }
+        assertTrue(sherpa.text.contains(packaged.sherpaOnnx))
+        val ort = notices.single { it.component.startsWith("ONNX Runtime 1.28.0") }
+        assertTrue(ort.text.contains(packaged.onnxruntime))
+        assertTrue(ort.text.contains(packaged.onnxruntimeThirdPartyNotices))
+        assertTrue(ort.text.contains("Copyright (c) Microsoft Corporation"))
     }
 
     @Test fun missingClasspathAssetFailsTheTest() {

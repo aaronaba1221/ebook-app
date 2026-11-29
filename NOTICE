@@ -96,14 +96,18 @@ voice/LICENSE_AUDIT.md (section D). Not legal advice. Items marked UNVERIFIED co
     The repository has no AUTHORS file (checked 2026-11-27); other contributors are listed in its git history only.
 
 - sherpa-onnx v2.0.3 (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx
-  Copyright is stated per source file, e.g. "Copyright (c) 2023 Xiaomi Corporation" (sherpa-onnx/csrc/offline-tts.cc).
-  The v2.0.3 tree has no NOTICE file, so there is no NOTICE text to reproduce. Statically linked into libsherpa-onnx-jni.so:
-  kaldi-native-fbank 1.23.1, kaldi-decoder 0.4.0, simple-sentencepiece 0.7, openfst/kaldifst (all Apache-2.0),
-  nlohmann/json 3.12.0 (MIT); their copyright lines to be generated from their LICENSE files (TODO).
-- ONNX Runtime 1.28.2 (MIT), as built into the sherpa-onnx 2.0.3 Android AAR (https://github.com/csukuangfj/onnxruntime-libs):
-  MIT License, Copyright (c) Microsoft Corporation (text from the LICENSE inside the PyPI onnxruntime 1.28.0 package;
-  the 1.28.2 Android build itself: UNVERIFIED). Its ThirdPartyNotices.txt (6,121 lines in the 1.28.0 package) must ship
-  with release builds (TODO; the notice set for 1.28.2 is UNVERIFIED, regenerate from the ORT release).
+  Built from source at tag v2.0.3 (38016c6e0622e90bf417c35e8b47e0eb805af417) for arm64-v8a and x86_64
+  (third_party/sherpa-android-build, Echo 1d802ad). Copyright is stated per source file, e.g.
+  "Copyright (c) 2023 Xiaomi Corporation" (sherpa-onnx/csrc/offline-tts.cc). The v2.0.3 tree has no NOTICE
+  file, so there is no NOTICE text to reproduce. The upstream LICENSE is packaged as
+  assets/licenses/LICENSE.sherpa-onnx. Statically linked into libsherpa-onnx-jni.so: kaldi-native-fbank
+  1.23.1, kaldi-decoder 0.4.0, simple-sentencepiece 0.7, openfst/kaldifst (all Apache-2.0), nlohmann/json
+  3.12.0 (MIT); their copyright lines to be generated from their LICENSE files (TODO).
+- ONNX Runtime 1.28.0 (MIT), built from source (tag v1.28.0) as a minimal reduced-ops runtime together with
+  sherpa-onnx, not taken from the sherpa-onnx Android AAR. MIT License, Copyright (c) Microsoft Corporation
+  (text from LICENSE in the ORT 1.28.0 source tree, packaged as assets/licenses/LICENSE.onnxruntime).
+  ThirdPartyNotices.txt from that same source tree is packaged as
+  assets/licenses/ThirdPartyNotices.onnxruntime.txt.
       MIT License
 
       Copyright (c) Microsoft Corporation
