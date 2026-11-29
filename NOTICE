@@ -4,6 +4,35 @@ Licensed under GPL-3.0-or-later with a GPLv3 section 7 additional permission for
 copyright holder, 2026-11-29; risk accepted without counsel review; attribution review still open); see LICENSE and
 ocr/docs/GPL_EXCEPTION.md. The in-app notices screen (Settings > Open-source licences & credits) shows this per flavor.
 
+The exact additional permission under GNU GPL version 3 section 7 (used by the Play build;
+unused in the F-Droid build) is:
+
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it
+with the Google ML Kit libraries (Maven group "com.google.mlkit") or the
+Google Play services, Firebase and Google Android Transport libraries that
+those ML Kit libraries require at runtime (Maven groups
+"com.google.android.gms", "com.google.firebase" and
+"com.google.android.datatransport"), or a modified version of any of those
+libraries, containing parts covered by the terms of the Google ML Kit Terms of
+Service, the Google APIs Terms of Service, the Android Software Development
+Kit License Agreement or other license terms set by Google LLC for those
+libraries (together, the "Google ML Kit Libraries"), the licensors of this
+Program grant you additional permission to convey the resulting work.
+
+This additional permission applies only to the Google ML Kit Libraries named
+above. It does not permit combining this Program with any other library that
+is not compatible with the GNU General Public License, and it does not change
+the license of any third-party code included in this Program. In particular it
+does not, and cannot, grant any permission for code whose copyright is not
+held by the licensors of this Program.
+
+You may remove this additional permission from your copy, or from any
+modified version of this Program, as allowed by section 7 of the GNU General
+Public License version 3. If you do, you may not distribute builds of your
+version that include the Google ML Kit Libraries.
+
 This product includes third-party components under their own licences:
 
 Both flavors

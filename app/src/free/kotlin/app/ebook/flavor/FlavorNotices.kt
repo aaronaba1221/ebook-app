@@ -6,5 +6,6 @@ import app.ebook.notices.Notice
 
 /** Free (F-Droid) flavor: no proprietary components, no PDFium (PDFs go PdfRenderer -> OCR). */
 object FlavorNotices {
-    val entries: List<Notice> = emptyList()
+    @Suppress("UNUSED_PARAMETER")
+    fun entries(licenseText: String = ""): List<Notice> = emptyList()
 }

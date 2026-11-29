@@ -11,13 +11,11 @@ data class Notice(val component: String, val license: String, val text: String)
 object Notices {
     const val IJG_LINE = "This software is based in part on the work of the Independent JPEG Group."
 
+    const val APP_LICENSE = "GPL-3.0-or-later (with a section 7 permission for Google ML Kit in the Play build; finalized as is by the copyright holder, 2026-11-29; risk accepted without counsel review; attribution review still open)"
+
+    fun appLicenseNotice(licenseText: String) = Notice("Ebook Reader", APP_LICENSE, licenseText)
+
     val common: List<Notice> = listOf(
-        Notice(
-            "Ebook Reader", "GPL-3.0-or-later (with a section 7 permission for Google ML Kit in the Play build; finalized as is by the copyright holder, 2026-11-29; risk accepted without counsel review; attribution review still open)",
-            "This program is free software: you can redistribute it and/or modify it under the terms of the GNU General " +
-                "Public License as published by the Free Software Foundation, either version 3 of the License, or (at your " +
-                "option) any later version. See LICENSE.",
-        ),
         Notice("libjpeg 9f (in Tesseract4Android)", "IJG License", IJG_LINE),
         Notice(
             "libpng 1.6.48 (in Tesseract4Android)", "PNG Reference Library License version 2",
@@ -70,5 +68,6 @@ object Notices {
     )
 
     /** Everything shown on the notices screen for this build's flavor. */
-    val all: List<Notice> get() = common + FlavorNotices.entries
+    fun all(licenseText: String = LicenseAssets.fromClasspathOrRepo()): List<Notice> =
+        listOf(appLicenseNotice(licenseText)) + common + FlavorNotices.entries(licenseText)
 }

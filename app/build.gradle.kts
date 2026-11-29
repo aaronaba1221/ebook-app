@@ -111,11 +111,33 @@ android {
         // Lint is not part of this scaffold's gate yet (Gauge's CI adds it).
         abortOnError = false
     }
+
+    // L-G04: ship the full repo LICENSE as an asset in both flavor APKs (notices screen can show it).
+    sourceSets {
+        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/licenseAsset"))
+        getByName("test").resources.srcDir(layout.buildDirectory.dir("generated/licenseAsset"))
+    }
 }
 
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
+
+// L-G04: copy the repo LICENSE into generated assets / unit-test resources so both APKs and
+// JVM tests read the same text as LICENSE at the repository root.
+val copyLicenseAsset = tasks.register<Copy>("copyLicenseAsset") {
+    group = "build"
+    description = "Copy the repository LICENSE into generated APK assets and unit-test resources."
+    from(rootProject.file("LICENSE"))
+    into(layout.buildDirectory.dir("generated/licenseAsset"))
+    rename { "LICENSE" }
+}
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(copyLicenseAsset)
+}
+tasks.matching { it.name.startsWith("process") && it.name.contains("UnitTest") && it.name.endsWith("Resources") }
+    .configureEach { dependsOn(copyLicenseAsset) }
+tasks.withType<Test>().configureEach { dependsOn(copyLicenseAsset) }
 
 dependencies {
     implementation(project(":core:model"))
