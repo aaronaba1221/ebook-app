@@ -48,6 +48,19 @@ Both flavors
       Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
 - tessdata_fast eng.traineddata (Apache-2.0)
 - AndroidX, Jetpack Compose (Apache-2.0); Kotlin, kotlinx.coroutines, kotlinx.serialization (Apache-2.0)
+- AndroidX Media3 1.11.1 (media3-exoplayer, media3-session, media3-common; Apache-2.0). Catalog pin
+  only as of 2026-11-29 (not yet a module dependency). Checked 2026-11-29 against the official
+  androidx/media repository at tag 1.11.1 (https://github.com/androidx/media/tree/1.11.1). That
+  tree has a root LICENSE (Apache License 2.0,
+  https://raw.githubusercontent.com/androidx/media/1.11.1/LICENSE) and no NOTICE file (8,621
+  paths in the recursive git tree listing; the response was not truncated). The published Google
+  Maven AARs of those three artifacts at 1.11.1 also contain no META-INF/NOTICE (and no NOTICE
+  inside classes.jar). Their POMs name the license "The Apache Software License, Version 2.0"
+  and the organization "The Android Open Source Project". Source files at that tag carry a
+  per-file copyright, for example "Copyright (C) 2017 The Android Open Source Project" in
+  libraries/common/src/main/java/androidx/media3/common/Player.java. There is no NOTICE text to
+  reproduce; Apache-2.0 section 4(d) requires reproducing a NOTICE file only when the Work
+  includes one.
 - MaterialKolor material-color-utilities 6.1.0 (MIT; upstream Material Color Utilities, Apache-2.0, Google LLC)
 - Theme art (themes/<slug>/*.webp, theme.json): original work made for this project (see /workspace/ebook-app/ui/LICENSES.md)
 
