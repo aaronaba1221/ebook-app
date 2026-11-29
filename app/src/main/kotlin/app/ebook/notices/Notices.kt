@@ -15,15 +15,15 @@ object Notices {
 
     fun appLicenseNotice(licenseText: String) = Notice("Ebook Reader", APP_LICENSE, licenseText)
 
-    val common: List<Notice> = listOf(
-        Notice("libjpeg 9f (in Tesseract4Android)", "IJG License", IJG_LINE),
+    fun common(packaged: PackagedLicenses): List<Notice> = listOf(
+        Notice("libjpeg 9f (in Tesseract4Android)", "IJG License", IJG_LINE + "\n\n" + packaged.libjpegIjg),
         Notice(
             "libpng 1.6.48 (in Tesseract4Android)", "PNG Reference Library License version 2",
-            "Copyright (c) 1995-2025 The PNG Reference Library Authors. Copyright (c) 2018-2025 Cosmin Truta. " +
-                "Copyright (c) 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson. Copyright (c) 1996-1997 Andreas Dilger. " +
-                "Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.",
+            packaged.libpng,
         ),
-        Notice("Tesseract4Android 4.9.0, Tesseract 5.5.1, Leptonica 1.85.0", "Apache-2.0 / BSD-2-Clause (Leptonica)", "See the NOTICE file."),
+        Notice("Tesseract4Android 4.9.0 and Tesseract 5.5.1", "Apache-2.0", packaged.apache20),
+        Notice("Leptonica 1.85.0 (in Tesseract4Android)", "BSD-2-Clause (Leptonica licence)", packaged.leptonicaBsd2),
+        Notice("NOTICE (third-party attributions)", "This product's NOTICE file", packaged.notice),
         Notice(
             "Voice model base: Piper en_US-hifi_tts_92-medium", "CC BY 4.0",
             "This voice was fine-tuned from the Piper en_US-hifi_tts_92-medium base checkpoint " +
@@ -67,7 +67,7 @@ object Notices {
         Notice("MaterialKolor material-color-utilities", "MIT and Apache-2.0", "Copyright Jordon de Hoog; Material Color Utilities copyright Google LLC."),
     )
 
-    /** Everything shown on the notices screen for this build's flavor. */
-    fun all(licenseText: String = LicenseAssets.fromClasspathOrRepo()): List<Notice> =
-        listOf(appLicenseNotice(licenseText)) + common + FlavorNotices.entries(licenseText)
+    /** Everything shown on the notices screen for this build's flavor. Callers must pass the packaged texts; there is no filesystem fallback. */
+    fun all(licenseText: String, packaged: PackagedLicenses): List<Notice> =
+        listOf(appLicenseNotice(licenseText)) + common(packaged) + FlavorNotices.entries(licenseText, packaged)
 }

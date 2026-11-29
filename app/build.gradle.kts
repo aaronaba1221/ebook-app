@@ -119,29 +119,73 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
-// L-G04: copy the repo LICENSE into generated assets / unit-test resources so both APKs and
-// JVM tests read the same text as LICENSE at the repository root. Wired through the Variant
-// API because AGP 9 rejects Provider paths on the old SourceSet.srcDir API.
+// L-G04 / L-G01: copy the repo LICENSE, NOTICE, and upstream third-party licence texts into
+// generated assets / unit-test resources so both APKs and JVM tests read the same files.
+// Wired through the Variant API because AGP 9 rejects Provider paths on the old SourceSet.srcDir API.
 abstract class CopyLicenseAssetTask : DefaultTask() {
     @get:InputFile
     abstract val licenseFile: RegularFileProperty
 
+    @get:InputFile
+    abstract val noticeFile: RegularFileProperty
+
+    @get:InputFile
+    abstract val apache20File: RegularFileProperty
+
+    @get:InputFile
+    abstract val leptonicaFile: RegularFileProperty
+
+    @get:InputFile
+    abstract val libpngFile: RegularFileProperty
+
+    @get:InputFile
+    abstract val libjpegReadmeFile: RegularFileProperty
+
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
+
+    // Separate srcDir so unit-test Java-res packaging still sees LICENSE at the classpath root.
+    // AGP's CompressJavaResTask omits a root-level LICENSE when the same srcDir also contains a
+    // subdirectory (observed 2026-11-29: licenses/* was packaged, LICENSE was not).
+    @get:OutputDirectory
+    abstract val testLicenseRootDirectory: DirectoryProperty
 
     @TaskAction
     fun copy() {
         val dest = outputDirectory.get().asFile
         dest.mkdirs()
-        licenseFile.get().asFile.copyTo(dest.resolve("LICENSE"), overwrite = true)
+        val licenses = dest.resolve("licenses")
+        licenses.mkdirs()
+        fun copyRequired(src: RegularFileProperty, target: java.io.File) {
+            val file = src.get().asFile
+            check(file.isFile) { "Required licence source missing: ${file.path}" }
+            file.copyTo(target, overwrite = true)
+        }
+        copyRequired(licenseFile, dest.resolve("LICENSE"))
+        copyRequired(noticeFile, licenses.resolve("NOTICE"))
+        copyRequired(apache20File, licenses.resolve("APACHE-2.0.txt"))
+        copyRequired(leptonicaFile, licenses.resolve("LEPTONICA-BSD-2.txt"))
+        copyRequired(libpngFile, licenses.resolve("LIBPNG.txt"))
+        copyRequired(libjpegReadmeFile, licenses.resolve("LIBJPEG-IJG-README.txt"))
+        val testRoot = testLicenseRootDirectory.get().asFile
+        testRoot.mkdirs()
+        dest.resolve("LICENSE").copyTo(testRoot.resolve("LICENSE"), overwrite = true)
     }
 }
 
 val copyLicenseAsset = tasks.register<CopyLicenseAssetTask>("copyLicenseAsset") {
     group = "build"
-    description = "Copy the repository LICENSE into generated APK assets and unit-test resources."
-    licenseFile.set(rootProject.layout.projectDirectory.file("LICENSE"))
+    description = "Copy LICENSE, NOTICE, and third-party licence texts into generated APK assets and unit-test resources."
+    val root = rootProject.layout.projectDirectory
+    val t4aCpp = "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp"
+    licenseFile.set(root.file("LICENSE"))
+    noticeFile.set(root.file("NOTICE"))
+    apache20File.set(root.file("ocr/third_party/Tesseract4Android/LICENSE"))
+    leptonicaFile.set(root.file("$t4aCpp/leptonica/src/leptonica-license.txt"))
+    libpngFile.set(root.file("$t4aCpp/libpng/src/LICENSE"))
+    libjpegReadmeFile.set(root.file("$t4aCpp/libjpeg/src/README"))
     outputDirectory.set(layout.buildDirectory.dir("generated/licenseAsset"))
+    testLicenseRootDirectory.set(layout.buildDirectory.dir("generated/licenseAssetTestRoot"))
 }
 
 androidComponents {
@@ -156,11 +200,27 @@ androidComponents {
 // JVM tests: a plain File path (not a Provider) so the old SourceSet API accepts it,
 // with builtBy so tasks like compress*UnitTestJavaRes depend on the copy. Also
 // depend explicitly: AGP's CompressJavaResTask did not always inherit builtBy.
+// licenses/* is picked up through this srcDir. A root-level LICENSE is not: AGP's
+// compressor omits it (observed 2026-11-29). Tests previously passed only because
+// fromClasspathOrRepo() walked the repository filesystem. Add LICENSE to the Test
+// task classpath directly so it is visible as the classpath-root resource "LICENSE".
 android.sourceSets.getByName("test").resources.srcDir(
     files("build/generated/licenseAsset").builtBy(copyLicenseAsset),
 )
 tasks.configureEach {
     if (name.contains("UnitTest")) dependsOn(copyLicenseAsset)
+}
+// Add the dirs in doFirst: AGP overwrites the unit-test classpath during its own configuration.
+tasks.withType<Test>().configureEach {
+    dependsOn(copyLicenseAsset)
+    doFirst {
+        classpath = classpath.plus(
+            files(
+                layout.buildDirectory.dir("generated/licenseAsset").get().asFile,
+                layout.buildDirectory.dir("generated/licenseAssetTestRoot").get().asFile,
+            ),
+        )
+    }
 }
 
 dependencies {

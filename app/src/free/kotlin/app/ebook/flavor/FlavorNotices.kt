@@ -3,9 +3,10 @@
 package app.ebook.flavor
 
 import app.ebook.notices.Notice
+import app.ebook.notices.PackagedLicenses
 
 /** Free (F-Droid) flavor: no proprietary components, no PDFium (PDFs go PdfRenderer -> OCR). */
 object FlavorNotices {
     @Suppress("UNUSED_PARAMETER")
-    fun entries(licenseText: String = ""): List<Notice> = emptyList()
+    fun entries(licenseText: String, packaged: PackagedLicenses): List<Notice> = emptyList()
 }

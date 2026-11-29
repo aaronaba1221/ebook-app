@@ -3,14 +3,17 @@
 package app.ebook
 
 import app.ebook.notices.LicenseAssets
-import app.ebook.notices.Notices
+import app.ebook.notices.LicenseTestAssets
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class NoticesTest {
-    private val licenseText = LicenseAssets.fromClasspathOrRepo()
-    private val notices = Notices.all(licenseText)
+    private val licenseText = LicenseTestAssets.license()
+    private val packaged = LicenseTestAssets.packaged()
+    private val notices = LicenseTestAssets.testNotices()
     private val text = notices.joinToString("\n") { it.component + " " + it.license + " " + it.text }
 
     @Test fun ijgAndLibpngAttributionsArePresent() {
@@ -54,5 +57,52 @@ class NoticesTest {
         assertTrue(extracted.contains("grant you additional permission to convey the resulting work."))
         assertTrue(extracted.contains("You may remove this additional permission from your copy"))
         assertTrue(extracted.endsWith("\n"))
+    }
+
+    @Test fun packagedLicenceAssetsMatchUpstreamSources() {
+        val pairs = listOf(
+            LicenseAssets.ASSET_NAME to "LICENSE",
+            LicenseAssets.NOTICE_ASSET to "NOTICE",
+            LicenseAssets.APACHE_20_ASSET to "ocr/third_party/Tesseract4Android/LICENSE",
+            LicenseAssets.LEPTONICA_ASSET to
+                "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/leptonica/src/leptonica-license.txt",
+            LicenseAssets.LIBPNG_ASSET to
+                "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/libpng/src/LICENSE",
+            LicenseAssets.LIBJPEG_ASSET to
+                "ocr/third_party/Tesseract4Android/tesseract4android/src/main/cpp/libjpeg/src/README",
+        )
+        for ((asset, relative) in pairs) {
+            val packagedBytes = LicenseTestAssets.require(asset).toByteArray(Charsets.UTF_8)
+            val upstream = LicenseTestAssets.repoFile(relative).readBytes()
+            assertEquals(upstream.toList(), packagedBytes.toList(), "packaged $asset must be byte-identical to $relative")
+        }
+    }
+
+    @Test fun inAppNoticesShowPackagedThirdPartyLicenceTexts() {
+        assertFalse(text.contains("See the NOTICE file."))
+        val apache = notices.single { it.component == "Tesseract4Android 4.9.0 and Tesseract 5.5.1" }
+        assertEquals(packaged.apache20, apache.text)
+        assertTrue(apache.text.contains("Apache License"))
+        assertTrue(apache.text.contains("Version 2.0, January 2004"))
+        val leptonica = notices.single { it.component == "Leptonica 1.85.0 (in Tesseract4Android)" }
+        assertEquals(packaged.leptonicaBsd2, leptonica.text)
+        assertTrue(leptonica.text.contains("Copyright (C) 2001-2020 Leptonica"))
+        assertTrue(leptonica.text.contains("Redistribution and use in source and binary forms"))
+        assertTrue(leptonica.text.contains("Redistributions in binary form must reproduce the above"))
+        val notice = notices.single { it.component == "NOTICE (third-party attributions)" }
+        assertEquals(packaged.notice, notice.text)
+        val libpng = notices.single { it.component.contains("libpng") }
+        assertEquals(packaged.libpng, libpng.text)
+        val libjpeg = notices.single { it.component.contains("libjpeg") }
+        assertTrue(libjpeg.text.startsWith(app.ebook.notices.Notices.IJG_LINE))
+        assertTrue(libjpeg.text.contains(packaged.libjpegIjg))
+    }
+
+    @Test fun missingClasspathAssetFailsTheTest() {
+        val ex = assertThrows<IllegalStateException> {
+            LicenseTestAssets.require("licenses/DOES-NOT-EXIST.txt")
+        }
+        assertTrue(ex.message!!.contains("licenses/DOES-NOT-EXIST.txt"))
+        assertTrue(ex.message!!.contains("missing from classpath"))
     }
 }

@@ -15,16 +15,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import java.io.InputStream
 
-/** Settings > About > Open-source licences & credits. The Ebook Reader entry shows the packaged LICENSE asset (L-G04). */
+/** Settings > About > Open-source licences & credits. Packaged LICENSE (L-G04) and third-party texts (L-G01). */
 @Composable
 fun NoticesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val licenseText = remember(context) {
-        runCatching { LicenseAssets.read(context.assets.open(LicenseAssets.ASSET_NAME)) }
-            .getOrElse { "The full GNU General Public License (LICENSE) could not be loaded from the APK assets." }
+    val (licenseText, packaged) = remember(context) {
+        fun openAsset(name: String): InputStream =
+            runCatching { context.assets.open(name) }
+                .getOrElse { error("Required APK asset missing: $name") }
+        val license = LicenseAssets.read(openAsset(LicenseAssets.ASSET_NAME))
+        license to LicenseAssets.packaged(::openAsset)
     }
-    val notices = remember(licenseText) { Notices.all(licenseText) }
+    val notices = remember(licenseText, packaged) { Notices.all(licenseText, packaged) }
     LazyColumn(modifier.fillMaxSize().padding(16.dp)) {
         item {
             TextButton(onClick = onBack) { Text("Back") }
