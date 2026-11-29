@@ -18,6 +18,7 @@
       Declared so we can show non-media notifications later. Media-session notifications are
       exempt from the Android 13 POST_NOTIFICATIONS behaviour change
       (https://developer.android.com/develop/ui/compose/notifications/notification-permission).
+      Never prompt for POST_NOTIFICATIONS as a condition of starting or continuing playback.
       Playback must not be blocked if the user denies this permission.
     -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

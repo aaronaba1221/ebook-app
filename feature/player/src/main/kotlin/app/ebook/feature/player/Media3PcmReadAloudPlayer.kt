@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.player
+
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.util.UnstableApi
+import app.ebook.tts.ReadAloudVoiceKind
+import app.ebook.tts.WordHighlight
+import app.ebook.tts.playback.QueuedSentence
+import app.ebook.tts.playback.ReadAloudPlaybackController
+import app.ebook.tts.playback.ReadAloudSession
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Media3 1.11.1 [SimpleBasePlayer] adapter over [ReadAloudPlaybackController].
+ *
+ * Signatures checked against the media3-common 1.11.1 AAR on the box
+ * (`SimpleBasePlayer`, `State.Builder`, `MediaItemData.Builder`, `PositionSupplier`,
+ * `Player.Commands`) and the official docs for
+ * [SimpleBasePlayer](https://developer.android.com/reference/androidx/media3/common/SimpleBasePlayer)
+ * (2026-11-29). The class is `@UnstableApi` in 1.11.1; this opt-in is required to subclass it.
+ *
+ * Prev/next map to sentence skip (DESIGN.md §10). Playback state is unit-tested on the
+ * controller with a fake PCM sink; this wrapper is a thin Media3 surface.
+ *
+ * [play]/[pause] are final on [androidx.media3.common.BasePlayer] and implement
+ * [ReadAloudPlayer] by calling [handleSetPlayWhenReady].
+ */
+@UnstableApi
+class Media3PcmReadAloudPlayer(
+    looper: Looper,
+    private val controller: ReadAloudPlaybackController,
+    private val becomingNoisy: BecomingNoisyMonitor? = null,
+    scope: CoroutineScope,
+    private val audioTrackSink: AudioTrackPcmSink? = null,
+) : SimpleBasePlayer(looper), ReadAloudPlayer {
+
+    private val handler = Handler(looper)
+    private val mediaAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.CONTENT_TYPE_SPEECH)
+        .build()
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    private val _playbackPitch = MutableStateFlow(1.0f)
+
+    private val pollPlayhead = object : Runnable {
+        override fun run() {
+            audioTrackSink?.pollPlayhead()
+            invalidateState()
+            if (controller.isPlaying.value) {
+                handler.postDelayed(this, PLAYHEAD_POLL_MS)
+            }
+        }
+    }
+
+    init {
+        scope.launch {
+            combine(controller.isPlaying, controller.currentSentenceIndex, controller.isEnded) { _, _, _ -> }
+                .collect {
+                    handler.post {
+                        becomingNoisy?.setListening(controller.isPlaying.value)
+                        if (controller.isPlaying.value) {
+                            handler.removeCallbacks(pollPlayhead)
+                            handler.post(pollPlayhead)
+                        }
+                        invalidateState()
+                    }
+                }
+        }
+    }
+
+    override val isPlaying: StateFlow<Boolean> = controller.isPlaying
+    override val currentSentenceIndex: StateFlow<Int> = controller.currentSentenceIndex
+    override val playbackSpeed: StateFlow<Float> = _playbackSpeed
+    override val playbackPitch: StateFlow<Float> = _playbackPitch
+    override val current: StateFlow<WordHighlight?> = controller.current
+    override val highlights = controller.highlights
+
+    override fun load(sentences: List<QueuedSentence>) {
+        val existing = controller.session
+        controller.load(
+            ReadAloudSession(
+                bookTitle = existing?.bookTitle ?: "",
+                chapterTitle = existing?.chapterTitle,
+                voiceKind = existing?.voiceKind ?: ReadAloudVoiceKind.CLONED,
+                sentences = sentences,
+            ),
+        )
+        handler.post { invalidateState() }
+    }
+
+    fun load(session: ReadAloudSession) {
+        controller.load(session)
+        handler.post { invalidateState() }
+    }
+
+    override fun skipToSentence(index: Int) {
+        controller.skipToSentence(index)
+        handler.post { invalidateState() }
+    }
+
+    override fun seekToFrame(frame: Long) {
+        controller.seekToFrame(frame)
+        handler.post { invalidateState() }
+    }
+
+    override fun setSpeed(speed: Float) { _playbackSpeed.value = speed }
+    override fun setPitch(pitch: Float) { _playbackPitch.value = pitch }
+
+    override fun close() {
+        release()
+    }
+
+    override fun getState(): State {
+        val session = controller.session
+        val labels = controller.mediaLabels
+        val playlist = (session?.sentences ?: emptyList()).map { sentence ->
+            val metadata = MediaMetadata.Builder()
+                .setTitle(session?.bookTitle.orEmpty())
+                .setSubtitle(labels.subtitle)
+                .setDescription(labels.contentDescription)
+                .build()
+            MediaItemData.Builder(sentence.index)
+                .setMediaItem(
+                    MediaItem.Builder()
+                        .setMediaId(sentence.index.toString())
+                        .setMediaMetadata(metadata)
+                        .build(),
+                )
+                .setMediaMetadata(metadata)
+                .setIsSeekable(true)
+                .setDurationUs(durationUs(sentence))
+                .build()
+        }
+        val commands = Player.Commands.Builder()
+            .addAll(
+                Player.COMMAND_PLAY_PAUSE,
+                Player.COMMAND_PREPARE,
+                Player.COMMAND_STOP,
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_TIMELINE,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+                Player.COMMAND_SET_MEDIA_ITEM,
+                Player.COMMAND_CHANGE_MEDIA_ITEMS,
+                Player.COMMAND_RELEASE,
+            )
+            .build()
+        val index = controller.currentSentenceIndex.value
+        val snapshot = controller.snapshot()
+        val rate = snapshot?.sampleRateHz ?: 22_050
+        val positionMs = if (rate > 0) (snapshot?.atFrame ?: 0L) * 1000L / rate else 0L
+        val playbackState = when {
+            session == null || playlist.isEmpty() -> Player.STATE_IDLE
+            controller.isEnded.value -> Player.STATE_ENDED
+            snapshot != null || controller.isPlaying.value -> Player.STATE_READY
+            else -> Player.STATE_BUFFERING
+        }
+        val safeIndex = if (playlist.isEmpty()) 0 else index.coerceIn(0, playlist.lastIndex)
+        val builder = State.Builder()
+            .setAvailableCommands(commands)
+            .setPlayWhenReady(
+                controller.isPlaying.value,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            .setPlaybackState(playbackState)
+            .setAudioAttributes(mediaAttributes)
+            .setPlaylist(playlist)
+            .setCurrentMediaItemIndex(safeIndex)
+        if (controller.isPlaying.value) {
+            builder.setContentPositionMs(PositionSupplier.getExtrapolating(positionMs, 1.0f))
+        } else {
+            builder.setContentPositionMs(positionMs)
+        }
+        return builder.build()
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (playWhenReady) {
+            controller.play()
+        } else {
+            controller.pause()
+        }
+        becomingNoisy?.setListening(controller.isPlaying.value)
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
+
+    override fun handleStop(): ListenableFuture<*> {
+        handler.removeCallbacks(pollPlayhead)
+        becomingNoisy?.setListening(false)
+        controller.stop()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleRelease(): ListenableFuture<*> {
+        handler.removeCallbacks(pollPlayhead)
+        becomingNoisy?.setListening(false)
+        controller.close()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        controller.skipToSentence(mediaItemIndex)
+        if (positionMs > 0 && positionMs != C.TIME_UNSET) {
+            val rate = controller.snapshot()?.sampleRateHz ?: 22_050
+            if (rate > 0) {
+                controller.seekToFrame(positionMs * rate / 1000L)
+            }
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    private fun durationUs(sentence: QueuedSentence): Long {
+        val prepared = controller.snapshot()
+        return if (prepared != null && prepared.sentenceIndex == sentence.index && prepared.sampleRateHz > 0) {
+            prepared.timing.totalFrames * 1_000_000L / prepared.sampleRateHz
+        } else {
+            C.TIME_UNSET
+        }
+    }
+
+    companion object {
+        const val PLAYHEAD_POLL_MS = 50L
+    }
+}

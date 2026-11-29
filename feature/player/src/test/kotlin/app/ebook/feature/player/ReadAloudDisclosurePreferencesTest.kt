@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.player
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import app.ebook.tts.ReadAloudVoiceKind
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+class ReadAloudDisclosurePreferencesTest {
+
+    @TempDir lateinit var tmp: File
+
+    @Test fun shouldShowExplainerOnlyForUndismissedClonedVoice() {
+        assertTrue(
+            ReadAloudDisclosurePreferences.shouldShowExplainer(
+                explainerDismissed = false,
+                voiceKind = ReadAloudVoiceKind.CLONED,
+            ),
+        )
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowExplainer(
+                explainerDismissed = true,
+                voiceKind = ReadAloudVoiceKind.CLONED,
+            ),
+        )
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowExplainer(
+                explainerDismissed = false,
+                voiceKind = ReadAloudVoiceKind.KOKORO,
+            ),
+        )
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowExplainer(
+                explainerDismissed = false,
+                voiceKind = ReadAloudVoiceKind.SYSTEM,
+            ),
+        )
+    }
+
+    @Test fun gotItPersistsTheDataStoreFlag() = runBlocking {
+        val store = PreferenceDataStoreFactory.create(
+            produceFile = { File(tmp, "disclosure.preferences_pb") },
+        )
+        val prefs = ReadAloudDisclosurePreferences(store)
+        assertFalse(prefs.explainerDismissed.first())
+        prefs.markExplainerGotIt()
+        assertTrue(prefs.explainerDismissed.first())
+    }
+}

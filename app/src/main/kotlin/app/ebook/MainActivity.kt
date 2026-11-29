@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.PlayerScreen
+import app.ebook.feature.player.ReadAloudSettingsScreen
 import app.ebook.feature.reader.ReaderScreen
 import app.ebook.notices.NoticesScreen
 import app.ebook.settings.DisplayScreen
@@ -50,9 +51,10 @@ class MainActivity : ComponentActivity() {
                         Routes.LIBRARY -> LibraryScreen(emptyList(), onImport = {}, onOpenBook = { go(Routes.READER) }, onOpenSettings = { go(Routes.SETTINGS) })
                         Routes.READER -> ReaderScreen(null, onListen = { go(Routes.PLAYER) }, onBack = ::back)
                         Routes.PLAYER -> PlayerScreen(null, onBack = ::back)
-                        Routes.SETTINGS -> SettingsScreen(onDisplay = { go(Routes.DISPLAY) }, onNotices = { go(Routes.NOTICES) }, onBack = ::back)
+                        Routes.SETTINGS -> SettingsScreen(onDisplay = { go(Routes.DISPLAY) }, onReadAloud = { go(Routes.SETTINGS_READ_ALOUD) }, onNotices = { go(Routes.NOTICES) }, onBack = ::back)
                         Routes.DISPLAY -> DisplayScreen(highlight, onHighlightChange = { highlight = it }, onTheme = { go(Routes.THEME) }, onBack = ::back)
                         Routes.THEME -> ThemeScreen(themes, themeId, ThemeFlags.artThemesDefault, onSelect = { themeId = it }, onBack = ::back)
+                        Routes.SETTINGS_READ_ALOUD -> ReadAloudSettingsScreen(onBack = ::back)
                         Routes.NOTICES -> NoticesScreen(onBack = ::back)
                     }
                 }
@@ -69,4 +71,5 @@ object Routes {
     const val DISPLAY = "settings/display"
     const val THEME = "settings/display/theme"
     const val NOTICES = "settings/notices"
+    const val SETTINGS_READ_ALOUD = "settings/read-aloud"
 }

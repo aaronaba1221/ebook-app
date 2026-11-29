@@ -2,46 +2,143 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.player
 
-import android.app.Service
-import android.content.Intent
-import android.os.IBinder
+import android.os.HandlerThread
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import app.ebook.tts.SpeechEngine
+import app.ebook.tts.SpeechEvent
+import app.ebook.tts.SpeechRequest
+import app.ebook.tts.playback.ReadAloudPlaybackController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.plus
 
 /**
- * STUB in-app read-aloud foreground service.
+ * In-app read-aloud foreground service hosted as a Media3 1.11.1 [MediaSessionService]
+ * (FGS type `mediaPlayback`, DESIGN.md §7).
  *
- * Intended superclass once Media3 1.11.1 is on the classpath and
- * `gradle/verification-metadata.xml` has been updated:
- * `androidx.media3.session.MediaSessionService`
- * ([guide](https://developer.android.com/media/media3/session/background-playback),
- * last updated 2026-11-20).
+ * Signatures checked against the media3-session 1.11.1 AAR on the box:
+ * [MediaSessionService.onGetSession], [MediaSession.Builder] `(Context, Player)`,
+ * and [MediaSession.release]. Official guide:
+ * https://developer.android.com/media/media3/session/background-playback (updated 2026-11-20).
  *
- * The full build will:
- * - construct the [PcmReadAloudPlayer] (a [androidx.media3.common.SimpleBasePlayer]) and a
- *   [androidx.media3.session.MediaSession] in [onCreate], release both in [onDestroy]
- * - return the session from `onGetSession`
- * - let MediaSessionService post the MediaStyle notification and call `startForeground` with
- *   `FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK`
- * - start playback only from a user action (never from `BOOT_COMPLETED`; Android 15+ forbids
- *   launching a mediaPlayback FGS from that receiver)
+ * v1 does **not** declare [androidx.media3.session.MediaButtonReceiver] and does **not**
+ * implement [MediaSession.Callback.onPlaybackResumption] (DESIGN.md default).
  *
- * This stub extends [Service] so `:feature:player` compiles without resolving Media3 (the box
- * is mid-sherpa build; adding androidx.media3 would require a verification-metadata rewrite).
- * The manifest already declares the Media3 intent filter and `foregroundServiceType`.
+ * Playback starts only from a user action. Everything is released in [onDestroy].
  */
-class ReadAloudPlaybackService : Service() {
+@UnstableApi
+class ReadAloudPlaybackService : MediaSessionService() {
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private val serviceJob = SupervisorJob()
+    private val serviceScope = CoroutineScope(serviceJob + Dispatchers.Default)
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // This stub is not yet a real MediaSessionService and never calls startForeground.
-        // Stop immediately so a startForegroundService / startService from a system or
-        // test client cannot trip the Android 12+ FGS timeout. The full build will
-        // let MediaSessionService promote the FGS when playback actually starts.
-        stopSelf(startId)
-        return START_NOT_STICKY
+    private var playbackThread: HandlerThread? = null
+    private var session: MediaSession? = null
+    private var player: Media3PcmReadAloudPlayer? = null
+    private var controller: ReadAloudPlaybackController? = null
+    private var becomingNoisy: BecomingNoisyMonitor? = null
+    private var audioFocus: AndroidAudioFocus? = null
+    private var sink: AudioTrackPcmSink? = null
+
+    /**
+     * Engine used until the reader attaches a real TimedSpeechEngine. Swap by assigning
+     * [SwitchableSpeechEngine.delegate] before [Media3PcmReadAloudPlayer.load].
+     */
+    val engineHolder = SwitchableSpeechEngine()
+
+    override fun onCreate() {
+        super.onCreate()
+        val thread = HandlerThread("read-aloud-playback").also { it.start() }
+        playbackThread = thread
+        val pcmSink = AudioTrackPcmSink()
+        sink = pcmSink
+        val focus = AndroidAudioFocus(this) { transientLoss, gained ->
+            val ctrl = controller ?: return@AndroidAudioFocus
+            when {
+                gained -> ctrl.onAudioFocusGain()
+                transientLoss == true -> ctrl.onAudioFocusLoss(transient = true)
+                transientLoss == false -> ctrl.onAudioFocusLoss(transient = false)
+            }
+        }
+        audioFocus = focus
+        val noisy = BecomingNoisyMonitor(this) { controller?.onAudioBecomingNoisy() }
+        becomingNoisy = noisy
+        val ctrl = ReadAloudPlaybackController(
+            engine = engineHolder,
+            sink = pcmSink,
+            focus = focus,
+            scope = serviceScope,
+        )
+        controller = ctrl
+        val pcmPlayer = Media3PcmReadAloudPlayer(
+            looper = thread.looper,
+            controller = ctrl,
+            becomingNoisy = noisy,
+            scope = serviceScope,
+            audioTrackSink = pcmSink,
+        )
+        player = pcmPlayer
+        session = MediaSession.Builder(this, pcmPlayer as Player)
+            .setId(SESSION_ID)
+            .build()
     }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        becomingNoisy?.setListening(false)
+        session?.run {
+            player.release()
+            release()
+        }
+        session = null
+        player = null
+        controller = null
+        sink = null
+        audioFocus = null
+        becomingNoisy = null
+        serviceScope.cancel()
+        playbackThread?.quitSafely()
+        playbackThread = null
         super.onDestroy()
     }
+
+    companion object {
+        const val SESSION_ID = "read-aloud"
+    }
+}
+
+/**
+ * Forwards to a replaceable [SpeechEngine]. The service starts with a silent placeholder
+ * so the [MediaSession] can exist before the reader attaches a real engine.
+ */
+class SwitchableSpeechEngine(
+    @Volatile var delegate: SpeechEngine = UnavailableSpeechEngine,
+) : SpeechEngine {
+    override val id get() = delegate.id
+    override val displayName get() = delegate.displayName
+    override val isSyntheticVoice get() = delegate.isSyntheticVoice
+    override val producesPcm get() = delegate.producesPcm
+    override suspend fun isAvailable() = delegate.isAvailable()
+    override fun speak(request: SpeechRequest) = delegate.speak(request)
+    override fun close() = delegate.close()
+}
+
+object UnavailableSpeechEngine : SpeechEngine {
+    override val id = "unavailable"
+    override val displayName = "Unavailable"
+    override val isSyntheticVoice = true
+    override val producesPcm = true
+    override suspend fun isAvailable() = false
+    override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+        emit(SpeechEvent.Failed(request.utteranceId, "no speech engine attached"))
+    }
+    override fun close() = Unit
 }
