@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.ui.theme
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+class ThemePreferencesTest {
+    @TempDir lateinit var tmp: File
+
+    private fun prefs() = ThemePreferences(
+        PreferenceDataStoreFactory.create(produceFile = { File(tmp, "display_theme.preferences_pb") }),
+    )
+
+    @Test fun defaultsAreMidnightStacksSystemAppearanceAndStillHeader() = runBlocking {
+        val settings = prefs().settings.first()
+        assertEquals(ArtThemes.DEFAULT_SLUG, settings.resolvedArtThemeId())
+        assertEquals(AppearanceMode.SYSTEM, settings.appearance)
+        assertFalse(settings.animatedLibraryHeader)
+    }
+
+    @Test fun selectionAndAppearancePersist() = runBlocking {
+        val p = prefs()
+        p.setArtTheme("ice-crypt")
+        p.setAppearance(AppearanceMode.DARK)
+        p.setAnimatedLibraryHeader(true)
+        val settings = p.settings.first()
+        assertEquals("ice-crypt", settings.artThemeId)
+        assertEquals(AppearanceMode.DARK, settings.appearance)
+        assertTrue(settings.animatedLibraryHeader)
+        assertTrue(settings.appearance.isDark(systemInDarkTheme = false))
+    }
+
+    @Test fun unknownSlugFallsBackToMidnightStacks() {
+        assertEquals(ArtThemes.DEFAULT_SLUG, ThemeSettings(artThemeId = "not-a-theme").resolvedArtThemeId())
+    }
+}
+
+class MotionPolicyTest {
+    @Test fun loopStaysOffWhenTheUserHasNotOptedInOrMotionIsDisabled() {
+        assertFalse(
+            MotionPolicy.shouldPlayLibraryLoop(
+                animatedOptIn = false,
+                animatorDurationScale = 1f,
+                sdkInt = 33,
+                isIdle = true,
+            ),
+        )
+        assertFalse(
+            MotionPolicy.shouldPlayLibraryLoop(
+                animatedOptIn = true,
+                animatorDurationScale = 0f,
+                sdkInt = 33,
+                isIdle = true,
+            ),
+        )
+        assertFalse(
+            MotionPolicy.shouldPlayLibraryLoop(
+                animatedOptIn = true,
+                animatorDurationScale = 1f,
+                sdkInt = 26,
+                isIdle = true,
+            ),
+        )
+        assertFalse(
+            MotionPolicy.shouldPlayLibraryLoop(
+                animatedOptIn = true,
+                animatorDurationScale = 1f,
+                sdkInt = 33,
+                isIdle = false,
+            ),
+        )
+        assertTrue(
+            MotionPolicy.shouldPlayLibraryLoop(
+                animatedOptIn = true,
+                animatorDurationScale = 1f,
+                sdkInt = 28,
+                isIdle = true,
+            ),
+        )
+    }
+
+    @Test fun transitionsSnapUnderReduceMotion() {
+        assertEquals(0, MotionPolicy.transitionDurationMs(0f))
+        assertEquals(MotionPolicy.MAX_TRANSITION_MS, MotionPolicy.transitionDurationMs(1f))
+        assertFalse(MotionPolicy.animationsEnabled(0f))
+    }
+
+    @Test fun headerAndOnboardingArtHideFromFontScale150() {
+        assertTrue(MotionPolicy.showHeaderArt(1.0f, libraryIsPopulated = true))
+        assertFalse(MotionPolicy.showHeaderArt(1.5f, libraryIsPopulated = true))
+        assertFalse(MotionPolicy.showHeaderArt(1.0f, libraryIsPopulated = false))
+        assertTrue(MotionPolicy.showOnboardingArt(1.49f))
+        assertFalse(MotionPolicy.showOnboardingArt(1.5f))
+    }
+}

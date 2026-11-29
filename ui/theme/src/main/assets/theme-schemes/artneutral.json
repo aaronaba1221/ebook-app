@@ -1,0 +1,1058 @@
+{
+ "midnight-stacks": {
+  "seed": "#FFB02E",
+  "neutralHue": 261.6,
+  "light": {
+   "colors": {
+    "primary": "#805610",
+    "onPrimary": "#ffffff",
+    "primaryContainer": "#ffddb3",
+    "onPrimaryContainer": "#633f00",
+    "secondaryContainer": "#fbdebc",
+    "onSecondaryContainer": "#56442a",
+    "surface": "#f9f9ff",
+    "onSurface": "#191c20",
+    "surfaceContainer": "#ededf4",
+    "surfaceContainerHigh": "#e7e8ee",
+    "onSurfaceVariant": "#424751",
+    "outline": "#727782",
+    "outlineVariant": "#c2c6d2",
+    "error": "#ba1a1a",
+    "onError": "#ffffff"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 6.45,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 6.15,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 5.53,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.25,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.21,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 16.3,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 8.89,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 8,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 4.28,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 6.46,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 1.74,
+     "note": "never text/icon on light"
+    }
+   ]
+  },
+  "dark": {
+   "colors": {
+    "primary": "#f5bd6f",
+    "onPrimary": "#452b00",
+    "primaryContainer": "#633f00",
+    "onPrimaryContainer": "#ffddb3",
+    "secondaryContainer": "#56442a",
+    "onSecondaryContainer": "#fbdebc",
+    "surface": "#111318",
+    "onSurface": "#e2e2e9",
+    "surfaceContainer": "#1d2024",
+    "surfaceContainerHigh": "#282a2f",
+    "onSurfaceVariant": "#c2c6d2",
+    "outline": "#8c919c",
+    "outlineVariant": "#424751",
+    "error": "#ffb4ab",
+    "onError": "#690005"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 7.75,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 10.96,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 9.65,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.25,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.21,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 14.41,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 10.89,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 9.58,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 5.88,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 7.72,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 10.18,
+     "note": "decoration only"
+    }
+   ]
+  }
+ },
+ "mossy-hollow": {
+  "seed": "#E86BFF",
+  "neutralHue": 136.7,
+  "light": {
+   "colors": {
+    "primary": "#7b4e80",
+    "onPrimary": "#ffffff",
+    "primaryContainer": "#ffd6ff",
+    "onPrimaryContainer": "#613767",
+    "secondaryContainer": "#f4dbf2",
+    "onSecondaryContainer": "#524153",
+    "surface": "#f8faf0",
+    "onSurface": "#191d16",
+    "surfaceContainer": "#edefe4",
+    "surfaceContainerHigh": "#e7e9df",
+    "onSurfaceVariant": "#42493c",
+    "outline": "#72796b",
+    "outlineVariant": "#c2c9b8",
+    "error": "#ba1a1a",
+    "onError": "#ffffff"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 6.47,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 6.14,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 5.57,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.25,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.26,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 16.22,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 8.86,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 8.03,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 4.27,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 6.46,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 2.5,
+     "note": "never text/icon on light"
+    }
+   ]
+  },
+  "dark": {
+   "colors": {
+    "primary": "#eab5ee",
+    "onPrimary": "#48204f",
+    "primaryContainer": "#613767",
+    "onPrimaryContainer": "#ffd6ff",
+    "secondaryContainer": "#524153",
+    "onSecondaryContainer": "#f4dbf2",
+    "surface": "#11140e",
+    "onSurface": "#e1e4d9",
+    "surfaceContainer": "#1d211a",
+    "surfaceContainerHigh": "#282b24",
+    "onSurfaceVariant": "#c2c9b8",
+    "outline": "#8c9383",
+    "outlineVariant": "#42493c",
+    "error": "#ffb4ab",
+    "onError": "#690005"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 7.74,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 10.92,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 9.61,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.25,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.26,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 14.42,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 10.92,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 9.61,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 5.85,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 7.72,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 7.06,
+     "note": "decoration only"
+    }
+   ]
+  }
+ },
+ "ice-crypt": {
+  "seed": "#FF6B3D",
+  "neutralHue": 221.5,
+  "light": {
+   "colors": {
+    "primary": "#8f4c37",
+    "onPrimary": "#ffffff",
+    "primaryContainer": "#ffdbd1",
+    "onPrimaryContainer": "#723522",
+    "secondaryContainer": "#ffdbd1",
+    "onSecondaryContainer": "#5d4037",
+    "surface": "#f5fafd",
+    "onSurface": "#171c1f",
+    "surfaceContainer": "#eaeff1",
+    "surfaceContainerHigh": "#e4e9ec",
+    "onSurfaceVariant": "#3d494d",
+    "outline": "#6d797e",
+    "outlineVariant": "#bcc8ce",
+    "error": "#ba1a1a",
+    "onError": "#ffffff"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 6.45,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 6.13,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 5.56,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.25,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.23,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 16.34,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 8.84,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 8.02,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 4.26,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 6.46,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 2.69,
+     "note": "never text/icon on light"
+    }
+   ]
+  },
+  "dark": {
+   "colors": {
+    "primary": "#ffb59f",
+    "onPrimary": "#561f0e",
+    "primaryContainer": "#723522",
+    "onPrimaryContainer": "#ffdbd1",
+    "secondaryContainer": "#5d4037",
+    "onSecondaryContainer": "#ffdbd1",
+    "surface": "#0f1416",
+    "onSurface": "#dee3e6",
+    "surfaceContainer": "#1b2023",
+    "surfaceContainerHigh": "#252b2d",
+    "onSurfaceVariant": "#bcc8ce",
+    "outline": "#879398",
+    "outlineVariant": "#3d494d",
+    "error": "#ffb4ab",
+    "onError": "#690005"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 7.74,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 10.92,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 9.68,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.25,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.23,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 14.34,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 10.86,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 9.62,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 5.88,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 7.72,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 6.56,
+     "note": "decoration only"
+    }
+   ]
+  }
+ },
+ "rose-window-chapel": {
+  "seed": "#20E0A0",
+  "neutralHue": 296.6,
+  "light": {
+   "colors": {
+    "primary": "#216a4d",
+    "onPrimary": "#ffffff",
+    "primaryContainer": "#a9f2cd",
+    "onPrimaryContainer": "#005137",
+    "secondaryContainer": "#cfe9d9",
+    "onSecondaryContainer": "#364b40",
+    "surface": "#fdf7ff",
+    "onSurface": "#1c1b20",
+    "surfaceContainer": "#f1ecf4",
+    "surfaceContainerHigh": "#ece6ee",
+    "onSurfaceVariant": "#484551",
+    "outline": "#797582",
+    "outlineVariant": "#cac4d2",
+    "error": "#ba1a1a",
+    "onError": "#ffffff"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 6.49,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 6.16,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 5.58,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.29,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.29,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 16.24,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 8.87,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 8.04,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 4.26,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 6.46,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 1.63,
+     "note": "never text/icon on light"
+    }
+   ]
+  },
+  "dark": {
+   "colors": {
+    "primary": "#8ed5b1",
+    "onPrimary": "#003825",
+    "primaryContainer": "#005137",
+    "onPrimaryContainer": "#a9f2cd",
+    "secondaryContainer": "#364b40",
+    "onSecondaryContainer": "#cfe9d9",
+    "surface": "#141318",
+    "onSurface": "#e6e1e9",
+    "surfaceContainer": "#201f24",
+    "surfaceContainerHigh": "#2b292f",
+    "onSurfaceVariant": "#cac4d2",
+    "outline": "#938e9c",
+    "outlineVariant": "#484551",
+    "error": "#ffb4ab",
+    "onError": "#690005"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 7.73,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 10.83,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 9.59,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.29,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.29,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 14.36,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 10.86,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 9.62,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 5.8,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 7.72,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 10.77,
+     "note": "decoration only"
+    }
+   ]
+  }
+ },
+ "bog-witch-cottage": {
+  "seed": "#B24DFF",
+  "neutralHue": 182,
+  "light": {
+   "colors": {
+    "primary": "#715188",
+    "onPrimary": "#ffffff",
+    "primaryContainer": "#f2daff",
+    "onPrimaryContainer": "#583a6f",
+    "secondaryContainer": "#eeddf5",
+    "onSecondaryContainer": "#4e4256",
+    "surface": "#f5fbf7",
+    "onSurface": "#171d1b",
+    "surfaceContainer": "#e9efec",
+    "surfaceContainerHigh": "#e3eae6",
+    "onSurfaceVariant": "#3c4946",
+    "outline": "#6c7a76",
+    "outlineVariant": "#bbcac5",
+    "error": "#ba1a1a",
+    "onError": "#ffffff"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 6.49,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 6.19,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 5.57,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.22,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.28,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 16.31,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 8.97,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 8.07,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 4.28,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 6.46,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 3.71,
+     "note": "never text/icon on light"
+    }
+   ]
+  },
+  "dark": {
+   "colors": {
+    "primary": "#deb8f7",
+    "onPrimary": "#402357",
+    "primaryContainer": "#583a6f",
+    "onPrimaryContainer": "#f2daff",
+    "secondaryContainer": "#4e4256",
+    "onSecondaryContainer": "#eeddf5",
+    "surface": "#0e1513",
+    "onSurface": "#dee4e1",
+    "surfaceContainer": "#1b211f",
+    "surfaceContainerHigh": "#252b29",
+    "onSurfaceVariant": "#bbcac5",
+    "outline": "#86948f",
+    "outlineVariant": "#3c4946",
+    "error": "#ffb4ab",
+    "onError": "#690005"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 7.71,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 10.84,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 9.58,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.22,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.28,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 14.35,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 10.89,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 9.63,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 5.85,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 7.72,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 4.75,
+     "note": "decoration only"
+    }
+   ]
+  }
+ },
+ "alchemist-lab": {
+  "seed": "#5A9CFF",
+  "neutralHue": 60.1,
+  "light": {
+   "colors": {
+    "primary": "#405f90",
+    "onPrimary": "#ffffff",
+    "primaryContainer": "#d6e3ff",
+    "onPrimaryContainer": "#274777",
+    "secondaryContainer": "#dae2f9",
+    "onSecondaryContainer": "#3e4759",
+    "surface": "#fff8f5",
+    "onSurface": "#221a14",
+    "surfaceContainer": "#fbebe1",
+    "surfaceContainerHigh": "#f5e5db",
+    "onSurfaceVariant": "#534437",
+    "outline": "#867465",
+    "outlineVariant": "#d9c2b2",
+    "error": "#ba1a1a",
+    "onError": "#ffffff"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 6.45,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 6.14,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 5.55,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.23,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.21,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 16.31,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 8.89,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 8.03,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 4.26,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 6.46,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 2.62,
+     "note": "never text/icon on light"
+    }
+   ]
+  },
+  "dark": {
+   "colors": {
+    "primary": "#a9c7ff",
+    "onPrimary": "#09305f",
+    "primaryContainer": "#274777",
+    "onPrimaryContainer": "#d6e3ff",
+    "secondaryContainer": "#3e4759",
+    "onSecondaryContainer": "#dae2f9",
+    "surface": "#19120c",
+    "onSurface": "#efe0d6",
+    "surfaceContainer": "#261e18",
+    "surfaceContainerHigh": "#312822",
+    "onSurfaceVariant": "#d9c2b2",
+    "outline": "#a18d7e",
+    "outlineVariant": "#534437",
+    "error": "#ffb4ab",
+    "onError": "#690005"
+   },
+   "checks": [
+    {
+     "pair": "onPrimary/primary",
+     "ratio": 7.69,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "primary/surface",
+     "ratio": 10.85,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "primary/surfaceContainer",
+     "ratio": 9.6,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onPrimaryContainer/primaryContainer",
+     "ratio": 7.23,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSecondaryContainer/secondaryContainer",
+     "ratio": 7.21,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurface/surface",
+     "ratio": 14.39,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surface",
+     "ratio": 10.86,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "onSurfaceVariant/surfaceContainer",
+     "ratio": 9.61,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "outline/surface",
+     "ratio": 5.85,
+     "min": 3,
+     "pass": true
+    },
+    {
+     "pair": "onError/error",
+     "ratio": 7.72,
+     "min": 4.5,
+     "pass": true
+    },
+    {
+     "pair": "rawAccent/surface",
+     "ratio": 6.74,
+     "note": "decoration only"
+    }
+   ]
+  }
+ }
+}

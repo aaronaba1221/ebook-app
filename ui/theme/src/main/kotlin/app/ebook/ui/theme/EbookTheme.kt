@@ -21,13 +21,16 @@ class ThemeRepository(private val context: Context) {
     fun load(slug: String): ArtThemeSpec = context.assets.open(ArtThemes.assetPath(slug, ArtThemes.Files.SPEC))
         .bufferedReader().use { ArtThemes.parse(it.readText()) }
 
+    fun artNeutralTable(): Map<String, ArtNeutralTheme> =
+        context.assets.open(ArtNeutralSchemes.ASSET).bufferedReader().use { ArtNeutralSchemes.parse(it.readText()) }
+
     /** Decodes pixel art without filtering; callers draw it with FilterQuality.None (nearest neighbour). */
     fun art(slug: String, file: String): Bitmap? = runCatching {
         context.assets.open(ArtThemes.assetPath(slug, file)).use { BitmapFactory.decodeStream(it) }
     }.getOrNull()
 }
 
-/** Feature flags for the art layer. Persisted override (DataStore) is a TODO; default comes from BuildConfig. */
+/** Feature flags for the art layer. Packs ship in the APK; the default is on (bundling decision, PICKER_SPEC §9). */
 object ThemeFlags {
     val artThemesDefault: Boolean get() = BuildConfig.ART_THEMES_DEFAULT
 }
@@ -63,9 +66,18 @@ fun SeedScheme.toColorScheme(dark: Boolean): ColorScheme {
 fun EbookTheme(
     spec: ArtThemeSpec?,
     dark: Boolean = isSystemInDarkTheme(),
+    artNeutralTable: Map<String, ArtNeutralTheme>? = null,
     content: @Composable () -> Unit,
 ) {
+    val slug = spec?.id ?: ArtThemes.DEFAULT_SLUG
     val seed = spec?.seedArgb ?: parseHexColor("#FFB02E")
-    val scheme = remember(seed, dark) { SeedScheme.tonalSpot(seed, dark).toColorScheme(dark) }
+    val scheme = remember(slug, seed, dark, artNeutralTable) {
+        val tokens = if (artNeutralTable != null) {
+            ArtNeutralSchemes.schemeFor(slug, seed, dark, artNeutralTable)
+        } else {
+            SeedScheme.tonalSpot(seed, dark)
+        }
+        tokens.toColorScheme(dark)
+    }
     MaterialTheme(colorScheme = scheme, content = content)
 }

@@ -20,9 +20,9 @@ android {
         buildConfig = true
     }
     buildTypes {
-        // Feature flag "art_themes" (PICKER_SPEC_v3 section 7): art on in debug, off in release until QA signs off.
+        // Feature flag "art_themes": all six packs ship with loops (PICKER_SPEC §9), so the default is on.
         getByName("debug") { buildConfigField("boolean", "ART_THEMES_DEFAULT", "true") }
-        getByName("release") { buildConfigField("boolean", "ART_THEMES_DEFAULT", "false") }
+        getByName("release") { buildConfigField("boolean", "ART_THEMES_DEFAULT", "true") }
     }
     androidResources { noCompress += "webp" }
     compileOptions {
@@ -44,8 +44,12 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.material.color.utilities)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.datastore.preferences.core)
 }

@@ -96,6 +96,18 @@ private fun ThemeTile(spec: ArtThemeSpec, selected: Boolean, artEnabled: Boolean
                 } else {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color(spec.seedArgb)))
                 }
+                if (selected) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(24.dp)
+                            .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✓", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
             Text(spec.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             if (spec.default) {
