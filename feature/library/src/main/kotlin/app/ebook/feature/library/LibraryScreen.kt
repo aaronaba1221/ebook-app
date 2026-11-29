@@ -14,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.ebook.core.model.Book
 
-/** STUB. Empty state is text-only (no art); the art header shows only on a populated library (PICKER_SPEC_v3 section 7). */
+/** STUB. Empty state is text-only (no art); the art header shows only on a populated library (PICKER_SPEC section 7). */
 @Composable
 fun LibraryScreen(
     books: List<Book>,
@@ -22,16 +22,23 @@ fun LibraryScreen(
     onOpenBook: (Book) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    artHeader: @Composable () -> Unit = {},
 ) {
     val content = LibraryContent(books)
-    Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Library", style = MaterialTheme.typography.headlineMedium)
-        if (content.isEmpty) {
-            Text("No books yet. Import an EPUB, PDF or scanned pages to start.", style = MaterialTheme.typography.bodyLarge)
-        } else {
-            content.books.forEach { b -> Button(onClick = { onOpenBook(b) }) { Text(b.title) } }
+    Column(modifier.fillMaxSize()) {
+        if (content.showArtHeader) artHeader()
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Library", style = MaterialTheme.typography.headlineMedium)
+            if (content.isEmpty) {
+                Text(
+                    "No books yet. Import an EPUB, PDF or scanned pages to start.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            } else {
+                content.books.forEach { b -> Button(onClick = { onOpenBook(b) }) { Text(b.title) } }
+            }
+            Button(onClick = onImport) { Text("Import a book") }
+            Button(onClick = onOpenSettings) { Text("Settings") }
         }
-        Button(onClick = onImport) { Text("Import a book") }
-        Button(onClick = onOpenSettings) { Text("Settings") }
     }
 }

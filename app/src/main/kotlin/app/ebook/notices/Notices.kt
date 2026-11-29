@@ -73,6 +73,12 @@ object Notices {
                 "(no NLTK). The model is trained on CMUdict.",
         ),
         Notice(
+            "Art themes (Midnight Stacks and five other worlds)",
+            "GPL-3.0-or-later",
+            "Original painterly-splat diorama worlds bundled in :ui:theme (stills and 48-frame " +
+                "loops at 12 fps). Midnight Stacks (amber #FFB02E) is the default. See ui/LICENSES.md.",
+        ),
+        Notice(
             "AndroidX, Jetpack Compose, Kotlin, kotlinx",
             "Apache-2.0",
             "Copyright The Android Open Source Project / JetBrains s.r.o. This entry also covers " +

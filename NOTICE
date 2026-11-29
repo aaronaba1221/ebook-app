@@ -197,3 +197,6 @@ Apache-2.0 NOTICE files and packaged licence texts (checked 2026-11-29 against t
 
 - This product's NOTICE file is packaged in both APKs as assets/licenses/NOTICE and shown on the in-app notices
   screen.
+
+Art themes
+The six bundled painterly-splat art themes (Midnight Stacks, Mossy Hollow, Ice Crypt, Rose Window Chapel, Bog Witch Cottage, and Alchemist's Lab) are original works of this project, licensed under GPL-3.0-or-later. See ui/LICENSES.md.

@@ -31,6 +31,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.ebook.ui.theme.AppearanceMode
+import app.ebook.ui.theme.AppearanceSelector
 import app.ebook.ui.theme.ArtThemeSpec
 import app.ebook.ui.theme.ThemePickerGrid
 
@@ -53,6 +55,8 @@ fun SettingsScreen(onDisplay: () -> Unit, onReadAloud: () -> Unit, onNotices: ()
 fun DisplayScreen(
     highlight: HighlightSettings,
     onHighlightChange: (HighlightSettings) -> Unit,
+    animatedLibraryHeader: Boolean,
+    onAnimatedLibraryHeaderChange: (Boolean) -> Unit,
     onTheme: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -61,6 +65,15 @@ fun DisplayScreen(
         TextButton(onClick = onBack) { Text("Back") }
         Text("Display", style = MaterialTheme.typography.headlineSmall)
         TextButton(onClick = onTheme) { Text("Theme") }
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(value = animatedLibraryHeader, role = Role.Switch) { onAnimatedLibraryHeaderChange(it) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Animated library header", modifier = Modifier.weight(1f))
+            Switch(checked = animatedLibraryHeader, onCheckedChange = null)
+        }
         Text("Highlight style", style = MaterialTheme.typography.titleMedium)
         Column(Modifier.selectableGroup()) {
             HighlightStyle.entries.forEach { style ->
@@ -91,13 +104,29 @@ fun DisplayScreen(
     }
 }
 
-/** Settings > Display > Theme. Appearance (Light/Dark/Auto) control is a TODO; it stays separate from the art theme. */
+/** Settings > Display > Theme. Appearance is separate from the art theme (PICKER_SPEC §1). */
 @Composable
-fun ThemeScreen(themes: List<ArtThemeSpec>, selectedId: String, artEnabled: Boolean, onSelect: (String) -> Unit, onBack: () -> Unit) {
+fun ThemeScreen(
+    themes: List<ArtThemeSpec>,
+    selectedId: String,
+    artEnabled: Boolean,
+    appearance: AppearanceMode,
+    onSelect: (String) -> Unit,
+    onAppearance: (AppearanceMode) -> Unit,
+    onBack: () -> Unit,
+) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
         Text("Theme", style = MaterialTheme.typography.headlineSmall)
+        Text("Appearance (system)", style = MaterialTheme.typography.titleMedium)
+        AppearanceSelector(selected = appearance, onSelect = onAppearance)
         Text("Art theme", style = MaterialTheme.typography.titleMedium)
-        ThemePickerGrid(themes = themes, selectedId = selectedId, artEnabled = artEnabled, onSelect = onSelect)
+        ThemePickerGrid(
+            themes = themes,
+            selectedId = selectedId,
+            artEnabled = artEnabled,
+            onSelect = onSelect,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
     }
 }

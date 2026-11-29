@@ -50,4 +50,5 @@
 
 | Component | Licence | Flavours | What ships | Status |
 |---|---|---|---|---|
+| Art themes (Midnight Stacks, Mossy Hollow, Ice Crypt, Rose Window Chapel, Bog Witch Cottage, Alchemist's Lab) | GPL-3.0-or-later | play, free | Bundled stills and 48-frame loops in `:ui:theme` assets (`themes/<slug>/`, Pixel v4 packs). Original painterly-splat dioramas; see `ui/LICENSES.md`. |
 | Launcher icon ("Read by Firelight", Midnight Stacks) | GPL-3.0-or-later | play, free | Adaptive icon in `app/src/main/res/` (`mipmap/`, `drawable/`). The Play store 512 px asset lives in `design/launcher-icon/play_store_512.png` and is not packaged in `res/`. | Original art by the project. |
