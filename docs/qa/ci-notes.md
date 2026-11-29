@@ -16,7 +16,7 @@ Written 2026-11-27 (US Eastern). Every result below was run on the shared box in
 | `scripts/licence-report.py` + `scripts/licence-policy.json` | Stdlib-only licence gate from `:app:dependencies` + POMs in the Gradle cache. Fails on deny-listed, unknown, and review-listed (AGPL/EPL/CC) licences; free also fails on Google SDK / io.legere groups. Proprietary Google SDKs pass only for `play` (GPLv3 §7 permission in LICENSE). |
 | `scripts/check-16kb-relro.py` | GNU_RELRO end-alignment rule from developer.android.com/guide/practices/page-sizes, which `check-16kb.sh` does not check. 64-bit fails, 32-bit reports. |
 | `.github/workflows/release.yml` | **DRAFT.** Tag `v*.*.*` / manual, protected `release` environment: tests, blocking lint, classpath gate, decode upload keystore, signed play AAB + APK (+ optional signed free APK), shred keystore, signature + fingerprint check, voice / F-Droid / 16 KB / signing-block / licence gates, SHA256SUMS, artifacts; Play upload step commented out. Needs Jojo's env-only signingConfig patch (`qa/patches/0001-app-upload-signing-from-env.patch`, outside the repo). |
-| `scripts/check-lint-results.py` | Fails on any Error/Fatal in `**/build/reports/lint-results-*.xml`, because `:app` keeps `lint { abortOnError = false }`. |
+| `scripts/check-lint-results.py` | Fails on any Error/Fatal in `**/build/reports/lint-results-*.xml`. Belt-and-suspenders now that `:app` also sets `lint { abortOnError = true }`. |
 | `scripts/check-voice-licences.py` (Echo/Jojo) | Voice-stack licence gate; CI runs `--self-test`, `--tree .`, `--variant play` and `--variant free` on the release APKs. |
 | `scripts/check-signing-blocks.py` | Fails if a signed APK carries signing-block IDs that `fdroidserver/scanner.py` rejects (0x504B4453 dependency metadata, Frosting, Meituan). |
 
@@ -88,7 +88,7 @@ Also add `distributionSha256Sum=971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473ea
   when that file exists. Version: UNVERIFIED, look up the newest release that supports Kotlin 2.4 before pinning.
 - ktlint via detekt's formatting rules or the ktlint Gradle plugin (pick one).
 - Kover (Apache-2.0, JetBrains) for coverage on JVM + Android unit tests; thresholds in qa/unit-robolectric-strategy.md.
-- `lint { abortOnError = true }` in `:app` (no baseline needed today: 0 errors). Until then `check-lint-results.py` covers it.
+- ~~`lint { abortOnError = true }` in `:app`~~ done (no baseline needed: 0 errors on 2026-11-29). `check-lint-results.py` stays as a belt-and-suspenders gate for every module.
 - ~~`dependenciesInfo`~~ done in 3f9869f. ~~Native build-id~~ fixed via ocr bumps (native `.so` identical 2026-11-29). Was:
 - Native reproducibility: `-Wl,--build-id=none` (or a content-only build-id) and `-ffile-prefix-map=${rootDir}=.` for the
   `:tesseract4android` CMake build (F-Droid Reproducible Builds page, "NDK build-id" / "embedded build paths").

@@ -108,8 +108,9 @@ android {
     testOptions { unitTests.all { it.useJUnitPlatform() } }
 
     lint {
-        // Lint is not part of this scaffold's gate yet (Gauge's CI adds it).
-        abortOnError = false
+        // Lint is part of the CI gate (lintPlayRelease / lintFreeRelease / lintRelease plus
+        // scripts/check-lint-results.py). Fail this module's lint task on Error/Fatal as well.
+        abortOnError = true
     }
 
     // L-G04: ship the full repo LICENSE as an asset in both flavor APKs (notices screen can show it).

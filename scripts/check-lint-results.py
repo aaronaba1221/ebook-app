@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fail if any Android lint XML report has an Error or Fatal issue (Gauge, QA, 2026-11-29).
 
-:app sets lint { abortOnError = false }, so `./gradlew lint*` exits 0 even with errors there; this script makes the
-CI lint gate blocking for every module without touching the build files. Warnings are listed, never fatal.
+:app now also sets lint { abortOnError = true }. This script remains the belt-and-suspenders CI lint
+gate so Error/Fatal issues in any module's lint-results XML still fail the job. Warnings are listed, never fatal.
 
 Usage: scripts/check-lint-results.py [report.xml ...]   (default: **/build/reports/lint-results-*.xml)
 Exit: 0 no errors, 1 errors found, 2 no reports found.
