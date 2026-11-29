@@ -203,7 +203,7 @@ immediately after N is submitted, not after N finishes playing.
 | Compose UI, highlight collection | Main |
 | `MediaSessionService` / `SimpleBasePlayer` application looper | A dedicated playback looper (Media3 default is the app main looper; we should give the player its own looper so highlight sampling does not hitch the UI) |
 | AudioTrack writes | Same playback looper, or the AudioTrack's handler thread |
-| sherpa-onnx JNI / ONNX inference | Bounded dispatcher (not `Dispatchers.IO` unbounded, not Main). Cap threads; later: thermal-aware throttle |
+| sherpa-onnx JNI / ONNX inference | `BoundedNativeDispatcher`: a dedicated single-thread executor with a per-call timeout (default 15 s). A hung native `generate`/`speak` cannot be interrupted; on timeout the sentence is marked Failed, the hung worker is abandoned (not joined), and `TimedSpeechEngine` recreates the inner engine so callers are not blocked. Not `Dispatchers.IO`. Later: thermal-aware throttle |
 | `TextToSpeechService.onSynthesizeText` | Framework synthesis thread, **not** main. Must be synchronous: "the engine must NOT hold on to the callback or call any methods on it after the method returns" ([TextToSpeechService](https://developer.android.com/reference/android/speech/tts/TextToSpeechService)). [SynthesisCallback](https://developer.android.com/reference/android/speech/tts/SynthesisCallback) methods "can be only called on the synthesis thread" |
 | Structured concurrency | Service-scoped `CoroutineScope`, cancelled in `onDestroy`. No `GlobalScope` |
 
@@ -316,8 +316,11 @@ From the Media3 [background-playback](https://developer.android.com/media/media3
   from the **session**, not from a custom `MediaNotification.Provider`. Official warning: prefer
   updating `MediaItem.MediaMetadata` and media button preferences rather than a custom provider
   (those customisations only take effect below API 33).
-- Metadata: book title, chapter, optional cover `artworkUri`, and a visible "AI voice"
-  disclosure in the subtitle or extras (ethics rule; exact wording is a product question).
+- Metadata: book title, chapter, optional cover `artworkUri`, and Wren's disclosure copy
+  (resolved 2026-11-29, §14 Q14 / `ReadAloudMediaCopy`): title is the book title; subtitle is
+  "AI voice · {Chapter title}" (or just "AI voice") for the cloned voice and Kokoro, and
+  "Device voice · {Chapter title}" for system TTS; TalkBack is "AI voice, Chapter 3" (comma,
+  no middle dot). Keep the disclosure first so it survives truncation.
 
 [`POST_NOTIFICATIONS`](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 (Android 13+): **media-session notifications are exempt**. Apps also do not need that permission
@@ -446,7 +449,7 @@ Do not run a full `:app:assemble*` on the shared box next to a sherpa native bui
 
 ## 14. Open questions (need Jojo / user)
 
-Defaults in **bold** will be used if nobody answers before the full build.
+Defaults in **bold** will be used if nobody answers before the full build. Q14 was resolved by Wren on 2026-11-29; Q1–Q13 still use the defaults below.
 
 1. **Expose the cloned voice to other apps via `TextToSpeechService`?** Privacy / consent:
    any app could then speak as the user. **Default: keep the component declared, but
@@ -479,8 +482,30 @@ Defaults in **bold** will be used if nobody answers before the full build.
 13. **When `SystemTtsEngine` is the fallback, should lock-screen controls still work?** That
     engine plays itself, outside our `AudioTrack`. **Default: v1 shows a simpler in-app bar
     only for system TTS; MediaSession is for the owner-voice path.**
-14. **Notification wording for the "AI voice" disclosure?** Product / Wren. **Default: a short
-    subtitle such as "AI voice" until given copy.**
+14. **Notification wording for the "AI voice" disclosure?** **Resolved by Wren, 2026-11-29.**
+    Copy, recorded verbatim:
+
+    Media notification and lock screen (`MediaMetadata`):
+    - Title: the book title.
+    - Subtitle when the cloned voice or Kokoro is reading: "AI voice · {Chapter title}". With no
+      chapter title it's just "AI voice". Keep "AI voice" first so it survives truncation.
+    - Subtitle when system TTS is reading: "Device voice · {Chapter title}".
+    - TalkBack content description: "AI voice, Chapter 3", a comma and no middle dot.
+
+    First-run explainer, shown once before the first cloned-voice playback as a modal bottom
+    sheet:
+    - Headline: "Read in your AI voice"
+    - Body: "Books are read aloud by an AI copy of your voice. Your lock screen and media
+      controls show “AI voice” so anyone listening knows it isn't a recording."
+    - Button: "Got it", saved as a DataStore flag. It must scale to 200% font.
+
+    Settings > Read aloud > Voice, permanent supporting text: "Books are read aloud by an AI
+    copy of your voice."
+
+    Implementation in this prep: `ReadAloudMediaCopy` (pure Kotlin, unit-tested) plus string
+    resources in `:feature:player`. The bottom-sheet UI, DataStore flag, and settings row are
+    documented TODOs in `ReadAloudDisclosureUi` (Compose is already a `:feature:player`
+    dependency; DataStore is not, and is not added here).
 
 ## 15. Source list (all retrieved 2026-11-29)
 
