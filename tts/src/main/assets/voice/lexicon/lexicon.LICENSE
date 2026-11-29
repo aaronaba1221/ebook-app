@@ -1,6 +1,6 @@
 Pronunciation lexicon (lexicon.txt, manifest.json): licence notice
 ===================================================================
-DRAFT, NEEDS LEGAL REVIEW. Not legal advice. Decision record: voice/LICENSE_AUDIT.md section D (in the app source repository).
+Not legal advice. Licence decision final (2026-11-27; project owner accepted the risk without counsel review). Decision record: voice/LICENSE_AUDIT.md section D (in the app source repository).
 
 What this is
   lexicon.txt is a data file of about 178,000 English words with their phoneme strings, plus a 3,000-word in-context overlay.
