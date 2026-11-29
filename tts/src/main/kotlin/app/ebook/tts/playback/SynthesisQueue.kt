@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
@@ -51,8 +52,8 @@ sealed interface SynthesisQueueEvent {
  * it is checked between sentences and between engine events; a hang inside the engine with no
  * emissions is not interrupted until the engine itself is cancelled with the collector.
  *
- * A second [enqueue] collection on the same instance resets the cancel cursor; do not collect
- * two [enqueue] flows concurrently.
+ * A second concurrent [enqueue] collector fails fast with [IllegalStateException]. A new
+ * collection may start after the previous one completes or is cancelled.
  */
 interface SynthesisQueue {
     val lookahead: Int
@@ -76,55 +77,63 @@ class LookaheadSynthesisQueue(
     }
 
     private val cancelFromIndex = AtomicInteger(Int.MAX_VALUE)
+    private val collecting = AtomicBoolean(false)
 
     override fun cancelFrom(index: Int) {
         cancelFromIndex.set(index)
     }
 
     override fun enqueue(sentences: List<QueuedSentence>): Flow<SynthesisQueueEvent> = flow {
-        cancelFromIndex.set(Int.MAX_VALUE)
-        // One slot for the item being collected, plus [lookahead] prepared ahead of it.
-        val inFlight = Semaphore(lookahead + 1)
-        coroutineScope {
-            val out = Channel<SynthesisQueueEvent>(Channel.RENDEZVOUS)
-            val producer = launch {
-                try {
-                    for (sentence in sentences) {
-                        if (sentence.index >= cancelFromIndex.get()) break
-                        inFlight.acquire()
-                        if (sentence.index >= cancelFromIndex.get()) {
-                            inFlight.release()
-                            break
-                        }
-                        when (val result = synthesize(sentence)) {
-                            is SynthesizeResult.Cancelled -> {
+        check(collecting.compareAndSet(false, true)) {
+            "LookaheadSynthesisQueue already has a collector; only one enqueue() collection is allowed at a time"
+        }
+        try {
+            cancelFromIndex.set(Int.MAX_VALUE)
+            // One slot for the item being collected, plus [lookahead] prepared ahead of it.
+            val inFlight = Semaphore(lookahead + 1)
+            coroutineScope {
+                val out = Channel<SynthesisQueueEvent>(Channel.RENDEZVOUS)
+                val producer = launch {
+                    try {
+                        for (sentence in sentences) {
+                            if (sentence.index >= cancelFromIndex.get()) break
+                            inFlight.acquire()
+                            if (sentence.index >= cancelFromIndex.get()) {
                                 inFlight.release()
                                 break
                             }
-                            is SynthesizeResult.Event -> {
-                                if (sentence.index >= cancelFromIndex.get()) {
+                            when (val result = synthesize(sentence)) {
+                                is SynthesizeResult.Cancelled -> {
                                     inFlight.release()
                                     break
                                 }
-                                out.send(result.event)
+                                is SynthesizeResult.Event -> {
+                                    if (sentence.index >= cancelFromIndex.get()) {
+                                        inFlight.release()
+                                        break
+                                    }
+                                    out.send(result.event)
+                                }
                             }
                         }
+                    } finally {
+                        out.close()
+                    }
+                }
+                try {
+                    for (event in out) {
+                        // Check after the previous emit, so cancelFrom() in the collector
+                        // drops already-prefetched work instead of delivering it.
+                        if (eventIndex(event) >= cancelFromIndex.get()) break
+                        emit(event)
+                        inFlight.release()
                     }
                 } finally {
-                    out.close()
+                    producer.cancel()
                 }
             }
-            try {
-                for (event in out) {
-                    // Check after the previous emit, so cancelFrom() in the collector
-                    // drops already-prefetched work instead of delivering it.
-                    if (eventIndex(event) >= cancelFromIndex.get()) break
-                    emit(event)
-                    inFlight.release()
-                }
-            } finally {
-                producer.cancel()
-            }
+        } finally {
+            collecting.set(false)
         }
     }
 
