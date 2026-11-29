@@ -20,7 +20,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.PlayerScreen
 import app.ebook.feature.player.ReadAloudSettingsScreen
@@ -59,7 +62,12 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = stack.size > 1) { back() }
             val systemDark = isSystemInDarkTheme()
             val dark = settings.appearance.isDark(systemDark)
-            val motionScale = remember { MotionPolicy.animatorDurationScale(contentResolver) }
+            var motionScale by remember {
+                mutableFloatStateOf(MotionPolicy.animatorDurationScale(contentResolver))
+            }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                motionScale = MotionPolicy.animatorDurationScale(contentResolver)
+            }
             Crossfade(
                 targetState = themeId to dark,
                 animationSpec = tween(MotionPolicy.transitionDurationMs(motionScale)),

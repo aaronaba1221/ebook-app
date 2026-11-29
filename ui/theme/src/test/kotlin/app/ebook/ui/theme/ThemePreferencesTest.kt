@@ -87,10 +87,23 @@ class MotionPolicyTest {
         )
     }
 
-    @Test fun transitionsSnapUnderReduceMotion() {
-        assertEquals(0, MotionPolicy.transitionDurationMs(0f))
-        assertEquals(MotionPolicy.MAX_TRANSITION_MS, MotionPolicy.transitionDurationMs(1f))
+    @Test fun reduceMotionDisablesTheLoopAndUsesAPlainCrossfade() {
+        assertTrue(MotionPolicy.isReduceMotion(0f))
+        assertFalse(MotionPolicy.isReduceMotion(1f))
         assertFalse(MotionPolicy.animationsEnabled(0f))
+        assertEquals(MotionPolicy.PLAIN_CROSSFADE_MS, MotionPolicy.transitionDurationMs(0f))
+        assertEquals(MotionPolicy.DISSOLVE_MS, MotionPolicy.transitionDurationMs(1f))
+        assertEquals(MotionPolicy.MAX_TRANSITION_MS, MotionPolicy.DISSOLVE_MS)
+        assertTrue(MotionPolicy.PLAIN_CROSSFADE_MS > 0)
+        assertTrue(MotionPolicy.PLAIN_CROSSFADE_MS < MotionPolicy.DISSOLVE_MS)
+        assertFalse(
+            MotionPolicy.shouldPlayLibraryLoop(
+                animatedOptIn = true,
+                animatorDurationScale = 0f,
+                sdkInt = 33,
+                isIdle = true,
+            ),
+        )
     }
 
     @Test fun headerAndOnboardingArtHideFromFontScale150() {

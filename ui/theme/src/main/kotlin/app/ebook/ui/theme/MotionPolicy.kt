@@ -9,19 +9,29 @@ import android.provider.Settings
 /**
  * Motion rules from PICKER_SPEC §7: the library loop is opt-in, and must never play under
  * reduce-motion, when the animator duration scale is 0, below API 28, or when the host is not idle.
- * Theme transitions dissolve in at most [MAX_TRANSITION_MS], or a 0 ms snap under reduce-motion.
+ * Theme transitions dissolve in at most [DISSOLVE_MS]. Under reduce-motion (or a 0 animator
+ * duration scale) they use a plain [PLAIN_CROSSFADE_MS] crossfade instead of the dissolve, and
+ * the loop stays off. Android has no separate reduce-motion setting; a scale of 0 is that signal.
+ * The system duration scale still applies, so a 0 scale makes even the crossfade snap in practice.
  */
 object MotionPolicy {
     const val MIN_LOOP_SDK = 28
-    const val MAX_TRANSITION_MS = 400
+    const val DISSOLVE_MS = 400
+    const val PLAIN_CROSSFADE_MS = 300
+
+    /** Back-compat name for the dissolve cap (PICKER_SPEC §7, "dissolve ≤ 400 ms"). */
+    const val MAX_TRANSITION_MS = DISSOLVE_MS
 
     fun animatorDurationScale(resolver: ContentResolver): Float =
         Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
 
     fun animationsEnabled(animatorDurationScale: Float): Boolean = animatorDurationScale > 0f
 
+    /** Android has no dedicated reduce-motion flag; "Remove animations" sets the duration scale to 0. */
+    fun isReduceMotion(animatorDurationScale: Float): Boolean = !animationsEnabled(animatorDurationScale)
+
     fun transitionDurationMs(animatorDurationScale: Float): Int =
-        if (animationsEnabled(animatorDurationScale)) MAX_TRANSITION_MS else 0
+        if (isReduceMotion(animatorDurationScale)) PLAIN_CROSSFADE_MS else DISSOLVE_MS
 
     fun shouldPlayLibraryLoop(
         animatedOptIn: Boolean,
@@ -29,7 +39,7 @@ object MotionPolicy {
         sdkInt: Int = Build.VERSION.SDK_INT,
         isIdle: Boolean,
     ): Boolean = animatedOptIn &&
-        animationsEnabled(animatorDurationScale) &&
+        !isReduceMotion(animatorDurationScale) &&
         sdkInt >= MIN_LOOP_SDK &&
         isIdle
 
