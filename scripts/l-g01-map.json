@@ -54,6 +54,14 @@
       "kind": "non_maven"
     },
     {
+      "component": "Candidate cloned voice (run-5090)",
+      "kind": "non_maven"
+    },
+    {
+      "component": "Piper training code (OHF-Voice/piper1-gpl, not shipped)",
+      "kind": "non_maven"
+    },
+    {
       "component": "espeak-ng-generated pronunciation lexicon (data only, exception E1)",
       "kind": "non_maven"
     },

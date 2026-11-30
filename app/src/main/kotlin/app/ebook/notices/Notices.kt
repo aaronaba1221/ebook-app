@@ -36,6 +36,26 @@ object Notices {
                 "Provided \"as is\", without warranty.",
         ),
         Notice(
+            "Candidate cloned voice (run-5090)",
+            "Fine-tune of the Piper en_US-hifi_tts_92-medium base (CC BY 4.0 attribution above); user's own recordings",
+            "This is a candidate voice, not a quality-certified release. It was fine-tuned from " +
+                "en_US-hifi_tts_92-medium (see the previous notice) on the enrolling user's recordings. " +
+                "The in-app consent record is unchanged. Shipped in both flavors as model.ort (sha256-pinned, " +
+                "installed at build time by scripts/sync-voice-model.sh) plus tokens.txt and clusters.json. " +
+                "Default length_scale 1.08. No UTMOS, WER or similarity figures are claimed here. " +
+                "See tts/src/main/assets/voice/candidate/MODEL_CARD.md.",
+        ),
+        Notice(
+            "Piper training code (OHF-Voice/piper1-gpl, not shipped)",
+            "GPL-3.0-or-later",
+            "The run-5090 fine-tune was trained with OHF-Voice/piper1-gpl " +
+                "(https://github.com/OHF-Voice/piper1-gpl), commit " +
+                "6aacdbc98eda4b1cb81d960bef7c7fae710b13fd, licence GPL-3.0-or-later " +
+                "(setup.py and COPYING, checked 2026-11-29). This trainer is not included in the APK. " +
+                "Piper's docs/LICENSING.md (read 2026-11-29) states that the project licence covers " +
+                "the engine and repository code and makes no licence grant of its own over voice models.",
+        ),
+        Notice(
             "espeak-ng-generated pronunciation lexicon (data only, exception E1)",
             "GPL-3.0-or-later",
             "English pronunciation lexicon generated at build time by running espeak-ng over a word list, " +
@@ -69,8 +89,8 @@ object Notices {
             "Apache-2.0",
             "https://github.com/Kyubyong/g2p, authors Kyubyong Park and Jongseok Kim (setup.py; its LICENSE.txt " +
                 "carries no copyright line). Used as the out-of-vocabulary pronunciation model in both flavors. " +
-                "Changes: the GRU inference is ported to Kotlin, only the 3.3 MB checkpoint20.npz weights are used " +
-                "(no NLTK). The model is trained on CMUdict.",
+                "Changes: the GRU inference is ported to Kotlin in :tts; only the 3.3 MB checkpoint20.npz weights " +
+                "are shipped (tts/src/main/assets/voice/g2p/; no NLTK). The model is trained on CMUdict.",
         ),
         Notice(
             "Art themes (Midnight Stacks and five other worlds)",

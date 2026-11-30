@@ -81,6 +81,29 @@ voice/LICENSE_AUDIT.md (section D). Not legal advice. Items marked UNVERIFIED co
   Project Gutenberg texts. Changes: further trained (fine-tuned) and exported to ONNX. No endorsement by the licensors
   is implied. No copyright line is given by the model card or OpenSLR, so none is reproduced here (CC BY 4.0 section 3(a)
   asks for one only if supplied). Source: the base model card (License line) and https://www.openslr.org/109/ ("License: CC BY 4.0").
+  Re-checked 2026-11-29 against https://www.openslr.org/109/ and
+  https://www.openslr.org/resources/109/info.txt ("license: CC BY 4.0"), and the
+  en_US-hifi_tts_92-medium MODEL_CARD on rhasspy/piper-voices (Dataset License:
+  CC BY 4.0). Piper docs (OHF-Voice/piper1-gpl docs/LICENSING.md, read 2026-11-29)
+  state that the project makes no licence grant of its own over voice models and
+  that fine-tunes of hifi_tts_92 carry the CC BY attribution requirement.
+
+- Candidate cloned voice, run-5090 (both flavors; labelled candidate, not a quality
+  claim): fine-tuned from the base above on the enrolling user's own recordings
+  (in-app consent record unchanged). Shipped as model.ort + tokens.txt +
+  clusters.json when scripts/sync-voice-model.sh has installed the sha256-pinned
+  64 MB model (model.ort sha256
+  5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948). Default
+  length_scale 1.08, noise_scale 0.5, noise_w 0.333. No UTMOS, WER or similarity
+  figures are stated in the UI or store copy.
+
+- Piper training code (not shipped in the APK): OHF-Voice/piper1-gpl
+  (https://github.com/OHF-Voice/piper1-gpl), commit
+  6aacdbc98eda4b1cb81d960bef7c7fae710b13fd, GPL-3.0-or-later (setup.py license
+  field and COPYING, checked 2026-11-29). This is the trainer used for run-5090.
+  The project's licence covers the engine and repository code, not the voice
+  weights (docs/LICENSING.md). Neither piper1-gpl nor espeak-ng is packaged in
+  the APK.
 
 - Pronunciation lexicon (data file, about 178,000 words plus a 3,000-word context overlay; asset directory
   tts/src/main/assets/voice/lexicon/, licence notice in lexicon.LICENSE there; ledger entry E1 in LICENSES.md): generated at build time by running espeak-ng over a word list, using espeak-ng
@@ -300,8 +323,12 @@ voice/LICENSE_AUDIT.md (section D). Not legal advice. Items marked UNVERIFIED co
       OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
       SOFTWARE.
 - g2p_en (Apache-2.0), https://github.com/Kyubyong/g2p, authors Kyubyong Park and Jongseok Kim (setup.py; its LICENSE.txt
-  carries no copyright line): used as the out-of-vocabulary pronunciation model. Changes: the GRU inference is ported
-  to Kotlin, only the 3.3 MB checkpoint20.npz weights are used (no NLTK). The model is trained on CMUdict.
+  carries no copyright line): used as the out-of-vocabulary pronunciation model in both flavors. Changes: the GRU
+  inference is ported to Kotlin in :tts (app.ebook.tts.frontend.G2pEn); only the 3.3 MB checkpoint20.npz weights are
+  shipped (tts/src/main/assets/voice/g2p/, sha256
+  b8af35e4596d8dd5836dfd3fe9b2ba4f97b9c311efe8879544cbcfcbd566d8c6; PyPI g2p-en 2.1.0). NLTK and its downloads are
+  not shipped. The model is trained on CMUdict. The checkpoint's own licence is not stated separately from the
+  repository's Apache-2.0 (UNVERIFIED beyond that).
 - CMUdict (https://github.com/cmusphinx/cmudict), used as a word list for the lexicon build and for g2p_en's training
   data (and the fallback lexicon). Licence text, reproduced as the licence requires:
       Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.

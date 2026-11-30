@@ -11,12 +11,14 @@
 
 | Component | Licence | Flavours | What ships | Status |
 |---|---|---|---|---|
-| Piper base voice `en_US-hifi_tts_92-medium` (fine-tuned) | CC BY 4.0 (dataset: Hi-Fi TTS, NVIDIA Corporation) | play, free | one `.onnx` + `tokens.txt` | OK with credit (NOTICE, in-app) |
+| Piper base voice `en_US-hifi_tts_92-medium` | CC BY 4.0 (dataset: Hi-Fi TTS, NVIDIA Corporation; MODEL_CARD and OpenSLR 109, re-checked 2026-11-29) | play, free | attribution only (the shipped weights are the fine-tune below) | OK with credit (NOTICE, in-app, MODEL_CARD.md) |
+| Candidate cloned voice `run-5090` (fine-tune of the base) | User's recordings + CC BY 4.0 attribution for the base. Piper grants no licence over weights (`docs/LICENSING.md`). Labelled **candidate**; no quality claims. | play, free | `model.ort` (sha256-pinned, not in git) + `tokens.txt` + `clusters.json` | OK with credit; fetch via `scripts/sync-voice-model.sh` |
+| Piper training code (OHF-Voice/piper1-gpl @ 6aacdbc, used for run-5090) | GPL-3.0-or-later | none | nothing (trainer only, not in the APK) | Documented in NOTICE; gate still forbids piper1-gpl in an APK |
 | sherpa-onnx 2.0.3 | Apache-2.0 | play, free | `.so` (arm64-v8a, x86_64), built from source | OK; no NOTICE file upstream; LICENSE.sherpa-onnx packaged |
 | AndroidX Media3 1.11.1 (`media3-exoplayer`, `media3-session`, `media3-common`) | Apache-2.0 | play, free | AAR (no native in these artifacts) | Wired as a `:feature:player` dependency (2026-11-29). Official androidx/media tag 1.11.1 and the 1.11.1 Google Maven AARs have **no NOTICE file** to excerpt (checked 2026-11-29; see NOTICE). Official notes: https://developer.android.com/jetpack/androidx/releases/media3 |
 | AndroidX DataStore Preferences 1.3.0 (`datastore-preferences`) | Apache-2.0 | play, free | AAR | Wired as a `:feature:player` dependency (2026-11-29) for the cloned-voice explainer DataStore flag. Checked against https://developer.android.com/jetpack/androidx/releases/datastore (Version 1.3.0, 21 Oct 2026) and Google Maven metadata (`<release>1.3.0</release>`, lastUpdated 20261021170535). |
 | ONNX Runtime 1.28.0 (from-source minimal) | MIT | play, free | `libonnxruntime.so` (arm64-v8a, x86_64) | OK; LICENSE.onnxruntime and ThirdPartyNotices.onnxruntime.txt packaged from the ORT 1.28.0 source tree |
-| g2p_en (OOV model, Kotlin port) | Apache-2.0 | play, free | 3.3 MB weights | OK |
+| g2p_en (OOV model, Kotlin port in `:tts`) | Apache-2.0 (repo / PyPI 2.1.0); trained on CMUdict | play, free | `tts/src/main/assets/voice/g2p/checkpoint20.npz` (3,342,298 B, sha256 `b8af35e4…d8c6`) | OK with notice |
 | CMUdict | BSD-2-style (CMU notice) | play, free | word list only (build input); fallback pack | OK; notice in NOTICE |
 | **espeak-ng-generated lexicon (data)** | **GPL-3.0-or-later (conservative treatment)** | **play, free** | `tts/src/main/assets/voice/lexicon/` | **Recorded exception, see E** |
 | espeak-ng runtime, `espeak-ng-data`, piper-phonemize, piper1-gpl | GPL-3.0-or-later | none | nothing | **Forbidden in the APK** (gate: `check-voice-licences.py`) |
