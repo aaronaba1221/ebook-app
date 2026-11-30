@@ -99,9 +99,14 @@ data class CandidateVoiceConfig(
             )
         }
 
-        fun modelPresent(dir: File, config: CandidateVoiceConfig): Boolean {
-            val f = File(dir, config.modelFile)
-            return f.isFile && sha256File(f) == config.modelSha256
+        internal val modelPresenceCache = Sha256PresenceCache()
+
+        fun modelPresent(
+            dir: File,
+            config: CandidateVoiceConfig,
+            cache: Sha256PresenceCache = modelPresenceCache,
+        ): Boolean {
+            return cache.matches(File(dir, config.modelFile), config.modelSha256)
         }
 
         fun sha256(bytes: ByteArray): String {
