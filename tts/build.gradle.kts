@@ -35,7 +35,8 @@ val syncCandidateVoice by tasks.registering(Exec::class) {
     description = "Copy sha256-pinned model.ort into tts assets (not committed)."
     workingDir = rootProject.projectDir
     commandLine("bash", "scripts/sync-voice-model.sh")
-    isIgnoreExitValue = true
+    // The script exits 0 when the model is missing and optional, 1 on a sha mismatch.
+    isIgnoreExitValue = false
     onlyIf {
         val dest = file("src/main/assets/voice/candidate/model.ort")
         !dest.isFile
@@ -45,15 +46,17 @@ val syncCandidateVoice by tasks.registering(Exec::class) {
         if (!dest.isFile) {
             logger.lifecycle(
                 "syncCandidateVoice: model.ort not installed. " +
-                    "Unit tests still run. Set VOICE_MODEL_DIR or VOICE_MODEL_URL and rerun " +
-                    "scripts/sync-voice-model.sh to package the candidate voice.",
+                    "Unit tests still run. CI, the release workflow and the F-Droid prebuild " +
+                    "call scripts/sync-voice-model.sh, which fetches the sha-pinned URL in " +
+                    "scripts/voice-model-pin.env when it is hosted, and otherwise continues " +
+                    "without the model.",
             )
         }
     }
 }
 
-// Not hooked to preBuild: CI and unit tests must not require the 64 MB file.
-// Package it with: VOICE_MODEL_DIR=... ./gradlew :tts:syncCandidateVoice
+// Not hooked to preBuild: local unit tests must not require the 64 MB file or a network fetch.
+// Public/CI release builds run scripts/sync-voice-model.sh before assemble.
 
 dependencies {
     api(project(":core:text"))

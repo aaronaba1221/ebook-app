@@ -109,10 +109,14 @@ Notes
 
 - Candidate owner voice (`model.ort`, ~64 MB, sha256
   `5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948`): not
-  committed. Add a prebuild fetch once a public, sha256-pinned URL exists:
-  `VOICE_MODEL_URL=<url> ../scripts/sync-voice-model.sh`. Do not create a
-  GitHub Release for this until the user approves it (same rule as the ORT
-  tarball mirror above). Both flavours use the same file; the recipe is free
-  only. If the file is absent, the free APK still builds and the candidate
-  engine reports unavailable. Sidecars (`tokens.txt`, `clusters.json`,
+  committed. The recipe `prebuild:` runs `../scripts/sync-voice-model.sh`,
+  which fetches the single sha-pinned URL in `scripts/voice-model-pin.env`:
+  `https://github.com/aaronaba1221/ebook-app/releases/download/voice-run-5090/model.ort`.
+  Do not create that GitHub Release until the user approves it (same rule as
+  the ORT tarball mirror above; command in `docs/voice/RELEASE-ASSETS.md`).
+  Until the URL is hosted, a 404 is optional and the free APK still builds
+  (the candidate engine reports unavailable). For a submitted recipe, once
+  the release is public, set `VOICE_MODEL_REQUIRED=1` on that prebuild line
+  so a missing model fails the build. Both flavours use the same file; this
+  recipe is free only. Sidecars (`tokens.txt`, `clusters.json`,
   `manifest.json`) and the 3.3 MB g2p_en weights are in the source tree.

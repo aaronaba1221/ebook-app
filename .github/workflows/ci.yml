@@ -116,6 +116,12 @@ jobs:
       - name: Unit tests (all modules; AGP 9 runs debug unit tests only)
         run: ./gradlew --stacktrace test
 
+      # Fetches model.ort from the sha-pinned URL in scripts/voice-model-pin.env when that
+      # GitHub Release exists. Until Aaron approves creating it, a 404 is optional and the
+      # APKs build without the 64 MB model (OwnerVoiceEngine reports unavailable).
+      - name: Fetch candidate voice model (optional until the public release exists)
+        run: scripts/sync-voice-model.sh
+
       - name: Release builds (both flavours, R8 on, unsigned)
         run: ./gradlew --stacktrace assemblePlayRelease assembleFreeRelease
 

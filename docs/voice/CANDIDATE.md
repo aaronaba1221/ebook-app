@@ -4,6 +4,11 @@ The user's cloned Piper/VITS voice is wired in `:tts` as a **candidate** engine
 (`OwnerVoiceEngine`, id `owner-voice`, display name "Your voice (candidate)").
 This is not a quality-certified release. Formal on-device RTF, a listening
 test, and user-recorded references were still outstanding when it was wired.
+Do not make quality claims in UI or store copy. `quality_claims` in
+`manifest.json` is `false`.
+
+Aaron consented on 2026-11-30 to include this voice in the public Play and
+F-Droid apps. See [CONSENT.md](CONSENT.md).
 
 ## What ships
 
@@ -11,7 +16,7 @@ test, and user-recorded references were still outstanding when it was wired.
 |---|---|---|
 | `tts/src/main/assets/voice/candidate/manifest.json` | yes | yes |
 | `tokens.txt`, `clusters.json`, `MODEL_CARD.md` | yes | yes |
-| `model.ort` (~64 MB, sha256 `5f4a5825…88948`) | **no** | packaged when present |
+| `model.ort` (~64 MB, sha256 `5f4a5825…88948`) | **no** | packaged when the sha-pinned fetch (or a local copy) succeeds |
 | `tts/src/main/assets/voice/g2p/checkpoint20.npz` | yes (3.3 MB) | yes |
 | espeak lexicon under `voice/lexicon/` | yes | yes |
 
@@ -24,30 +29,30 @@ The same assets are used for `play` and `free`. `model.ort` is not in git
 history (the repo does not vendor other 60+ MB models). Both flavours get it
 the same way:
 
-1. `scripts/sync-voice-model.sh` copies a sha256-verified `model.ort` into
+1. `scripts/sync-voice-model.sh` (and `./gradlew :tts:syncCandidateVoice`)
+   copies a sha256-verified `model.ort` into
    `tts/src/main/assets/voice/candidate/`. Source is `$1`, `$VOICE_MODEL_DIR`,
-   `$VOICE_MODEL_URL`, or a well-known local path.
-2. `./gradlew :tts:syncCandidateVoice` is the same hook (optional; not part of
-   `preBuild`, so CI and unit tests do not need the 64 MB file). If the file
-   is absent, `OwnerVoiceEngine` reports unavailable.
-3. When the file is present, AGP packages it in both flavours' APKs
+   a well-known local path, or the single public URL in
+   `scripts/voice-model-pin.env` (`VOICE_MODEL_URL` overrides).
+2. The URL is a GitHub Release asset. **Do not create that release until Aaron
+   approves it.** The exact upload command is in [RELEASE-ASSETS.md](RELEASE-ASSETS.md).
+3. Until the URL is hosted, a missing file or HTTP 404 is not a build failure
+   (`VOICE_MODEL_REQUIRED` defaults to unset). The APK builds, and
+   `OwnerVoiceEngine` reports unavailable. Set `VOICE_MODEL_REQUIRED=1` for
+   fail-closed packaging (F-Droid submission once the release is public).
+4. CI (`ci.yml`, `release.yml`, `reproducible.yml`) and the F-Droid `prebuild:`
+   step run the same script. It is not hooked to Gradle `preBuild`, so local
+   unit tests do not need the file or a network fetch.
+5. When the file is present, AGP packages it in both flavours' APKs
    (`androidResources.noCompress` includes `ort` and `npz`).
 
-### F-Droid (free)
+Pinned URL (once the release exists):
 
-`prebuild:` should fetch the sha256-pinned `model.ort` the same way it already
-fetches ORT and sherpa sources (`scripts/sync-voice-model.sh` with
-`VOICE_MODEL_URL`). There is **no public URL yet**: the GitHub repos are
-private, and creating a GitHub Release needs the user's yes (same rule as the
-proposed ORT tarball mirror). Until that URL exists, a complete F-Droid APK
-needs the file supplied on the build machine. See
-`third_party/sherpa-android-build/docs/FDROID_RECIPE.md`.
+`https://github.com/aaronaba1221/ebook-app/releases/download/voice-run-5090/model.ort`
 
-### Play
-
-Same packaging. The Play APK also contains this candidate voice; store listing
-copy must not make quality claims until the S22 bench and a listening pass
-are done.
+The ebook-app repository is still private, so that URL is not world-readable
+until the repo (or a public mirror) is public. F-Droid needs a public source
+at submission time.
 
 ## Runtime config
 
@@ -55,3 +60,4 @@ are done.
 - `length_scale` 1.08 (pacing knob; 8/32 eval lines were over 220 WPM at 1.0)
 - `noise_scale` 0.5, `noise_w` 0.333, 22,050 Hz
 - Base checkpoint: `en_US-hifi_tts_92-medium` (not lessac)
+- Settings > Read aloud can turn the bundled voice off or delete the on-device copy

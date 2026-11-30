@@ -74,6 +74,15 @@ jobs:
           mkdir -p ../second-copy/b/third_party/sherpa-android-build/artifacts
           cp -a third_party/sherpa-android-build/artifacts/minimal \
             ../second-copy/b/third_party/sherpa-android-build/artifacts/minimal
+      - name: Fetch candidate voice model (optional until the public release exists)
+        working-directory: a
+        run: |
+          scripts/sync-voice-model.sh
+          if [ -f tts/src/main/assets/voice/candidate/model.ort ]; then
+            mkdir -p ../second-copy/b/tts/src/main/assets/voice/candidate
+            cp -a tts/src/main/assets/voice/candidate/model.ort               ../second-copy/b/tts/src/main/assets/voice/candidate/model.ort
+          fi
+
       - name: Build A (no build cache, so outputs are really rebuilt)
         working-directory: a
         run: ./gradlew --no-build-cache assembleFreeRelease

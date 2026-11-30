@@ -119,6 +119,9 @@ jobs:
           printf '%s' "${UPLOAD_KEYSTORE_B64}" | base64 --decode > "$RUNNER_TEMP/upload.p12"
           echo "UPLOAD_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
 
+      - name: Fetch candidate voice model (optional until the public release exists)
+        run: scripts/sync-voice-model.sh
+
       - name: Build signed play AAB + play APK (and free APK if requested)
         env:
           UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
