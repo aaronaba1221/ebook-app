@@ -44,7 +44,8 @@ the same way:
 3. `VOICE_MODEL=required` fails the build if the model cannot be fetched or
    the sha256 does not match. `VOICE_MODEL=none` does not fetch and fails if
    `model.ort` is already in the tree. CI, release and reproducible set
-   `required`. The F-Droid recipe sets `none` until the repository is public.
+   `required`. The F-Droid recipe sets `none` until the repository is public
+   (see [FDROID_RECIPE.md](../FDROID_RECIPE.md)).
    After the fetch (or the decision not to fetch),
    `scripts/check-voice-model-in-apk.py` checks the tree and each APK against
    the declared mode: `required` means the pinned `model.ort` is present,

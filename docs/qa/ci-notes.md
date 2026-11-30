@@ -177,6 +177,11 @@ Also add `distributionSha256Sum=971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473ea
 
 ## 7. F-Droid recipe sketch (free flavour; not submitted)
 
+Rationale and the comments that `fdroid rewritemeta` would strip live in
+[FDROID_RECIPE.md](../FDROID_RECIPE.md). The metadata YAML itself must stay
+in canonical form so `fdroid rewritemeta -l` (run by fdroiddata CI) lists
+no files.
+
 ```yaml
 Builds:
   - versionName: 0.1.0
