@@ -1,53 +1,84 @@
-# F-Droid recipe sketch (UNTESTED on fdroidserver; for Jojo to adapt)
+# F-Droid recipe (adapted for fdroiddata; also applied in the local fdroid-dryrun metadata)
 
-Assumes this build repo is vendored into the app repo as `third_party/sherpa-android-build/` (scripts + config + patches
-only, no binaries), with sherpa-onnx and ORT supplied as srclibs.
+The dry-run copy lives outside this repo (fdroid-dryrun/metadata/app.ebook.reader.fdroid.yml).
+Free flavour only. Native sources must be fetched in `prebuild:` so `scan_source` (which
+runs after prebuild and before `build:`) actually sees ORT, sherpa-onnx and the dep
+archives. `build:` only compiles.
 
-srclibs (new files in fdroiddata/srclibs/):
 ```yaml
-# srclibs/sherpa_onnx.yml already exists: Repo https://github.com/k2-fsa/sherpa-onnx
-# ORT: github.com/microsoft/onnxruntime is 404 (since 2026-11-17/18). Options, in order of preference:
-#  a) srclibs/onnxruntime.yml (existing) once Microsoft's repo is back — pin commit of tag v1.28.0
-#  b) a mirror repo pinned by COMMIT (precedent: srclibs/onnxruntime-latentjam.yml -> github.com/Nikita-sud/onnxruntime,
-#     "the commit is what is trusted, not the address")
-#  c) the Alpine distfile tarball, verified by sha512 in our fetch-sources.sh (F-Droid prefers git srclibs; ask reviewers)
-```
-
-Build block (one per ABI, distinct versionCode):
-```yaml
-  - versionName: 0.x
-    versionCode: <base*10+2>          # arm64-v8a; x86_64 = +4
+  - versionName: 0.1.0
+    versionCode: 1
     commit: <app commit>
     subdir: app
     submodules: true
     sudo:
       - apt-get update
+      # Host protoc needs g++; ORT build.py needs ninja and the Python flatbuffers
+      # module (--include_ops_by_config / parse_config). The trixie buildserver
+      # image has none of these by default.
       - apt-get install -y g++ make ninja-build python3-flatbuffers
-    srclibs:
-      - sherpa_onnx@v2.0.3                 # 38016c6e0622e90bf417c35e8b47e0eb805af417
-      - onnxruntime@v1.28.0                # see options above
     gradle:
-      - fdroid
+      - free
+    ndk: 28.2.13676358
+    timeout: 14400
     prebuild:
       - sdkmanager 'cmake;3.31.6'
-      # deps.txt sources (abseil, protobuf, onnx, ...) + sherpa dep tarballs, all hash-checked:
-      - SHERPA_SRC=$$sherpa_onnx$$ ORT_SRC=$$onnxruntime$$ ../third_party/sherpa-android-build/scripts/fetch-sources.sh
+      # Download + sha-verify sherpa-onnx, the ORT tarball, and all cmake deps.
+      # build.sh --fetch-only already exists and is the only networked step.
+      - cd .. && ANDROID_SDK=$$SDK$$ third_party/sherpa-android-build/build.sh --fetch-only
     build:
-      - cd ../third_party/sherpa-android-build && ANDROID_NDK=$$NDK$$ ANDROID_SDK=$$SDK$$ JOBS=2 ./build.sh --abi arm64-v8a
-      - cp -r artifacts/minimal/jniLibs ../../tts/sherpa-native/build/sherpa-native/
+      # fetch-sources.sh is incremental (hashes already match); then compile both ABIs.
+      - cd .. && ANDROID_SDK=$$SDK$$ JOBS=2 scripts/ci-build-sherpa-native.sh
+    # Unused prebuilts in the extracted ORT tree. The scanner deletes these when it
+    # flags them; they are not inputs to the Android compile. Do not scandelete
+    # hash-pinned source archives — that would remove the build inputs.
     scandelete:
-      - third_party/sherpa-android-build/mirror      # downloaded source zips (not binaries, but zips trip the scanner)
-    ndk: r28c                                        # 28.2.13676358, same as build.sh (pin full revision everywhere)
-    timeout: 14400
-    postbuild:
-      - $$reproducible-apk-tools$$/zipalign.py --page-size 16 --pad-like-apksigner --replace unaligned.apk $$OUT$$
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/csharp/testdata
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/onnxruntime/test
+    # Hash-pinned source archives (ORT tarball, ORT cmake deps, sherpa cmake deps).
+    # fdroidserver flags every .zip/.tar.gz as a problem; these are verified sources,
+    # not binaries we ship. websocketpp's Mach-O test/http/{a,test,perf}.out live
+    # only inside the pinned zip; the official scanner does not unpack it, and we
+    # cannot strip them without breaking the sha256 pin.
+    scanignore:
+      - third_party/sherpa-android-build/distfiles
+      - third_party/sherpa-android-build/mirror
+      - third_party/sherpa-android-build/src/sherpa-onnx/asio-asio-1-24-0.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/eigen-5.0.1.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/hclust-cpp-2026-02-25.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/json-3.12.0.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/kaldi-decoder-0.4.0.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/kaldi-hmm-gmm-1.2.1.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/kaldi-native-fbank-1.23.1.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/kaldi_native_io-1.23.2.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/kaldifst-1.9.0.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/kissfft-febd4caeed32e33ad8b2e0bb5ea77542c40f18ec.zip
+      - third_party/sherpa-android-build/src/sherpa-onnx/openfst-1.8.5-2026-07-09.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/simple-sentencepiece-0.7.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/utf8proc-2.12.0.tar.gz
+      - third_party/sherpa-android-build/src/sherpa-onnx/websocketpp-b9aeec6eaf3d5610503439b4fae3581d9aff08e8.zip
 ```
 
 Notes
-- `build:` (not `prebuild:`) does the native build, per https://f-droid.org/docs/Build_Metadata_Reference/ ("nothing should
-  be built during this prebuild phase").
-- fetch-sources.sh must be taught to take srclib paths (SHERPA_SRC/ORT_SRC overrides) — TODO.
-- Our build runs under `unshare -rn` (no network). On the F-Droid buildserver unprivileged user namespaces may be
-  unavailable; then drop the unshare and rely on the mirror (no download happens: verified offline here).
-- Precedents (fdroiddata d60543fe): latentjam (reduced ORT from source, r28c), ente photos (ORT 1.31 from source,
-  timeout 21600), anti-vocale (sherpa script, but it silently wgets prebuilt ORT — do not copy that part).
+- `build:` (not `prebuild:`) does the native compile, per
+  https://f-droid.org/docs/Build_Metadata_Reference/ ("nothing should be built during
+  this prebuild phase"). `build.sh --fetch-only` only downloads and verifies.
+- `SHERPA_SRC` / `ORT_SRC` overrides in fetch-sources.sh and common.sh are in place
+  if a later recipe wants git srclibs instead of the tarball + clone.
+- The compile prefers `unshare -rn` (no network). Hosted GitHub runners and some
+  F-Droid builders reject unprivileged user namespaces (`write failed
+  /proc/self/uid_map`); `run_without_network` in scripts/common.sh falls back to a
+  plain compile. Inputs were already sha-verified.
+- ONNX Runtime tarball: github.com/microsoft/onnxruntime is still 404 (re-checked
+  2026-11-29). We currently fetch the sha512-pinned Alpine distfile first
+  (https://distfiles.alpinelinux.org/distfiles/edge/onnxruntime-1.28.0.tar.gz,
+  sha512 31ee13a8…f14c1, matches Alpine aports 5ac1c4ba17ad). Proposed self-hosted
+  mirror, not created yet: a GitHub Release on aaronaba1221/ebook-app (preferred over
+  aaronaba1221/ocr so the corresponding source sits next to the app that needs it),
+  tag e.g. `third-party/onnxruntime-1.28.0`, asset `onnxruntime-1.28.0.tar.gz` with
+  that same sha512. Prepend that URL to `ORT_URLS` once the release is approved and
+  published. Do not create the release until then.
+- Precedents (fdroiddata d60543fe): latentjam (reduced ORT from source, r28c), ente
+  photos (ORT 1.31 from source, timeout 21600), anti-vocale (sherpa script, but it
+  silently wgets prebuilt ORT — do not copy that part).
