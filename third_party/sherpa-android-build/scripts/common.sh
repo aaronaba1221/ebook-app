@@ -2,7 +2,14 @@
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 source "$ROOT/config/versions.env"
 export ANDROID_SDK=${ANDROID_SDK:-/workspace/android-sdk}
-export ANDROID_NDK=${ANDROID_NDK:-$ANDROID_SDK/ndk/$NDK_VERSION}
+# Hosted runners often export ANDROID_NDK pointing at a preinstalled, different
+# revision. Prefer the pinned NDK under ANDROID_SDK when that directory exists.
+_PINNED_NDK="$ANDROID_SDK/ndk/$NDK_VERSION"
+if [ -d "$_PINNED_NDK" ]; then
+  export ANDROID_NDK="$_PINNED_NDK"
+else
+  export ANDROID_NDK="${ANDROID_NDK:-$_PINNED_NDK}"
+fi
 CMAKE_BIN=${CMAKE_BIN:-$ANDROID_SDK/cmake/3.31.6/bin}
 export PATH="$CMAKE_BIN:$PATH"
 _avail=$(awk "/MemAvailable/{print int(\$2/1024)}" /proc/meminfo); JOBS=${JOBS:-$([ "$_avail" -ge 3000 ] && echo 2 || echo 1)}   # shared box: 2 max, 1 if <3 GB free

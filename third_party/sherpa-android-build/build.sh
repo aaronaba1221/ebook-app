@@ -18,10 +18,21 @@ source "$ROOT/scripts/common.sh"
 [ "${JOBS}" -le 2 ] || { echo "refusing JOBS>2 on the shared box"; exit 2; }
 "$ROOT/scripts/fetch-sources.sh"
 [ $FETCH_ONLY = 1 ] && exit 0
-[ -d "$ANDROID_NDK" ] || { echo "NDK $NDK_VERSION missing at $ANDROID_NDK"; exit 1; }
-grep -q "Pkg.Revision = $NDK_VERSION" "$ANDROID_NDK/source.properties"
+if [ ! -d "$ANDROID_NDK" ]; then
+  echo "NDK $NDK_VERSION missing at $ANDROID_NDK" >&2
+  exit 1
+fi
+if [ ! -f "$ANDROID_NDK/source.properties" ] || ! grep -q "Pkg.Revision = $NDK_VERSION" "$ANDROID_NDK/source.properties"; then
+  echo "NDK at $ANDROID_NDK is not revision $NDK_VERSION. source.properties:" >&2
+  cat "$ANDROID_NDK/source.properties" >&2 || true
+  exit 1
+fi
+echo "using NDK $NDK_VERSION at $ANDROID_NDK"
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
-[ "$avail" -ge 1500 ] || { echo "only ${avail} MB RAM available; need >= 1500 for -j2"; exit 1; }
+if ! [ "${avail:-0}" -ge 1500 ]; then
+  echo "only ${avail:-unknown} MB RAM available; need >= 1500 for -j2" >&2
+  exit 1
+fi
 for abi in "${ABIS[@]}"; do
   "$ROOT/scripts/build-ort.sh" "$abi" "$VARIANT"
   "$ROOT/scripts/build-sherpa.sh" "$abi" "$VARIANT"
