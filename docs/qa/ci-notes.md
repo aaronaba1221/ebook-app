@@ -1,5 +1,11 @@
 # CI notes (Gauge, QA) — branches `qa/ci-baseline` (merged as af587cb), `qa/voice-licence-gate`
 
+**2026-11-29 update:** GitHub Actions checkouts that use `submodules: true` now take
+`token: ${{ secrets.OCR_READ_TOKEN }}` (a read-only fine-grained PAT with Contents: Read on
+`aaronaba1221/ebook-app` and `aaronaba1221/ocr`). The default `GITHUB_TOKEN` cannot read the
+private sibling `ocr` repo, which is why the first push to `main` failed at checkout. The
+Gradle wrapper + DCO job is unchanged and does not fetch submodules. See section 3a.
+
 **2026-11-29 update:** re-verified on main 20e501b (ocr afb2d92); see section 2a. New on `qa/voice-licence-gate`: voice
 licence gate steps, blocking lint (+ `scripts/check-lint-results.py`), draft `.github/workflows/release.yml`.
 
@@ -109,6 +115,33 @@ verify job timeout is 180 minutes to cover the from-source native build.
   writing the clone's config, use env-only git config (for example `GIT_CONFIG_COUNT=2` with
   `protocol.file.allow=always` and `submodule.ocr.url=/workspace/ebook-app/ocr`).
 
+## 3a. Private `ocr` submodule on GitHub Actions (`OCR_READ_TOKEN`)
+
+The default `GITHUB_TOKEN` for `aaronaba1221/ebook-app` cannot clone the private sibling
+`aaronaba1221/ocr` (`../ocr.git` on GitHub). Workflows that check out with `submodules: true`
+(`.github/workflows/ci.yml` verify job, `release.yml`, and both trees in `reproducible.yml`)
+therefore pass `token: ${{ secrets.OCR_READ_TOKEN }}` to `actions/checkout`. That secret is a
+fine-grained PAT with **Contents: Read** on both `ebook-app` and `ocr`.
+
+`persist-credentials` stays **false**. Checkout uses the `token` input for the parent fetch
+and for `git submodule update` during the step, then removes the credentials when the step
+ends, so later build steps do not find the PAT in `.git/config`.
+
+A job that needs the submodule first runs a "Require OCR_READ_TOKEN" step. If the secret is
+missing or empty, that step fails with an explicit error instead of the misleading
+`fatal: repository 'https://github.com/aaronaba1221/ocr.git/' not found`.
+
+**Forks.** GitHub does not pass repository secrets to workflows from a fork pull request.
+Those runs fail at the require step. That is expected: a fork CI job cannot read the private
+`ocr` repo with this secret. Maintainers can run CI on a branch in this repository, or the
+contributor can build locally with their own clone of `ocr`.
+
+**F-Droid.** The F-Droid buildserver never sees GitHub Actions secrets. It honours
+`submodules: true` in the recipe and clones `../ocr.git` itself. At submission time `ocr`
+must be **public** (or otherwise fetchable without a PAT) so the official build can run.
+Until then, a local `fdroid-dryrun` continues to use the per-clone `submodule.ocr.url`
+override against the local `ocr` checkout.
+
 ## 4. Dependency verification
 
 `gradle/verification-metadata.xml` has 507 components, `verify-metadata=true`, signatures off. README says it "doesn't cover
@@ -162,3 +195,5 @@ Builds:
 `gradle: [free]` builds the free flavour only. `ndk: 28.2.13676358` (r28c) is installed by fdroidserver's `auto_install_ndk` through its
 `sdkmanager`; platforms 37.x: AGP can also auto-install them (the buildserver grants Gradle write access to `platforms/`). The
 recipe (with `rm:`) was built locally with fdroidserver 2.4.6 on 2026-11-29 (not in the buildserver VM; `sudo:` not exercised); run it in the buildserver image before submitting.
+`submodules: true` means fdroidserver clones `ocr` via `../ocr.git` itself; it has no access to
+`OCR_READ_TOKEN`. The `ocr` repo must be public at F-Droid submission time (see section 3a).

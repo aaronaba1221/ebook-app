@@ -29,16 +29,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      - name: Require OCR_READ_TOKEN for the private ocr submodule
+        env:
+          OCR_READ_TOKEN: ${{ secrets.OCR_READ_TOKEN }}
+        run: |
+          if [ -z "${OCR_READ_TOKEN}" ]; then
+            echo "::error::OCR_READ_TOKEN is not set. Add a fine-grained PAT with Contents: Read on aaronaba1221/ebook-app and aaronaba1221/ocr as the repository Actions secret OCR_READ_TOKEN so checkout can clone the private ocr submodule. Fork pull requests do not receive this secret. F-Droid clones submodules itself and needs ocr public at submission time. See docs/qa/ci-notes.md."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           path: a
           persist-credentials: false
+          token: ${{ secrets.OCR_READ_TOKEN }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           path: second-copy/b
           persist-credentials: false
+          token: ${{ secrets.OCR_READ_TOKEN }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
