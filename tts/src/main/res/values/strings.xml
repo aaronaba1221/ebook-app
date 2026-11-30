@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="tts_engine_label">Owner voice (candidate)</string>
+    <!-- Neutral GET_SAMPLE_TEXT sentence. Not a quality claim. -->
+    <string name="tts_sample_text">This is a sample of the owner voice.</string>
 </resources>

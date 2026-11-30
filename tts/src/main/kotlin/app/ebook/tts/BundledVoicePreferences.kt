@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
-package app.ebook.feature.player
+package app.ebook.tts
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -13,7 +13,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
 
-/** On-device preference for the bundled candidate owner voice (default: on). */
+/** On-device preference for the bundled candidate owner voice (default: on).
+ *  [app.ebook.tts.service.ClonedVoiceTtsService] reads the same store so that turning
+ *  the voice off or deleting it in Settings makes the system engine report the voice
+ *  as unavailable.
+ */
 data class BundledVoiceState(
     val enabled: Boolean = true,
     val deleted: Boolean = false,

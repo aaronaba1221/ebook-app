@@ -38,15 +38,18 @@ Book / Readium ─► :core:text ─┴► SentenceSegmenter ─► LookaheadSyn
   `MediaSessionService` in `:feature:player` hosts a Media3 `Player` and `MediaSession`, runs as
   a `mediaPlayback` foreground service, and feeds streamed PCM. Word highlights go to the UI as a
   Kotlin `Flow`. This is the path that must work on the S22 (SM-S901U, Android 16) with our voice.
-- **System engine path (opt-in, off until decided).** `ClonedVoiceTtsService` extends
+- **System engine path (on, as of 2026-11-30).** `ClonedVoiceTtsService` extends
   [`TextToSpeechService`](https://developer.android.com/reference/android/speech/tts/TextToSpeechService)
   so the framework and other apps can bind with `android.intent.action.TTS_SERVICE`. It is a
   **different** entry point from the in-app player: the framework calls `onSynthesizeText` on a
-  dedicated synthesis thread and plays or writes the PCM itself. See open question 1 — shipping
-  this without a consent gate would let any app speak in the user's cloned voice. Until that
-  decision, the service is declared `android:enabled="false"` (excluded from engine discovery;
-  see §14 Q1), `onIsLanguageAvailable` / `onLoadLanguage` return `LANG_NOT_SUPPORTED`, and
-  `onSynthesizeText` calls `callback.error(...)` then `done()` and never produces audio.
+  dedicated synthesis thread and plays or writes the PCM itself. Aaron decided on 2026-11-30
+  that other apps may use the cloned voice this way (see §14 Q1). The service is declared
+  `android:enabled="true"` so it appears in the system TTS engine list, speaks English
+  (United States) only, and streams 16-bit mono PCM at the model sample rate. If the voice is
+  turned off or deleted in Settings, the model is missing, or owner-voice init throws, language
+  queries return `LANG_MISSING_DATA` and `onSynthesizeText` calls `callback.error(...)` then
+  `done()` and never produces audio (it does not crash, and it does not fall back to another
+  engine — that fallback is in-app only).
 - **System TTS fallback.** `SystemTtsEngine` already exists. It plays through the phone's engine
   (no PCM) and reports words via `UtteranceProgressListener.onRangeStart` (API 26+, our minSdk).
   It does not use our Media3 session unless we later route it through file synthesis (open
@@ -475,22 +478,21 @@ Do not run a full `:app:assemble*` on the shared box next to a sherpa native bui
 
 ## 14. Open questions (need Jojo / user)
 
-Defaults in **bold** will be used if nobody answers before the full build. Q14 was resolved by Wren on 2026-11-29; Q1–Q13 still use the defaults below.
+Defaults in **bold** will be used if nobody answers before the full build. Q1 was resolved by Aaron on 2026-11-30; Q14 was resolved by Wren on 2026-11-29; Q2–Q13 still use the defaults below.
 
 1. **Expose the cloned voice to other apps via `TextToSpeechService`?** Privacy / consent:
-   any app could then speak as the user. **Default: keep the component declared, but
-   `onIsLanguageAvailable` returns not-supported until the user opts in (off by default) and
-   the voice has passed the gates.** Need an explicit user decision to ever turn this on.
-
-   Follow-up (Gauge / Jojo, 2026-11-29), still pending that decision: until then,
-   `ClonedVoiceTtsService` must **outright reject** synthesis, not merely report
-   not-supported. `onSynthesizeText` calls `callback.error(...)` and then `done()`, and never
-   produces audio (`start` / `audioAvailable` are not called). `onIsLanguageAvailable` and
-   `onLoadLanguage` return `LANG_NOT_SUPPORTED`. The service component is also declared
-   `android:enabled="false"` so it does not appear in the system TTS engine list. A tiny unused
-   helper, `ClonedVoiceTtsComponent`, wraps
-   [`PackageManager.setComponentEnabledSetting`](https://developer.android.com/reference/android/content/pm/PackageManager#setComponentEnabledSetting(android.content.ComponentName,%20int,%20int))
-   for a future opt-in and is not called from anywhere yet.
+   any app could then speak as the user. **Resolved by Aaron, 2026-11-30, 3:27 PM America/New_York: yes.**
+   Other apps on the phone may use the cloned voice as a system TTS engine.
+   `ClonedVoiceTtsService` is declared `android:enabled="true"` and appears in the system
+   engine list (both `play` and `free`). It supports English (United States) only, streams
+   16-bit mono PCM, and includes `CHECK_TTS_DATA` / `GET_SAMPLE_TEXT` plus a settings
+   activity that opens Settings > Read aloud. If the voice is turned off or deleted there,
+   the service reports the voice as unavailable (`LANG_MISSING_DATA` / `ERROR_NOT_INSTALLED_YET`)
+   and rejects synthesis with no audio. Init or synthesis failures return an error; they
+   do not crash and do not fall back to another engine (the in-app player is what falls
+   back to system TTS). No quality claims; the S22 bench and a listening pass are still
+   pending. `ClonedVoiceTtsComponent` remains as an optional helper to hide the component
+   and is not required for this opt-in.
 
    Official docs on whether a disabled service is excluded from engine discovery (checked
    2026-11-29):

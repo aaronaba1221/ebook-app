@@ -14,11 +14,14 @@ distributing this model as part of the Ebook Reader application so the app
 can read books aloud in Aaron's voice, inside the app, on both public
 flavours.
 
+A second decision on 2026-11-30, 3:27 PM America/New_York, authorizes
+exposing this same voice as a system TextToSpeech engine so other apps
+on the phone can use it (`ClonedVoiceTtsService` is `android:enabled="true"`
+in both flavours). If the voice is turned off or deleted in Settings >
+Read aloud, the engine must report the voice as unavailable.
+
 It does **not** authorize:
 
-- exposing the voice as a system TextToSpeech engine to other apps
-  (Q1 is unanswered; `ClonedVoiceTtsService` stays
-  `android:enabled="false"`)
 - quality or resemblance claims in store listing copy or promotional
   material (the voice remains a candidate until the on-device bench and a
   listening pass are done)

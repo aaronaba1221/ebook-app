@@ -20,8 +20,10 @@ F-Droid apps. See [CONSENT.md](CONSENT.md).
 | `tts/src/main/assets/voice/g2p/checkpoint20.npz` | yes (3.3 MB) | yes |
 | espeak lexicon under `voice/lexicon/` | yes | yes |
 
-`ClonedVoiceTtsService` stays `android:enabled="false"` until the user answers
-whether other apps may use the voice.
+As of 2026-11-30, other apps may use this voice through `ClonedVoiceTtsService`
+(`android:enabled="true"` in both flavours). If the voice is turned off or
+deleted in Settings, the service reports it as unavailable. This is not a
+quality claim.
 
 ## How the model reaches each flavour
 

@@ -19,5 +19,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Opened from the system TTS engine settings button (tts_engine.xml settingsActivity). -->
+        <activity
+            android:name=".TtsEngineSettingsActivity"
+            android:exported="true" />
     </application>
 </manifest>

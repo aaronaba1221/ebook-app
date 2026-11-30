@@ -14,8 +14,10 @@ This card is provenance and attribution only. It is not a quality certification.
 Recordings of the user's own voice. Aaron Armstrong consented on 2026-11-30
 to distribute this candidate voice in the public Play and F-Droid apps
 (see `docs/voice/CONSENT.md`). The model is bound to the enrolling user and
-is not a shareable system voice until he decides otherwise
-(`ClonedVoiceTtsService` stays `android:enabled="false"`).
+may be used by other apps as a system TextToSpeech engine
+(`ClonedVoiceTtsService` is `android:enabled="true"` as of 2026-11-30).
+If the voice is turned off or deleted in Settings, that engine reports
+the voice as unavailable. This is not a quality certification.
 
 ## Training
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Android 11+ package visibility: needed to bind the system TTS engine (SystemTtsEngine). -->
     <queries>
         <intent>
@@ -8,28 +9,26 @@
     </queries>
 
     <!--
-      System TTS engine entry. exported=true is required for the framework and other apps to bind
-      after a future Q1 opt-in. enabled=false until the user decides Q1, so the service is excluded
-      from TextToSpeech engine discovery (queryIntentServices of android.intent.action.TTS_SERVICE).
+      System TTS engine entry. exported=true is required for the framework and other apps to bind.
+      enabled=true as of the 2026-11-30 decision that other apps may use the cloned voice, so the
+      service appears in TextToSpeech engine discovery (queryIntentServices of
+      android.intent.action.TTS_SERVICE). If the voice is turned off or deleted in Settings, the
+      service stays listed and reports the voice as unavailable.
 
-      Citations (checked 2026-11-29):
+      Citations (checked 2026-11-29) for why enabled=true is what puts the engine on the list:
       - https://developer.android.com/guide/topics/manifest/service-element#enabled
-        (android:enabled="false": "the service is disabled and can't be instantiated")
-      - https://developer.android.com/reference/android/content/pm/PackageManager#MATCH_DISABLED_COMPONENTS
-        ("PackageInfo flag: include disabled components in the returned info" — without this flag,
-        disabled components are omitted from PackageManager query results)
       - https://developer.android.com/reference/android/content/pm/PackageManager#queryIntentServices(android.content.Intent,%20int)
       - AOSP TtsEngines.getEngines() / getEngineInfo() call queryIntentServices with
         MATCH_DEFAULT_ONLY only, never MATCH_DISABLED_COMPONENTS
         (https://cs.android.com/android/platform/frameworks/base/+/master:core/java/android/speech/tts/TtsEngines.java)
-      ClonedVoiceTtsComponent can flip this later; it is not called yet.
     -->
     <application>
         <service
             android:name=".service.ClonedVoiceTtsService"
             android:exported="true"
-            android:enabled="false"
-            android:label="@string/tts_engine_label">
+            android:enabled="true"
+            android:label="@string/tts_engine_label"
+            tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="android.intent.action.TTS_SERVICE" />
             </intent-filter>
@@ -37,5 +36,25 @@
                 android:name="android.speech.tts"
                 android:resource="@xml/tts_engine" />
         </service>
+        <activity
+            android:name=".service.CheckVoiceDataActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:label="@string/tts_engine_label">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.CHECK_TTS_DATA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".service.GetSampleTextActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:label="@string/tts_engine_label">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.GET_SAMPLE_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

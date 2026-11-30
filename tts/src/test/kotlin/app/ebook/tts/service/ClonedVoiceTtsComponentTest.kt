@@ -8,11 +8,11 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 
 /**
- * JVM tests for the unused Q1 opt-in helper. [ClonedVoiceTtsComponent.setEnabled] and
+ * JVM tests for the component-enable helper. [ClonedVoiceTtsComponent.setEnabled] and
  * [ClonedVoiceTtsComponent.componentName] are not invoked here: the android.jar
  * [android.content.pm.PackageManager] and [android.content.ComponentName] stubs throw
- * (see https://developer.android.com/r/studio-ui/build/not-mocked). Production code must
- * not call [ClonedVoiceTtsComponent.setEnabled] until the user decides Q1.
+ * (see https://developer.android.com/r/studio-ui/build/not-mocked). The service is
+ * declared enabled in the manifest; this helper is not required to opt the engine in.
  */
 class ClonedVoiceTtsComponentTest {
 

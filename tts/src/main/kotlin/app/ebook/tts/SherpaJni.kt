@@ -17,9 +17,9 @@ import android.os.Build
  * [UnsatisfiedLinkError], so an accidental class load on an ABI without the
  * `.so` is safe; do not call its native methods unless [isAvailable] is true.
  *
- * DESIGN.md §12: if the owner-voice engine is unavailable, fall back through
- * [SpeechEngineRegistry] (then system TTS). Do not expose Q1's
- * `TextToSpeechService`.
+ * DESIGN.md §12: if the owner-voice engine is unavailable, the in-app player
+ * falls back through [SpeechEngineRegistry] (then system TTS). In-app
+ * read-aloud does not go through [app.ebook.tts.service.ClonedVoiceTtsService].
  */
 class SherpaJni(
     private val supportedAbis: Array<out String>,

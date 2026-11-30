@@ -7,11 +7,14 @@ import android.content.Context
 import android.content.pm.PackageManager
 
 /**
- * Tiny wrapper around [PackageManager.setComponentEnabledSetting] so a future Q1 opt-in can
- * show or hide [ClonedVoiceTtsService] in the system TTS engine list.
+ * Wrapper around [PackageManager.setComponentEnabledSetting] so [ClonedVoiceTtsService]
+ * can be shown or hidden in the system TTS engine list.
  *
- * **Not called from anywhere yet.** Until the user decides Q1, the service stays
- * `android:enabled="false"` in the manifest and this helper must stay unused.
+ * As of 2026-11-30 the user decided other apps may use the cloned voice, and the
+ * service is declared `android:enabled="true"` so it appears in engine discovery.
+ * Turning the voice off or deleting it in Settings does **not** disable this
+ * component; [ClonedVoiceTtsService] reports the voice as unavailable instead.
+ * This helper remains for an explicit hide/show if that is ever needed.
  *
  * A disabled service is excluded from TextToSpeech engine discovery:
  *
@@ -61,8 +64,6 @@ object ClonedVoiceTtsComponent {
     /**
      * Enable or disable [ClonedVoiceTtsService] in [packageManager] for [packageName].
      * Uses [PackageManager.DONT_KILL_APP] by default. Does not start or bind the service.
-     *
-     * Intentionally unused in production until Q1 is decided.
      */
     fun setEnabled(
         packageManager: PackageManager,

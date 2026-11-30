@@ -30,6 +30,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import app.ebook.tts.BundledVoiceState
+import app.ebook.tts.bundledVoicePreferences
 
 /**
  * Settings > Read aloud. Permanent Voice supporting text is Wren's copy (2026-11-29).

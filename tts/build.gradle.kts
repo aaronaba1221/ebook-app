@@ -65,8 +65,11 @@ dependencies {
     // sherpa-onnx v2.0.3 + ORT 1.28.0, both built from source (third_party/sherpa-android-build).
     // Apache-2.0 / MIT. The .so files are not committed; CI and F-Droid run build.sh first.
     implementation(project(":tts:sherpa-native"))
+    // DataStore for the bundled-voice on/off and deleted flags, shared with the system TTS service.
+    implementation(libs.androidx.datastore.preferences)
 
     testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.androidx.datastore.preferences.core)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.test)
