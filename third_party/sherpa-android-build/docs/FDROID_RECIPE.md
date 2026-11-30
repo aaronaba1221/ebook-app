@@ -106,3 +106,13 @@ Notes
 - Precedents (fdroiddata d60543fe): latentjam (reduced ORT from source, r28c), ente
   photos (ORT 1.31 from source, timeout 21600), anti-vocale (sherpa script, but it
   silently wgets prebuilt ORT — do not copy that part).
+
+- Candidate owner voice (`model.ort`, ~64 MB, sha256
+  `5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948`): not
+  committed. Add a prebuild fetch once a public, sha256-pinned URL exists:
+  `VOICE_MODEL_URL=<url> ../scripts/sync-voice-model.sh`. Do not create a
+  GitHub Release for this until the user approves it (same rule as the ORT
+  tarball mirror above). Both flavours use the same file; the recipe is free
+  only. If the file is absent, the free APK still builds and the candidate
+  engine reports unavailable. Sidecars (`tokens.txt`, `clusters.json`,
+  `manifest.json`) and the 3.3 MB g2p_en weights are in the source tree.

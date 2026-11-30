@@ -100,6 +100,12 @@ android {
         jniLibs.useLegacyPackaging = false
     }
 
+    // Candidate voice model.ort and g2p_en checkpoint20.npz: leave uncompressed so they can
+    // be mapped from the APK. The library module sets the same list; the app packaging wins.
+    androidResources {
+        noCompress += listOf("ort", "onnx", "npz")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
