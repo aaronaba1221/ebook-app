@@ -4,28 +4,49 @@ package app.ebook.feature.player
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /**
  * Settings > Read aloud. Permanent Voice supporting text is Wren's copy (2026-11-29).
  *
  * Scrollable column, no fixed heights, so the row remains usable at 200% font (`fontScale` 2f).
  * Manual check (no Compose UI test on the classpath): Settings > Read aloud at font size 200%
- * — title, Voice heading, and supporting text are fully visible or scrollable, nothing clipped.
+ * — title, Voice heading, supporting text, switch and delete/restore are fully visible or
+ * scrollable, nothing clipped.
  */
 @Composable
 fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val prefs = remember { context.bundledVoicePreferences() }
+    val state by prefs.state.collectAsState(initial = BundledVoiceState())
+    val scope = rememberCoroutineScope()
+    var confirmDelete by remember { mutableStateOf(false) }
+
     Column(
         modifier
             .fillMaxSize()
@@ -40,6 +61,64 @@ fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             text = stringResource(R.string.read_aloud_settings_voice_supporting),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth(),
+        )
+        if (state.deleted) {
+            Text(
+                text = stringResource(R.string.read_aloud_settings_voice_removed),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(onClick = { scope.launch { prefs.restoreToDevice() } }) {
+                Text(stringResource(R.string.read_aloud_settings_restore_voice))
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = state.enabled,
+                        role = Role.Switch,
+                    ) { checked ->
+                        scope.launch { prefs.setEnabled(checked) }
+                    }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(stringResource(R.string.read_aloud_settings_use_bundled_voice))
+                    if (!state.enabled) {
+                        Text(
+                            text = stringResource(R.string.read_aloud_settings_use_bundled_voice_off),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Switch(checked = state.enabled, onCheckedChange = null)
+            }
+            TextButton(onClick = { confirmDelete = true }) {
+                Text(stringResource(R.string.read_aloud_settings_delete_voice))
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.read_aloud_settings_delete_voice)) },
+            text = { Text(stringResource(R.string.read_aloud_settings_delete_voice_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        scope.launch { prefs.deleteFromDevice(context.filesDir) }
+                    },
+                ) { Text(stringResource(R.string.read_aloud_settings_delete_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.read_aloud_settings_delete_cancel))
+                }
+            },
         )
     }
 }

@@ -8,12 +8,28 @@ import java.io.File
 
 /** Copies candidate-voice, lexicon and g2p assets into app-private storage (sha256-checked). */
 object OwnerVoiceAssets {
-    fun install(assets: AssetManager, destRoot: File) {
+    const val INSTALL_DIR = "voice-installed"
+
+    fun installRoot(filesDir: File): File = File(filesDir, INSTALL_DIR)
+
+    fun modelFile(destRoot: File): File = File(destRoot, "candidate/model.ort")
+
+    /** Removes only the on-device `model.ort`. Sidecars stay so a later restore can reload config. */
+    fun deleteInstalledModel(destRoot: File): Boolean {
+        val model = modelFile(destRoot)
+        return !model.exists() || model.delete()
+    }
+
+    fun install(assets: AssetManager, destRoot: File, copyModel: Boolean = true) {
         destRoot.mkdirs()
         val candidateDir = File(destRoot, "candidate")
         copyAssetTree(assets, "voice/candidate", candidateDir, skipNames = setOf("model.ort"))
         copyAssetTree(assets, "voice/lexicon", File(destRoot, "lexicon"))
         copyAssetTree(assets, "voice/g2p", File(destRoot, "g2p"))
+        if (!copyModel) {
+            deleteInstalledModel(destRoot)
+            return
+        }
         val modelDest = File(candidateDir, "model.ort")
         val config = try {
             CandidateVoiceConfig.load(candidateDir)

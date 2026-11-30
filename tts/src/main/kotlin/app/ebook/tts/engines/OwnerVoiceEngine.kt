@@ -128,9 +128,13 @@ class OwnerVoiceEngine(
          * Installs APK assets into [context].filesDir and loads the candidate engine.
          * Safe to call off the main thread (copies up to ~64 MB on first launch).
          */
-        fun fromContext(context: Context, sherpaJni: SherpaJni = SherpaJni.system()): OwnerVoiceEngine {
-            val root = File(context.filesDir, "voice-installed")
-            OwnerVoiceAssets.install(context.assets, root)
+        fun fromContext(
+            context: Context,
+            sherpaJni: SherpaJni = SherpaJni.system(),
+            copyModel: Boolean = true,
+        ): OwnerVoiceEngine {
+            val root = OwnerVoiceAssets.installRoot(context.filesDir)
+            OwnerVoiceAssets.install(context.assets, root, copyModel = copyModel)
             return load(
                 modelDir = File(root, "candidate"),
                 lexiconFile = File(root, "lexicon/lexicon.txt"),
@@ -138,5 +142,8 @@ class OwnerVoiceEngine(
                 sherpaJni = sherpaJni,
             )
         }
+
+        fun deleteInstalled(filesDir: File): Boolean =
+            OwnerVoiceAssets.deleteInstalledModel(OwnerVoiceAssets.installRoot(filesDir))
     }
 }

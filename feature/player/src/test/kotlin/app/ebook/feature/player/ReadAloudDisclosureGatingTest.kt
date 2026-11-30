@@ -60,6 +60,13 @@ class ReadAloudDisclosureGatingTest {
         )
         assertEquals("Got it", stringValue(xml, "read_aloud_explainer_got_it"))
         assertEquals("AI voice", stringValue(xml, "read_aloud_disclosure_ai_voice"))
+        assertEquals(
+            "Books are read aloud by an AI copy of your voice.",
+            stringValue(xml, "read_aloud_settings_voice_supporting"),
+        )
+        assertTrue(stringValue(xml, "read_aloud_settings_use_bundled_voice").contains("AI voice"))
+        assertFalse(stringValue(xml, "read_aloud_settings_use_bundled_voice").lowercase().contains("natural"))
+        assertFalse(stringValue(xml, "read_aloud_settings_delete_voice_body").lowercase().contains("quality"))
         assertEquals("Device voice", stringValue(xml, "read_aloud_disclosure_device_voice"))
         assertEquals("%1\$s · %2\$s", stringValue(xml, "read_aloud_media_subtitle_with_chapter"))
         assertEquals(

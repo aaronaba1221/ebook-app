@@ -10,6 +10,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.ebook.tts.SpeechEngine
 import app.ebook.tts.engines.OwnerVoiceEngine
+import app.ebook.tts.engines.SystemTtsEngine
 import app.ebook.tts.engines.TimedSpeechEngine
 import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
@@ -77,10 +78,12 @@ class ReadAloudPlaybackService : MediaSessionService() {
         val noisy = BecomingNoisyMonitor(this) { controller?.onAudioBecomingNoisy() }
         becomingNoisy = noisy
         serviceScope.launch {
-            val engine = TimedSpeechEngine(factory = { OwnerVoiceEngine.fromContext(applicationContext) })
-            val previous = engineHolder.delegate
-            engineHolder.delegate = engine
-            if (previous !== UnavailableSpeechEngine) previous.close()
+            applicationContext.bundledVoicePreferences().state.collect { state ->
+                val next = speechEngineFor(state)
+                val previous = engineHolder.delegate
+                engineHolder.delegate = next
+                if (previous !== UnavailableSpeechEngine && previous !== next) previous.close()
+            }
         }
         val ctrl = ReadAloudPlaybackController(
             engine = engineHolder,
@@ -120,6 +123,17 @@ class ReadAloudPlaybackService : MediaSessionService() {
         playbackThread?.quitSafely()
         playbackThread = null
         super.onDestroy()
+    }
+
+    private suspend fun speechEngineFor(state: BundledVoiceState): SpeechEngine {
+        if (state.useBundled) {
+            val owner = TimedSpeechEngine(
+                factory = { OwnerVoiceEngine.fromContext(applicationContext, copyModel = state.copyModel) },
+            )
+            if (owner.isAvailable()) return owner
+            owner.close()
+        }
+        return SystemTtsEngine(applicationContext)
     }
 
     companion object {
