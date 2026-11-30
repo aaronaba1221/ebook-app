@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="tts_engine_label">Owner voice</string>
+    <string name="tts_engine_label">Owner voice (candidate)</string>
 </resources>

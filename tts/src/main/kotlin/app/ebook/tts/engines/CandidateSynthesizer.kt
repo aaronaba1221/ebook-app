@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.tts.engines
+
+import app.ebook.tts.CandidateVoiceConfig
+import com.k2fsa.sherpa.onnx.GenerationConfig
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
+
+/** 16-bit mono PCM from one phonemized utterance. */
+class CandidatePcm(val samples: ShortArray, val sampleRateHz: Int)
+
+fun interface CandidateSynthesizer : AutoCloseable {
+    fun synthesize(phonemeCodepoints: Array<IntArray>, speed: Float): CandidatePcm
+    override fun close() {}
+}
+
+/**
+ * sherpa-onnx OfflineTts over `model.ort` (min-ORT). Construct only after
+ * [app.ebook.tts.SherpaJni.isAvailable] is true and [modelDir] contains the
+ * sha256-verified model.
+ */
+class SherpaCandidateSynthesizer(
+    modelDir: File,
+    private val config: CandidateVoiceConfig,
+    numThreads: Int = 2,
+) : CandidateSynthesizer {
+    private val tts: OfflineTts
+
+    init {
+        val model = File(modelDir, config.modelFile)
+        val tokens = File(modelDir, config.tokensFile)
+        val vits = OfflineTtsVitsModelConfig(
+            model = model.path,
+            tokens = tokens.path,
+            lexicon = "",
+            noiseScale = config.noiseScale,
+            noiseScaleW = config.noiseW,
+            lengthScale = config.lengthScale,
+        )
+        val modelConfig = OfflineTtsModelConfig(
+            vits = vits,
+            numThreads = numThreads,
+            debug = false,
+            provider = "cpu",
+        )
+        tts = OfflineTts(
+            assetManager = null,
+            config = OfflineTtsConfig(
+                model = modelConfig,
+                maxNumSentences = 1,
+                silenceScale = 0.2f,
+            ),
+        )
+    }
+
+    override fun synthesize(phonemeCodepoints: Array<IntArray>, speed: Float): CandidatePcm {
+        val g = GenerationConfig()
+        g.sid = 0
+        g.speed = speed
+        g.silenceScale = 0.2f
+        g.phonemeCodepoints = phonemeCodepoints
+        val audio = tts.generateWithConfig("", g)
+        return CandidatePcm(floatToPcm16(audio.samples), audio.sampleRate)
+    }
+
+    override fun close() {
+        tts.release()
+    }
+
+    companion object {
+        fun floatToPcm16(samples: FloatArray): ShortArray {
+            val out = ShortArray(samples.size)
+            for (i in samples.indices) {
+                val s = samples[i]
+                val v = (s * 32767f).toInt().coerceIn(-32768, 32767)
+                out[i] = v.toShort()
+            }
+            return out
+        }
+    }
+}

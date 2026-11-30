@@ -17,7 +17,7 @@ GPL-3.0-or-later (+ GPLv3 section 7 permission for ML Kit, see `LICENSE` and `oc
     :feature:reader      reader screen (stub; Readium 3.4.0 later)
     :feature:player      player screen (stub); Media3 MediaSessionService skeleton (see docs/read-aloud/DESIGN.md)
     :tts                 SpeechEngine API, registry, phoneme-weighted word timing, synthesis queue,
-                         TextToSpeechService stub; engines: OwnerVoice (sherpa-onnx, stub),
+                         TextToSpeechService stub; engines: OwnerVoice (sherpa-onnx, candidate),
                          Kokoro (stub), System TextToSpeech (onRangeStart)
     :tts:sherpa-native   sherpa-onnx v2.0.3 Tts.kt + from-source JNI / ORT 1.28.0 (arm64-v8a, x86_64);
                          see docs/voice/SHERPA-NATIVE.md

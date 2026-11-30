@@ -1,7 +1,7 @@
 # Read-aloud service and Media3 playback
 
-- Status: **prep** (2026-11-29, America/New_York). Full implementation starts when the trained
-  voice (`en_US-myvoice-medium`) passes the eval gates.
+- Status: **candidate voice wired** (2026-11-29, America/New_York). run-5090 is installed as
+  a candidate (`OwnerVoiceEngine`); formal eval gates (S22 RTF, listening pass) are still open.
 - Author: Echo (voice / audio). Reviewed and committed by Jojo (2026-11-29); see the review
   notes in the commit messages for small fixes.
 - Scope: Android `TextToSpeechService` (system engine path) + in-app TTS engine path with a

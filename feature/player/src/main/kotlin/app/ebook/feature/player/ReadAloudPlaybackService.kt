@@ -9,6 +9,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.ebook.tts.SpeechEngine
+import app.ebook.tts.engines.OwnerVoiceEngine
+import app.ebook.tts.engines.TimedSpeechEngine
 import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
 import app.ebook.tts.playback.ReadAloudPlaybackController
@@ -16,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
@@ -73,6 +76,12 @@ class ReadAloudPlaybackService : MediaSessionService() {
         audioFocus = focus
         val noisy = BecomingNoisyMonitor(this) { controller?.onAudioBecomingNoisy() }
         becomingNoisy = noisy
+        serviceScope.launch {
+            val engine = TimedSpeechEngine(factory = { OwnerVoiceEngine.fromContext(applicationContext) })
+            val previous = engineHolder.delegate
+            engineHolder.delegate = engine
+            if (previous !== UnavailableSpeechEngine) previous.close()
+        }
         val ctrl = ReadAloudPlaybackController(
             engine = engineHolder,
             sink = pcmSink,
