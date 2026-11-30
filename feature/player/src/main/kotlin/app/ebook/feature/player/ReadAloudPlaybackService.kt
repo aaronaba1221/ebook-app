@@ -11,7 +11,6 @@ import androidx.media3.session.MediaSessionService
 import app.ebook.tts.SpeechEngine
 import app.ebook.tts.engines.OwnerVoiceEngine
 import app.ebook.tts.engines.SystemTtsEngine
-import app.ebook.tts.engines.TimedSpeechEngine
 import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
 import app.ebook.tts.playback.ReadAloudPlaybackController
@@ -126,14 +125,11 @@ class ReadAloudPlaybackService : MediaSessionService() {
     }
 
     private suspend fun speechEngineFor(state: BundledVoiceState): SpeechEngine {
-        if (state.useBundled) {
-            val owner = TimedSpeechEngine(
-                factory = { OwnerVoiceEngine.fromContext(applicationContext, copyModel = state.copyModel) },
-            )
-            if (owner.isAvailable()) return owner
-            owner.close()
-        }
-        return SystemTtsEngine(applicationContext)
+        return ReadAloudEngineResolver.resolve(
+            useBundledVoice = state.useBundled,
+            ownerFactory = { OwnerVoiceEngine.fromContext(applicationContext, copyModel = state.copyModel) },
+            systemFactory = { SystemTtsEngine(applicationContext) },
+        ).engine
     }
 
     companion object {
