@@ -90,10 +90,15 @@ Notes
 - The compile prefers `unshare -rn` (no network). `run_without_network` in
   scripts/common.sh still probes and falls back when `UNSHARE_NET` is unset
   (local ad-hoc builds). The F-Droid recipe and the CI / reproducible / release
-  workflows set `UNSHARE_NET=1` so a missing user namespace (`write failed
-  /proc/self/uid_map` on hosted GitHub runners and some F-Droid builders) fails
-  the compile instead of silently running with networking on. Inputs were already
-  sha-verified in `--fetch-only`.
+  workflows set `UNSHARE_NET=1` so a missing network namespace fails the
+  compile instead of silently running with networking on. Hosted GitHub
+  ubuntu-24.04 runners block unprivileged user namespaces through AppArmor;
+  those workflows first run
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (the key
+  may be absent on older images) and check `unshare -rn true`. If that still
+  fails, `sudo unshare -n` is the fail-closed fallback (no userns needed).
+  The F-Droid buildserver is not a GitHub runner; the recipe does not set
+  that sysctl. Inputs were already sha-verified in `--fetch-only`.
 - ONNX Runtime tarball: github.com/microsoft/onnxruntime is still 404 (re-checked
   2026-11-29). We currently fetch the sha512-pinned Alpine distfile first
   (https://distfiles.alpinelinux.org/distfiles/edge/onnxruntime-1.28.0.tar.gz,

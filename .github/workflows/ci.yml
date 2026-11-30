@@ -104,6 +104,29 @@ jobs:
       - name: Host tools for the from-source ORT/sherpa build
         run: sudo apt-get update && sudo apt-get install -y g++ ninja-build python3-flatbuffers
 
+      - name: Enable a network-less namespace for the native compile
+        run: |
+          set -euo pipefail
+          # GitHub-hosted ubuntu-24.04 blocks unprivileged user namespaces
+          # through AppArmor. Older images may not have this sysctl key.
+          if sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; then
+            echo "disabled AppArmor unprivileged-userns restriction"
+          else
+            echo "sysctl kernel.apparmor_restrict_unprivileged_userns is absent or could not be set; continuing"
+          fi
+          if unshare -rn true; then
+            echo "unshare -rn works"
+            exit 0
+          fi
+          echo "unshare -rn is still unavailable; probing sudo unshare -n"
+          if sudo unshare -n true; then
+            echo "sudo unshare -n works; the compile will use it as a fail-closed fallback"
+            exit 0
+          fi
+          echo "::error::neither unshare -rn nor sudo unshare -n can create a network-less namespace; refusing to compile with networking on"
+          exit 1
+
+
       - name: Build sherpa-onnx and ONNX Runtime from source
         env:
           ANDROID_SDK: ${{ env.ANDROID_HOME }}
