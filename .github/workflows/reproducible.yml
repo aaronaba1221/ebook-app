@@ -57,6 +57,9 @@ jobs:
         with:
           packages: ${{ env.SDK_PACKAGES }}
           log-accepted-android-sdk-licenses: false
+      - name: Host tools for the from-source ORT/sherpa build
+        run: sudo apt-get update && sudo apt-get install -y g++ ninja-build python3-flatbuffers
+
       # Build the sherpa/ORT .so once; the expected-shas.txt gate is the reproducibility check
       # for those libraries (they are stripped and must not embed checkout paths). Copy into
       # the second tree so both Gradle assembles package the same verified artifacts.

@@ -87,6 +87,10 @@ jobs:
           # Release builds neither read nor write the shared Gradle cache (no cache poisoning, no secrets in cache entries).
           cache-disabled: true
 
+
+      - name: Host tools for the from-source ORT/sherpa build
+        run: sudo apt-get update && sudo apt-get install -y g++ ninja-build python3-flatbuffers
+
       - name: Build sherpa-onnx and ONNX Runtime from source
         env:
           ANDROID_SDK: ${{ env.ANDROID_HOME }}
