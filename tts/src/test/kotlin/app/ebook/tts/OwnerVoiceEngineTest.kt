@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class OwnerVoiceEngineTest {
 
@@ -38,20 +40,17 @@ class OwnerVoiceEngineTest {
         assertEquals("owner-voice", engine.id)
     }
 
-    @Test fun reportsMissingModelWhenJniIsReady() = runTest {
+    @Test fun reportsMissingModelWhenJniIsReady(@TempDir tmp: File) = runTest {
+        val dir = VoiceTestAssets.isolatedCandidateWithoutModel(File(tmp, "candidate"))
+        assertFalse(File(dir, "model.ort").isFile)
         val jni = SherpaJni(arrayOf("arm64-v8a")) { }
         val engine = OwnerVoiceEngine.load(
-            VoiceTestAssets.candidateDir(),
+            dir,
             VoiceTestAssets.lexiconFile(),
             g2pFile = null,
             sherpaJni = jni,
             synthesizerFactory = { error("synthesizer must not be created when the model is absent") },
         )
-        val modelPresent = java.io.File(VoiceTestAssets.candidateDir(), "model.ort").isFile
-        if (modelPresent) {
-            // A local sync may have placed the weights; availability then depends on the factory.
-            return@runTest
-        }
         assertFalse(engine.isAvailable())
         val ex = assertThrows<EngineUnavailableException> {
             engine.speak(SpeechRequest("u", "hello")).toList()
@@ -59,27 +58,9 @@ class OwnerVoiceEngineTest {
         assertTrue(ex.message!!.contains("not installed") || ex.message!!.contains("model"))
     }
 
-    @Test fun fakeSynthesizerEmitsPcmAndCandidateLabel() = runTest {
+    @Test fun fakeSynthesizerEmitsPcmAndCandidateLabel(@TempDir tmp: File) = runTest {
+        val dir = VoiceTestAssets.isolatedCandidateWithModel(File(tmp, "candidate"))
         val jni = SherpaJni(arrayOf("arm64-v8a")) { }
-        val dir = VoiceTestAssets.candidateDir()
-        val model = java.io.File(dir, "model.ort")
-        val temp = if (model.isFile) dir else kotlin.io.path.createTempDirectory("candidate-voice").toFile().also { tmp ->
-            for (name in listOf("manifest.json", "tokens.txt", "clusters.json")) {
-                java.io.File(dir, name).copyTo(java.io.File(tmp, name))
-            }
-            // A placeholder file with the pinned sha would be 64 MB; instead we inject a
-            // synthesizer and pre-mark the model as present via a custom engine path.
-        }
-        // When model.ort is missing, speak() refuses before the factory runs. Use a tiny
-        // wrapper that overrides model presence by copying is not possible without the
-        // real hash. So this test drives the engine only through a subclass of load
-        // when the file exists, otherwise it checks config + frontend only.
-        if (!model.isFile) {
-            val config = CandidateVoiceConfig.load(dir)
-            assertEquals("Your voice (candidate)", config.displayName)
-            assertFalse(config.qualityClaims)
-            return@runTest
-        }
         val fake = CandidateSynthesizer { _, _ -> CandidatePcm(ShortArray(2205) { 0 }, 22_050) }
         val engine = OwnerVoiceEngine.load(
             dir,
