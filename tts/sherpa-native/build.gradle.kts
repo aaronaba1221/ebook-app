@@ -99,7 +99,6 @@ val syncSherpaNativeJni = tasks.register<SyncSherpaNativeJni>("syncSherpaNativeJ
             prop,
             env?.let { "$it/artifacts/minimal" },
             rootProject.layout.projectDirectory.dir("third_party/sherpa-android-build/artifacts/minimal").asFile.path,
-            "/workspace/voice-training/echo/sherpa-android-build/artifacts/minimal",
         ),
     )
     outputDirectory.set(layout.buildDirectory.dir("sherpa-native/jniLibs"))

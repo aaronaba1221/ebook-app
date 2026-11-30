@@ -7,10 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SRC=${1:-${SHERPA_ANDROID_BUILD:+$SHERPA_ANDROID_BUILD/artifacts/minimal}}
 if [ -z "${SRC:-}" ]; then
-  for c in third_party/sherpa-android-build/artifacts/minimal \
-           /workspace/voice-training/echo/sherpa-android-build/artifacts/minimal; do
-    if [ -f "$c/jniLibs/arm64-v8a/libsherpa-onnx-jni.so" ]; then SRC=$c; break; fi
-  done
+  c=third_party/sherpa-android-build/artifacts/minimal
+  if [ -f "$c/jniLibs/arm64-v8a/libsherpa-onnx-jni.so" ]; then SRC=$c; fi
 fi
 [ -n "${SRC:-}" ] || { echo "artifacts/minimal not found; run third_party/sherpa-android-build/build.sh first" >&2; exit 1; }
 DEST=${2:-tts/sherpa-native/build/sherpa-native/jniLibs}

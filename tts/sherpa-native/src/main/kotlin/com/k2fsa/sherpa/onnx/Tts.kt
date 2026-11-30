@@ -279,8 +279,15 @@ class OfflineTts(
     ): GeneratedAudio
 
     companion object {
+        // The APK ships libsherpa-onnx-jni.so only for arm64-v8a and x86_64.
+        // A stray class load on 32-bit (or a missing .so) must not crash the process;
+        // :tts SherpaJni.status() is the supported availability check. Native
+        // methods will still throw UnsatisfiedLinkError if invoked after a failed load.
         init {
-            System.loadLibrary("sherpa-onnx-jni")
+            try {
+                System.loadLibrary("sherpa-onnx-jni")
+            } catch (_: UnsatisfiedLinkError) {
+            }
         }
     }
 }

@@ -13,8 +13,9 @@ import android.os.Build
  * must consult [status] (or [isAvailable]) and must not touch `OfflineTts` when
  * the status is [Status.Unavailable]. This helper also attempts a lazy
  * [System.loadLibrary] itself so a missing `.so` becomes [Status.Unavailable]
- * instead of a crash, but a change inside `tts/sherpa-native` would still be
- * needed to make an accidental `OfflineTts` class load safe.
+ * instead of a crash. `OfflineTts`'s static initializer also catches
+ * [UnsatisfiedLinkError], so an accidental class load on an ABI without the
+ * `.so` is safe; do not call its native methods unless [isAvailable] is true.
  *
  * DESIGN.md §12: if the owner-voice engine is unavailable, fall back through
  * [SpeechEngineRegistry] (then system TTS). Do not expose Q1's
