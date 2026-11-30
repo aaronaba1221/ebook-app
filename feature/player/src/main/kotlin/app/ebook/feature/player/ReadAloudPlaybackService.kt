@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.player
 
+import android.media.AudioManager
 import android.os.HandlerThread
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -57,7 +58,9 @@ class ReadAloudPlaybackService : MediaSessionService() {
         super.onCreate()
         val thread = HandlerThread("read-aloud-playback").also { it.start() }
         playbackThread = thread
-        val pcmSink = AudioTrackPcmSink()
+        val audioManager = applicationContext.getSystemService(AudioManager::class.java)
+            ?: error("AudioManager is required for read-aloud playback")
+        val pcmSink = AudioTrackPcmSink(audioManager)
         sink = pcmSink
         val focus = AndroidAudioFocus(this) { transientLoss, gained ->
             val ctrl = controller ?: return@AndroidAudioFocus

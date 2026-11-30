@@ -6,7 +6,6 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.os.Build
 import app.ebook.tts.playback.PcmSink
 
 /**
@@ -16,7 +15,9 @@ import app.ebook.tts.playback.PcmSink
  * Playhead is [AudioTrack.getPlaybackHeadPosition] plus the start frame of the current buffer.
  * Mid-sentence seek reloads the remaining samples from the retained copy.
  */
-class AudioTrackPcmSink : PcmSink {
+class AudioTrackPcmSink(
+    private val audioManager: AudioManager,
+) : PcmSink {
 
     @Volatile override var sampleRateHz: Int = 22_050
         private set
@@ -163,8 +164,17 @@ class AudioTrackPcmSink : PcmSink {
             .setAudioFormat(format)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(bufferSize)
-        if (Build.VERSION.SDK_INT >= 26) {
-            builder.setSessionId(AudioManager.AUDIO_SESSION_ID_GENERATE)
+        // AudioTrack.Builder.setSessionId is annotated @IntRange(from = 1)
+        // (AOSP frameworks/base AudioTrack.java, retrieved 2026-11-29).
+        // AudioManager.AUDIO_SESSION_ID_GENERATE is 0, so passing it fails
+        // lint even though the runtime also accepts it. generateAudioSessionId()
+        // returns a strictly positive id, or AudioManager.ERROR if allocation
+        // failed (AudioManager docs, 2026-11-29). If generation fails, omit
+        // setSessionId: "If the session ID is not specified with
+        // setSessionId(int), a new one will be generated."
+        val sessionId = audioManager.generateAudioSessionId()
+        if (sessionId != AudioManager.ERROR && sessionId >= 1) {
+            builder.setSessionId(sessionId)
         }
         return builder.build()
     }
