@@ -7,8 +7,14 @@
 #   scripts/sync-voice-model.sh [source-dir]
 #
 # Source is the first that exists of:
-#   $1, $VOICE_MODEL_DIR, a well-known local path, then $VOICE_MODEL_URL or
-#   the URL in scripts/voice-model-pin.env (curl).
+#   $1, $VOICE_MODEL_DIR, a well-known local path, then the pinned URL.
+#
+# If GH_TOKEN or GITHUB_TOKEN is set and the URL is a github.com release
+# asset, the file is fetched through the GitHub API
+# (/repos/{owner}/{repo}/releases/assets/{id}) with
+# Accept: application/octet-stream. Tokens are never printed. The anonymous
+# browser URL in scripts/voice-model-pin.env stays the default for F-Droid
+# once the repository is public.
 #
 # Exit 0: model installed and verified, already present, or optionally missing
 #         (VOICE_MODEL_REQUIRED is unset/0 and the URL 404s / is absent).
@@ -16,7 +22,7 @@
 # Exit 2: missing committed manifest/sidecars.
 #
 # Set VOICE_MODEL_REQUIRED=1 to fail closed when the model cannot be fetched
-# (use this for F-Droid submission once the public release exists).
+# (use this for F-Droid submission once anonymous fetches work).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEST=tts/src/main/assets/voice/candidate
@@ -78,22 +84,152 @@ skip_optional() {
   exit 0
 }
 
+# Write curl headers to $1 (mode 0600). Accept value is $2.
+# Reads GH_TOKEN or GITHUB_TOKEN from the environment; never prints them.
+write_curl_headers() {
+  python3 - "$1" "$2" <<'PY'
+import os, sys
+path, accept = sys.argv[1], sys.argv[2]
+token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+fd = os.open(path, flags, 0o600)
+with os.fdopen(fd, "w") as f:
+    if token:
+        f.write("Authorization: Bearer %s\n" % token)
+    f.write("Accept: %s\n" % accept)
+    f.write("X-GitHub-Api-Version: 2022-11-28\n")
+PY
+}
+
+redact_err() {
+  python3 - "$1" <<'PY'
+import os, sys
+text = open(sys.argv[1], errors="replace").read()
+for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+    tok = os.environ.get(key) or ""
+    if tok:
+        text = text.replace(tok, "***")
+print(" ".join(text.split()))
+PY
+}
+
+header_location() {
+  python3 - "$1" <<'PY'
+import sys
+loc = ""
+for raw in open(sys.argv[1], "rb"):
+    if raw.lower().startswith(b"location:"):
+        loc = raw.split(b":", 1)[1].strip().decode("utf-8", "replace")
+print(loc)
+PY
+}
+
+# Parse github.com/<owner>/<repo>/releases/download/<tag>/<name>
+parse_github_release_url() {
+  python3 - "$1" <<'PY'
+import re, sys
+m = re.match(
+    r"^https://github.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?#]+)$",
+    sys.argv[1] or "",
+)
+if m:
+    print("\t".join(m.groups()))
+PY
+}
+
+# Fetch $name from a private or public GitHub release via the API. Prints
+# HTTP code on stdout as the last line is not used; sets FETCH_HTTP_CODE and
+# writes the file to $1. Returns 0 only when a non-empty file was written.
+fetch_github_release_asset() {
+  local out=$1 owner=$2 repo=$3 tag=$4 name=$5
+  local api="https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}"
+  echo "sync-voice-model: fetching ${name} via GitHub API from ${owner}/${repo} tag ${tag}"
+  write_curl_headers "$tmp/hdr-json" "application/vnd.github+json"
+  set +e
+  FETCH_HTTP_CODE=$(curl -sS --retry 2 --retry-delay 1 \
+    -D "$tmp/rel.hdr" -o "$tmp/rel.json" -w '%{http_code}' \
+    -H "@$tmp/hdr-json" "$api" 2>"$tmp/curl.err")
+  local rc=$?
+  set -e
+  if [ "$rc" -ne 0 ] || [ "$FETCH_HTTP_CODE" != 200 ]; then
+    return 1
+  fi
+  local asset_id
+  asset_id=$(python3 - "$tmp/rel.json" "$name" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+name = sys.argv[2]
+for asset in data.get("assets") or []:
+    if asset.get("name") == name:
+        print(asset["id"])
+        break
+PY
+  )
+  if [ -z "$asset_id" ]; then
+    FETCH_HTTP_CODE=404
+    echo "sync-voice-model: release ${tag} has no asset named ${name}" >&2
+    return 1
+  fi
+  local asset_api="https://api.github.com/repos/${owner}/${repo}/releases/assets/${asset_id}"
+  write_curl_headers "$tmp/hdr-octet" "application/octet-stream"
+  # Do not use curl -L here: following the 302 with the Authorization header
+  # to the blob host causes the download to fail. Follow Location without auth.
+  set +e
+  FETCH_HTTP_CODE=$(curl -sS --retry 2 --retry-delay 1 \
+    -D "$tmp/asset.hdr" -o "$tmp/asset.body" -w '%{http_code}' \
+    -H "@$tmp/hdr-octet" "$asset_api" 2>"$tmp/curl.err")
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ] && [ "$FETCH_HTTP_CODE" = 200 ] && [ -s "$tmp/asset.body" ]; then
+    mv "$tmp/asset.body" "$out"
+    return 0
+  fi
+  if [ "$rc" -eq 0 ] && [ "$FETCH_HTTP_CODE" = 302 -o "$FETCH_HTTP_CODE" = 301 -o "$FETCH_HTTP_CODE" = 303 -o "$FETCH_HTTP_CODE" = 307 -o "$FETCH_HTTP_CODE" = 308 ]; then
+    local loc
+    loc=$(header_location "$tmp/asset.hdr")
+    if [ -z "$loc" ]; then
+      return 1
+    fi
+    set +e
+    FETCH_HTTP_CODE=$(curl -sS -L --retry 2 --retry-delay 1 \
+      -o "$out" -w '%{http_code}' "$loc" 2>"$tmp/curl.err")
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ] && [ "$FETCH_HTTP_CODE" = 200 ] && [ -s "$out" ]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
 if [ -z "${SRC:-}" ] || [ ! -f "${SRC:-}/model.ort" ]; then
   if [ -z "${FETCH_URL:-}" ]; then
     skip_optional "no local model.ort and no VOICE_MODEL_URL"
   fi
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  echo "sync-voice-model: fetching $FETCH_URL"
-  set +e
-  code=$(curl -sS -L --retry 2 --retry-delay 1 -o "$tmp/model.ort" -w '%{http_code}' "$FETCH_URL" 2>"$tmp/curl.err")
-  curl_rc=$?
-  set -e
-  if [ "$curl_rc" -ne 0 ] || [ "$code" != 200 ] || [ ! -s "$tmp/model.ort" ]; then
-    err=$(tr '\n' ' ' < "$tmp/curl.err" 2>/dev/null || true)
-    skip_optional "fetch of pinned URL returned HTTP ${code:-000} (curl $curl_rc) ${err}"
+  release_parts=$(parse_github_release_url "$FETCH_URL" || true)
+  FETCH_HTTP_CODE=
+  if { [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; } && [ -n "$release_parts" ]; then
+    IFS=$'\t' read -r gh_owner gh_repo gh_tag gh_name <<<"$release_parts"
+    if fetch_github_release_asset "$tmp/model.ort" "$gh_owner" "$gh_repo" "$gh_tag" "$gh_name"; then
+      SRC=$tmp
+    else
+      err=$(redact_err "$tmp/curl.err" 2>/dev/null || true)
+      skip_optional "authenticated fetch of ${gh_name} from ${gh_owner}/${gh_repo} tag ${gh_tag} returned HTTP ${FETCH_HTTP_CODE:-000} ${err}"
+    fi
+  else
+    echo "sync-voice-model: fetching $FETCH_URL"
+    set +e
+    FETCH_HTTP_CODE=$(curl -sS -L --retry 2 --retry-delay 1 -o "$tmp/model.ort" -w '%{http_code}' "$FETCH_URL" 2>"$tmp/curl.err")
+    curl_rc=$?
+    set -e
+    if [ "$curl_rc" -ne 0 ] || [ "$FETCH_HTTP_CODE" != 200 ] || [ ! -s "$tmp/model.ort" ]; then
+      err=$(redact_err "$tmp/curl.err" 2>/dev/null || true)
+      skip_optional "fetch of pinned URL returned HTTP ${FETCH_HTTP_CODE:-000} (curl $curl_rc) ${err}"
+    fi
+    SRC=$tmp
   fi
-  SRC=$tmp
 fi
 
 got=$(sha "$SRC/model.ort")

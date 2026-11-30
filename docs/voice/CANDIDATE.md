@@ -34,12 +34,16 @@ the same way:
    `tts/src/main/assets/voice/candidate/`. Source is `$1`, `$VOICE_MODEL_DIR`,
    a well-known local path, or the single public URL in
    `scripts/voice-model-pin.env` (`VOICE_MODEL_URL` overrides).
-2. The URL is a GitHub Release asset. **Do not create that release until Aaron
-   approves it.** The exact upload command is in [RELEASE-ASSETS.md](RELEASE-ASSETS.md).
-3. Until the URL is hosted, a missing file or HTTP 404 is not a build failure
-   (`VOICE_MODEL_REQUIRED` defaults to unset). The APK builds, and
-   `OwnerVoiceEngine` reports unavailable. Set `VOICE_MODEL_REQUIRED=1` for
-   fail-closed packaging (F-Droid submission once the release is public).
+2. The URL is a GitHub Release asset on tag `voice-run-5090` (see
+   [RELEASE-ASSETS.md](RELEASE-ASSETS.md)). The repository is still private, so
+   an anonymous fetch 404s. When `GH_TOKEN` or `GITHUB_TOKEN` is set, the
+   script downloads through the GitHub API instead. CI passes `GITHUB_TOKEN`
+   (`contents: read`).
+3. A missing file or anonymous HTTP 404 is not a build failure
+   (`VOICE_MODEL_REQUIRED` defaults to unset). F-Droid must not set
+   `VOICE_MODEL_REQUIRED=1` until the repository is public. In CI, after the
+   authenticated fetch, `scripts/check-voice-model-in-apk.py` checks that
+   both unsigned release APKs contain the pinned `model.ort`.
 4. CI (`ci.yml`, `release.yml`, `reproducible.yml`) and the F-Droid `prebuild:`
    step run the same script. It is not hooked to Gradle `preBuild`, so local
    unit tests do not need the file or a network fetch.

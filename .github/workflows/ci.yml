@@ -116,10 +116,13 @@ jobs:
       - name: Unit tests (all modules; AGP 9 runs debug unit tests only)
         run: ./gradlew --stacktrace test
 
-      # Fetches model.ort from the sha-pinned URL in scripts/voice-model-pin.env when that
-      # GitHub Release exists. Until Aaron approves creating it, a 404 is optional and the
-      # APKs build without the 64 MB model (OwnerVoiceEngine reports unavailable).
-      - name: Fetch candidate voice model (optional until the public release exists)
+      # Fetches model.ort from the sha-pinned voice-run-5090 release. The repo is still
+      # private, so the script uses GITHUB_TOKEN (contents: read, set at the workflow
+      # level) via the GitHub API. An anonymous fetch 404s and is still optional
+      # (VOICE_MODEL_REQUIRED is unset) so F-Droid is unchanged.
+      - name: Fetch candidate voice model
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/sync-voice-model.sh
 
       - name: Release builds (both flavours, R8 on, unsigned)
@@ -129,6 +132,9 @@ jobs:
         run: |
           mkdir -p ci-out/apk
           cp app/build/outputs/apk/play/release/app-play-release-unsigned.apk app/build/outputs/apk/free/release/app-free-release-unsigned.apk ci-out/apk/
+
+      - name: Confirm candidate model.ort is in both unsigned release APKs
+        run: python3 scripts/check-voice-model-in-apk.py ci-out/apk/*.apk
 
 
       - name: UV-P01 - bundled theme packs in both unsigned release APKs are at most 2.20 MB SI

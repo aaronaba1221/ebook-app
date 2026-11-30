@@ -74,8 +74,10 @@ jobs:
           mkdir -p ../second-copy/b/third_party/sherpa-android-build/artifacts
           cp -a third_party/sherpa-android-build/artifacts/minimal \
             ../second-copy/b/third_party/sherpa-android-build/artifacts/minimal
-      - name: Fetch candidate voice model (optional until the public release exists)
+      - name: Fetch candidate voice model
         working-directory: a
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           scripts/sync-voice-model.sh
           if [ -f tts/src/main/assets/voice/candidate/model.ort ]; then
