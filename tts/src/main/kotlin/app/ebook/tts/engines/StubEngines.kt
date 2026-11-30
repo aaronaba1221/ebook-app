@@ -4,6 +4,7 @@ package app.ebook.tts.engines
 
 import app.ebook.tts.EngineUnavailableException
 import app.ebook.tts.OnDevicePcmEngine
+import app.ebook.tts.SherpaJni
 import app.ebook.tts.SpeechEngine
 import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
@@ -25,16 +26,25 @@ class OwnerVoiceEngine(
     override val sampleRateHz: Int = 22_050,
     override val noiseScale: Float = 0.5f,
     override val noiseW: Float = 0.333f,
+    private val sherpaJni: SherpaJni = SherpaJni.system(),
 ) : OnDevicePcmEngine {
     override val id = "owner-voice"
     override val displayName = "Your voice"
     override val isSyntheticVoice = true
     override val producesPcm = true
 
-    override suspend fun isAvailable(): Boolean = false // TODO(sherpa-onnx): File(modelDir, "<voice>.onnx").isFile && runtime loaded
+    override suspend fun isAvailable(): Boolean {
+        if (!sherpaJni.isAvailable()) return false
+        // TODO(sherpa-onnx): File(modelDir, "<voice>.onnx").isFile && runtime loaded
+        return false
+    }
 
     override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
-        throw EngineUnavailableException("Owner voice is not wired yet (model dir: ${modelDir.path})")
+        when (val status = sherpaJni.status()) {
+            is SherpaJni.Status.Unavailable -> throw EngineUnavailableException(status.reason)
+            is SherpaJni.Status.Ready ->
+                throw EngineUnavailableException("Owner voice is not wired yet (model dir: ${modelDir.path})")
+        }
     }
 
     override fun close() = Unit
