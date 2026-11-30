@@ -108,6 +108,7 @@ jobs:
         env:
           ANDROID_SDK: ${{ env.ANDROID_HOME }}
           JOBS: "2"
+          UNSHARE_NET: "1"
         run: scripts/ci-build-sherpa-native.sh
 
       # `test` covers every module. `testPlayDebugUnitTest testFreeDebugUnitTest` (README) only reaches :app and :ocr;

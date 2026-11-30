@@ -68,6 +68,7 @@ jobs:
         env:
           ANDROID_SDK: ${{ env.ANDROID_HOME }}
           JOBS: "2"
+          UNSHARE_NET: "1"
         run: |
           scripts/ci-build-sherpa-native.sh
           mkdir -p ../second-copy/b/third_party/sherpa-android-build/artifacts

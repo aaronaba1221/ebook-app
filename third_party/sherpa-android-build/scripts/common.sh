@@ -47,6 +47,10 @@ run_without_network() {
     export UNSHARE_NET
   fi
   if [ "$UNSHARE_NET" = "1" ]; then
+    if ! unshare -rn true >/dev/null 2>&1; then
+      echo "UNSHARE_NET=1 requires unshare -rn; it is unavailable, refusing to compile with networking on" >&2
+      return 1
+    fi
     unshare -rn "$@"
   else
     "$@"

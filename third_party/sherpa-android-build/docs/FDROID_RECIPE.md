@@ -26,16 +26,37 @@ archives. `build:` only compiles.
       # Download + sha-verify sherpa-onnx, the ORT tarball, and all cmake deps.
       # build.sh --fetch-only already exists and is the only networked step.
       - cd .. && ANDROID_SDK=$$SDK$$ third_party/sherpa-android-build/build.sh --fetch-only
+      # msys DLLs in the ORT git.Win32 patch dir are only scanner warnings, so
+      # scandelete would leave them (and an explicit scandelete path would be
+      # "unused"). They are not compile inputs; remove after fetch.
+      - cd .. && rm -f third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch/msys-2.0.dll third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch/msys-gcc_s-1.dll
     build:
       # fetch-sources.sh is incremental (hashes already match); then compile both ABIs.
-      - cd .. && ANDROID_SDK=$$SDK$$ JOBS=2 scripts/ci-build-sherpa-native.sh
-    # Unused prebuilts in the extracted ORT tree. The scanner deletes these when it
-    # flags them; they are not inputs to the Android compile. Do not scandelete
-    # hash-pinned source archives — that would remove the build inputs.
+      # UNSHARE_NET=1 fails closed if unshare -rn cannot create a network namespace.
+      - cd .. && ANDROID_SDK=$$SDK$$ JOBS=2 UNSHARE_NET=1 scripts/ci-build-sherpa-native.sh
+    # Unused prebuilts, test data, and example/binding trees. The scanner deletes
+    # flagged files under these paths; they are not inputs to the Android compile.
+    # Do not scandelete hash-pinned source archives — that would remove the build
+    # inputs.
     scandelete:
       - third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch
       - third_party/sherpa-android-build/src/onnxruntime-1.28.0/csharp/testdata
       - third_party/sherpa-android-build/src/onnxruntime-1.28.0/onnxruntime/test
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/java
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/js
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/rust
+      - third_party/sherpa-android-build/src/onnxruntime-1.28.0/samples
+      - third_party/sherpa-android-build/src/sherpa-onnx/.github
+      - third_party/sherpa-android-build/src/sherpa-onnx/android
+      - third_party/sherpa-android-build/src/sherpa-onnx/dart-api-examples
+      - third_party/sherpa-android-build/src/sherpa-onnx/flutter
+      - third_party/sherpa-android-build/src/sherpa-onnx/nodejs-addon-examples
+      - third_party/sherpa-android-build/src/sherpa-onnx/nodejs-examples
+      - third_party/sherpa-android-build/src/sherpa-onnx/react-examples
+      - third_party/sherpa-android-build/src/sherpa-onnx/tauri-examples
+      - third_party/sherpa-android-build/src/sherpa-onnx/sherpa-onnx/rust
+      - third_party/sherpa-android-build/src/sherpa-onnx/scripts/node-addon-api
+      - third_party/sherpa-android-build/src/sherpa-onnx/scripts/nodejs
     # Hash-pinned source archives (ORT tarball, ORT cmake deps, sherpa cmake deps).
     # fdroidserver flags every .zip/.tar.gz as a problem; these are verified sources,
     # not binaries we ship. websocketpp's Mach-O test/http/{a,test,perf}.out live
@@ -66,10 +87,13 @@ Notes
   this prebuild phase"). `build.sh --fetch-only` only downloads and verifies.
 - `SHERPA_SRC` / `ORT_SRC` overrides in fetch-sources.sh and common.sh are in place
   if a later recipe wants git srclibs instead of the tarball + clone.
-- The compile prefers `unshare -rn` (no network). Hosted GitHub runners and some
-  F-Droid builders reject unprivileged user namespaces (`write failed
-  /proc/self/uid_map`); `run_without_network` in scripts/common.sh falls back to a
-  plain compile. Inputs were already sha-verified.
+- The compile prefers `unshare -rn` (no network). `run_without_network` in
+  scripts/common.sh still probes and falls back when `UNSHARE_NET` is unset
+  (local ad-hoc builds). The F-Droid recipe and the CI / reproducible / release
+  workflows set `UNSHARE_NET=1` so a missing user namespace (`write failed
+  /proc/self/uid_map` on hosted GitHub runners and some F-Droid builders) fails
+  the compile instead of silently running with networking on. Inputs were already
+  sha-verified in `--fetch-only`.
 - ONNX Runtime tarball: github.com/microsoft/onnxruntime is still 404 (re-checked
   2026-11-29). We currently fetch the sha512-pinned Alpine distfile first
   (https://distfiles.alpinelinux.org/distfiles/edge/onnxruntime-1.28.0.tar.gz,
