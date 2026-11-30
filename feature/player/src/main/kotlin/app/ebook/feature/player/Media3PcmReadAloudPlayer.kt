@@ -51,7 +51,7 @@ class Media3PcmReadAloudPlayer(
     private val handler = Handler(looper)
     private val mediaAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
-        .setContentType(C.CONTENT_TYPE_SPEECH)
+        .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
         .build()
     private val _playbackSpeed = MutableStateFlow(1.0f)
     private val _playbackPitch = MutableStateFlow(1.0f)
