@@ -29,6 +29,6 @@ CF="-ffile-prefix-map=$ROOT=/src -ffile-prefix-map=$ANDROID_NDK=/ndk -ffile-pref
 export REPRO_CFLAGS="$CF" REPRO_LDFLAGS
 log "sherpa $ABI ($VARIANT ORT) in $S"
 start=$(date +%s)
-(cd "$S" && unshare -rn bash "./$script.local") > "$S/build.log" 2>&1 || { tail -40 "$S/build.log"; exit 1; }
+(cd "$S" && run_without_network bash "./$script.local") > "$S/build.log" 2>&1 || { tail -40 "$S/build.log"; exit 1; }
 end=$(date +%s); log "sherpa $ABI done in $((end-start)) s"; echo $((end-start)) > "$S/BUILD_SECONDS"
 grep -q "Using externally provided ONNX Runtime" "$S/build.log" || { echo "ERROR: upstream script did not take our ORT"; exit 1; }

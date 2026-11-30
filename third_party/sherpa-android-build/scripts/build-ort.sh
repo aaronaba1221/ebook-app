@@ -26,7 +26,8 @@ args+=(--cmake_extra_defines onnxruntime_BUILD_UNIT_TESTS=OFF "CMAKE_C_FLAGS=$CF
        # source (cmake/CMakeLists.txt "ORT Build Info"); our tarball has no .git, so it picked up THIS repo's HEAD.
 log "ORT $ABI $VARIANT -> $BDIR"
 start=$(date +%s)
-# No network: proves no dependency or binary is downloaded during the build.
-unshare -rn python3 "$ORT_SRC/tools/ci_build/build.py" "${args[@]}"
+# Prefer unshare -rn so a missing mirror cannot silently download. Fall back
+# when the host cannot create a user namespace (see run_without_network).
+run_without_network python3 "$ORT_SRC/tools/ci_build/build.py" "${args[@]}"
 end=$(date +%s); log "ORT $ABI $VARIANT done in $((end-start)) s"
 echo "$((end-start))" > "$BDIR/BUILD_SECONDS"

@@ -29,3 +29,26 @@ repro_cflags() {  # $1 = build dir
 REPRO_LDFLAGS="-Wl,--build-id=none -Wl,-z,max-page-size=16384"
 abi_triple() { case $1 in arm64-v8a) echo aarch64-linux-android;; x86_64) echo x86_64-linux-android;; *) echo "bad abi $1" >&2; return 1;; esac; }
 log() { echo "[$(date +%H:%M:%S)] $*"; }
+
+# Network-less compile when unprivileged user namespaces work. Hosted GitHub
+# runners and some F-Droid builders reject `unshare -rn` with
+# "write failed /proc/self/uid_map: Operation not permitted". Then run the
+# command directly: fetch-sources.sh already mirrored and sha-verified every
+# input, and ORT/sherpa are pointed at that mirror. Override with UNSHARE_NET=0|1.
+run_without_network() {
+  if [ "${UNSHARE_NET:-auto}" = "auto" ]; then
+    if unshare -rn true >/dev/null 2>&1; then
+      UNSHARE_NET=1
+      echo "using unshare -rn (no network during the compile)" >&2
+    else
+      UNSHARE_NET=0
+      echo "unshare -rn is unavailable (no user namespace); compiling without a network namespace. Inputs were already fetched and sha-verified." >&2
+    fi
+    export UNSHARE_NET
+  fi
+  if [ "$UNSHARE_NET" = "1" ]; then
+    unshare -rn "$@"
+  else
+    "$@"
+  fi
+}
