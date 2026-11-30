@@ -34,16 +34,31 @@ else
   ORT_SRC=$SRC/onnxruntime-$ORT_VERSION
 fi
 
-# 3. ORT cmake deps -> local mirror (layout = URL without https://), SHA1 from ORT's own cmake/deps.txt
+# 3. ORT cmake deps -> local mirror (layout = URL without https://).
+# URLs come from ORT cmake/deps.txt; integrity is our sha256 pin (config/ort-deps.sha256),
+# not the SHA1 field in deps.txt.
 NEEDED="abseil_cpp date eigen flatbuffers json microsoft_gsl mp11 onnx protobuf pytorch_cpuinfo re2 safeint kleidiai"
+ORT_DEP_PINS="$ROOT/config/ort-deps.sha256"
+[ -f "$ORT_DEP_PINS" ] || { echo "missing $ORT_DEP_PINS"; exit 1; }
 while IFS=';' read -r name url sha1; do
   [[ "$name" =~ ^#|^$ ]] && continue
   [[ " $NEEDED " == *" $name "* ]] || continue
+  pin=$(awk -v n="$name" '$1==n {print $2, $3; found=1} END{exit !found}' "$ORT_DEP_PINS") || {
+    echo "no sha256 pin for ort-dep $name in $ORT_DEP_PINS"; exit 1
+  }
+  pin_sha=${pin%% *}
+  pin_url=${pin#* }
+  [ "$pin_url" = "$url" ] || { echo "URL mismatch for $name: deps.txt has $url, pin has $pin_url"; exit 1; }
   dst="$MIRROR/${url#https://}"
   if [ ! -f "$dst" ]; then mkdir -p "$(dirname "$dst")"; curl -fsSL --retry 3 -o "$dst" "$url"; fi
-  echo "$sha1  $dst" | sha1sum -c - >/dev/null || { echo "SHA1 mismatch $name"; exit 1; }
+  echo "$pin_sha  $dst" | sha256sum -c - >/dev/null || { echo "SHA256 mismatch $name"; exit 1; }
   echo "ok ort-dep $name"
 done < "$ORT_SRC/cmake/deps.txt"
+# Every pin must have been requested (catches a stale pin file or a typo in NEEDED).
+while read -r pname phash purl; do
+  [[ "$pname" =~ ^#|^$ ]] && continue
+  [[ " $NEEDED " == *" $pname "* ]] || { echo "ort-deps.sha256 has unused/unknown $pname"; exit 1; }
+done < "$ORT_DEP_PINS"
 
 # 4. sherpa-onnx cmake deps (source tarballs, SHA256 pinned in sherpa's cmake/*.cmake).
 #    Placed in the sherpa source dir, which each cmake/<dep>.cmake checks before downloading.
