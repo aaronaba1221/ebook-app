@@ -57,5 +57,6 @@ curl -fsSL -o /tmp/model.ort \
 echo "5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948  /tmp/model.ort" | sha256sum -c
 ```
 
-Then F-Droid submission can set `VOICE_MODEL_REQUIRED=1` on the prebuild
-fetch so a missing model fails the build.
+Then F-Droid submission can change the prebuild fetch from
+`VOICE_MODEL=none` to `VOICE_MODEL=required` so a missing model fails the
+build. There is no default; the recipe must set one or the other.

@@ -35,7 +35,8 @@ val syncCandidateVoice by tasks.registering(Exec::class) {
     description = "Copy sha256-pinned model.ort into tts assets (not committed)."
     workingDir = rootProject.projectDir
     commandLine("bash", "scripts/sync-voice-model.sh")
-    // The script exits 0 when the model is missing and optional, 1 on a sha mismatch.
+    // The script requires VOICE_MODEL=required|none (no default). required exits 1
+    // if the fetch or sha check fails; none exits 1 if model.ort is already present.
     isIgnoreExitValue = false
     onlyIf {
         val dest = file("src/main/assets/voice/candidate/model.ort")
@@ -46,10 +47,9 @@ val syncCandidateVoice by tasks.registering(Exec::class) {
         if (!dest.isFile) {
             logger.lifecycle(
                 "syncCandidateVoice: model.ort not installed. " +
-                    "Unit tests still run. CI, the release workflow and the F-Droid prebuild " +
-                    "call scripts/sync-voice-model.sh, which fetches the sha-pinned URL in " +
-                    "scripts/voice-model-pin.env when it is hosted, and otherwise continues " +
-                    "without the model.",
+                    "Unit tests still run. Set VOICE_MODEL=required to fetch the sha-pinned " +
+                    "URL or API asset in scripts/voice-model-pin.env, or VOICE_MODEL=none to " +
+                    "package without the model. There is no default and no local-path fallback.",
             )
         }
     }

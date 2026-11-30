@@ -145,6 +145,7 @@ jobs:
       - name: Fetch candidate voice model
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VOICE_MODEL: required
         run: scripts/sync-voice-model.sh
 
       - name: Build signed play AAB + play APK (and free APK if requested)
@@ -179,8 +180,13 @@ jobs:
           cp app/build/outputs/apk/free/release/app-free-release*.apk out/
           ls -l out
 
-      - name: Confirm candidate model.ort is in the release APKs
-        run: python3 scripts/check-voice-model-in-apk.py out/*.apk
+      - name: Confirm candidate model.ort is in the tree and the release APKs
+        env:
+          VOICE_MODEL: required
+        run: |
+          python3 scripts/check-voice-model-in-apk.py --self-test
+          python3 scripts/check-voice-model-in-apk.py --tree tts/src/main/assets/voice/candidate \
+            out/*.apk
 
       # UPLOAD_CERT_SHA256 is a plain environment VARIABLE (not a secret): the upload certificate's SHA-256 fingerprint as
       # printed by `keytool -list -v`, colon-separated upper-case hex. It proves the right key was used.

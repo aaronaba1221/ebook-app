@@ -23,17 +23,18 @@ archives. `build:` only compiles.
     timeout: 14400
     prebuild:
       - sdkmanager 'cmake;3.31.6'
-      # Download + sha-verify sherpa-onnx, the ORT tarball, and all cmake deps.
-      # build.sh --fetch-only already exists and is the only networked step.
-      - cd .. && ANDROID_SDK=$$SDK$$ third_party/sherpa-android-build/build.sh --fetch-only
-      # msys DLLs in the ORT git.Win32 patch dir are only scanner warnings, so
-      # scandelete would leave them (and an explicit scandelete path would be
-      # "unused"). They are not compile inputs; remove after fetch.
-      - cd .. && rm -f third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch/msys-2.0.dll third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch/msys-gcc_s-1.dll
+      # fdroidserver joins prebuild entries with "; " into one shell running in
+      # app/, so a second "cd .." would leave the checkout. Keep fetch, voice
+      # sync, and the msys rm in a single chained entry.
+      # VOICE_MODEL=none: the anonymous pin URL 404s while the repo is private.
+      # Flip to VOICE_MODEL=required once the repo (or the asset) is public.
+      - cd .. && ANDROID_SDK=$$SDK$$ third_party/sherpa-android-build/build.sh --fetch-only && VOICE_MODEL=none scripts/sync-voice-model.sh && rm -f third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch/msys-2.0.dll third_party/sherpa-android-build/src/onnxruntime-1.28.0/cmake/external/git.Win32.2.41.03.patch/msys-gcc_s-1.dll
     build:
       # fetch-sources.sh is incremental (hashes already match); then compile both ABIs.
       # UNSHARE_NET=1 fails closed if unshare -rn cannot create a network namespace.
       - cd .. && ANDROID_SDK=$$SDK$$ JOBS=2 UNSHARE_NET=1 scripts/ci-build-sherpa-native.sh
+    postbuild:
+      - VOICE_MODEL=none python3 ../scripts/check-voice-model-in-apk.py --tree ../tts/src/main/assets/voice/candidate build/outputs/apk/free/release/app-free-release-unsigned.apk
     # Unused prebuilts, test data, and example/binding trees. The scanner deletes
     # flagged files under these paths; they are not inputs to the Android compile.
     # Do not scandelete hash-pinned source archives — that would remove the build
@@ -114,14 +115,16 @@ Notes
 
 - Candidate owner voice (`model.ort`, ~64 MB, sha256
   `5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948`): not
-  committed. The recipe `prebuild:` runs `../scripts/sync-voice-model.sh`,
-  which fetches the single sha-pinned URL in `scripts/voice-model-pin.env`:
-  `https://github.com/aaronaba1221/ebook-app/releases/download/voice-run-5090/model.ort`.
-  Do not create that GitHub Release until the user approves it (same rule as
-  the ORT tarball mirror above; command in `docs/voice/RELEASE-ASSETS.md`).
-  Until the URL is hosted, a 404 is optional and the free APK still builds
-  (the candidate engine reports unavailable). For a submitted recipe, once
-  the release is public, set `VOICE_MODEL_REQUIRED=1` on that prebuild line
-  so a missing model fails the build. Both flavours use the same file; this
-  recipe is free only. Sidecars (`tokens.txt`, `clusters.json`,
-  `manifest.json`) and the 3.3 MB g2p_en weights are in the source tree.
+  committed. The recipe `prebuild:` runs `VOICE_MODEL=none scripts/sync-voice-model.sh`
+  in the same chained entry as `--fetch-only` and the msys DLL `rm`.
+  `VOICE_MODEL` has no default; `none` means do not fetch (the anonymous pin
+  URL 404s while the repo is private) and fail if `model.ort` is already in
+  the tree. There is no local-path fallback. `postbuild` runs
+  `scripts/check-voice-model-in-apk.py` in the same mode so the free APK must
+  not contain `model.ort`. Once the repository (or the asset) is public, flip
+  both the prebuild and the postbuild to `VOICE_MODEL=required`. Both flavours
+  use the same file; this recipe is free only. Sidecars (`tokens.txt`,
+  `clusters.json`, `manifest.json`) and the 3.3 MB g2p_en weights are in the
+  source tree. The pin URL is
+  `https://github.com/aaronaba1221/ebook-app/releases/download/voice-run-5090/model.ort`
+  (see `docs/voice/RELEASE-ASSETS.md`).

@@ -141,11 +141,11 @@ jobs:
 
       # Fetches model.ort from the sha-pinned voice-run-5090 release. The repo is still
       # private, so the script uses GITHUB_TOKEN (contents: read, set at the workflow
-      # level) via the GitHub API. An anonymous fetch 404s and is still optional
-      # (VOICE_MODEL_REQUIRED is unset) so F-Droid is unchanged.
+      # level) via the GitHub API. VOICE_MODEL=required: a failed fetch fails the job.
       - name: Fetch candidate voice model
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VOICE_MODEL: required
         run: scripts/sync-voice-model.sh
 
       - name: Release builds (both flavours, R8 on, unsigned)
@@ -156,8 +156,13 @@ jobs:
           mkdir -p ci-out/apk
           cp app/build/outputs/apk/play/release/app-play-release-unsigned.apk app/build/outputs/apk/free/release/app-free-release-unsigned.apk ci-out/apk/
 
-      - name: Confirm candidate model.ort is in both unsigned release APKs
-        run: python3 scripts/check-voice-model-in-apk.py ci-out/apk/*.apk
+      - name: Confirm candidate model.ort is in the tree and both unsigned release APKs
+        env:
+          VOICE_MODEL: required
+        run: |
+          python3 scripts/check-voice-model-in-apk.py --self-test
+          python3 scripts/check-voice-model-in-apk.py --tree tts/src/main/assets/voice/candidate \
+            ci-out/apk/*.apk
 
 
       - name: UV-P01 - bundled theme packs in both unsigned release APKs are at most 2.20 MB SI

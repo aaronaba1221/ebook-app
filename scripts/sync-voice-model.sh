@@ -4,25 +4,22 @@
 # tts/src/main/assets/voice/candidate/. Does not commit the 64 MB file.
 #
 # Usage:
-#   scripts/sync-voice-model.sh [source-dir]
+#   VOICE_MODEL=required|none scripts/sync-voice-model.sh
 #
-# Source is the first that exists of:
-#   $1, $VOICE_MODEL_DIR, a well-known local path, then the pinned URL.
-#
-# If GH_TOKEN or GITHUB_TOKEN is set and the URL is a github.com release
-# asset, the file is fetched through the GitHub API
+# VOICE_MODEL has no default. The script exits 2 if it is unset or is not
+# exactly required or none. Local path arguments are not accepted; the only
+# sources are the pinned URL in scripts/voice-model-pin.env
+# (VOICE_MODEL_URL overrides) or, when GH_TOKEN or GITHUB_TOKEN is set and
+# the URL is a github.com release asset, the GitHub API
 # (/repos/{owner}/{repo}/releases/assets/{id}) with
-# Accept: application/octet-stream. Tokens are never printed. The anonymous
-# browser URL in scripts/voice-model-pin.env stays the default for F-Droid
-# once the repository is public.
+# Accept: application/octet-stream. Tokens are never printed.
 #
-# Exit 0: model installed and verified, already present, or optionally missing
-#         (VOICE_MODEL_REQUIRED is unset/0 and the URL 404s / is absent).
-# Exit 1: sha256 mismatch or a required fetch failed.
-# Exit 2: missing committed manifest/sidecars.
+# required: install and sha256-verify model.ort, or exit 1.
+# none: do not fetch; exit 1 if DEST/model.ort is already present.
 #
-# Set VOICE_MODEL_REQUIRED=1 to fail closed when the model cannot be fetched
-# (use this for F-Droid submission once anonymous fetches work).
+# Exit 0: required model installed and verified, or none and the file is absent.
+# Exit 1: sha256 mismatch, a required fetch failed, or none but the file is present.
+# Exit 2: missing committed manifest/sidecars, or VOICE_MODEL is unset/invalid.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEST=tts/src/main/assets/voice/candidate
@@ -48,6 +45,23 @@ FETCH_URL=${VOICE_MODEL_URL:-$pin_url}
 
 sha() { sha256sum "$1" | awk '{print $1}'; }
 
+
+if [ $# -gt 0 ]; then
+  echo "sync-voice-model: local source arguments are not accepted; sources are the pinned URL or authenticated API" >&2
+  exit 2
+fi
+case "${VOICE_MODEL:-}" in
+  required|none) ;;
+  "")
+    echo "sync-voice-model: set VOICE_MODEL=required or VOICE_MODEL=none (no default)" >&2
+    exit 2
+    ;;
+  *)
+    echo "sync-voice-model: VOICE_MODEL must be required or none, not '${VOICE_MODEL}'" >&2
+    exit 2
+    ;;
+esac
+
 # Always check the committed sidecars.
 got_tokens=$(sha "$DEST/tokens.txt")
 got_clusters=$(sha "$DEST/clusters.json")
@@ -58,31 +72,25 @@ if [ "$got_tokens" != "$want_tokens" ] || [ "$got_clusters" != "$want_clusters" 
   exit 1
 fi
 
-# Already installed and verified: nothing to do.
-if [ -f "$DEST/model.ort" ] && [ "$(sha "$DEST/model.ort")" = "$want_model" ]; then
-  echo "sync-voice-model: already present -> $DEST/model.ort"
-  exit 0
-fi
-
-SRC=${1:-${VOICE_MODEL_DIR:-}}
-if [ -z "$SRC" ]; then
-  for c in \
-    /workspace/voice-training/echo/piper-finetune/run-5090/release/sherpa \
-    "$HOME/voice-models/run-5090/sherpa"
-  do
-    if [ -f "$c/model.ort" ]; then SRC=$c; break; fi
-  done
-fi
-
-skip_optional() {
-  local reason=$1
-  if [ "${VOICE_MODEL_REQUIRED:-0}" = 1 ]; then
-    echo "sync-voice-model: required fetch failed ($reason)" >&2
+if [ "$VOICE_MODEL" = none ]; then
+  if [ -f "$DEST/model.ort" ]; then
+    echo "sync-voice-model: VOICE_MODEL=none but $DEST/model.ort is present; refusing to package a local copy" >&2
     exit 1
   fi
-  echo "sync-voice-model: $reason. Packaging without model.ort; the candidate engine will be unavailable."
+  echo "sync-voice-model: VOICE_MODEL=none; packaging without model.ort"
   exit 0
-}
+fi
+
+# required
+if [ -f "$DEST/model.ort" ]; then
+  got=$(sha "$DEST/model.ort")
+  if [ "$got" = "$want_model" ]; then
+    echo "sync-voice-model: already present -> $DEST/model.ort sha256 $got"
+    exit 0
+  fi
+  echo "sync-voice-model: existing $DEST/model.ort sha256 $got != $want_model; removing and refetching" >&2
+  rm -f "$DEST/model.ort"
+fi
 
 # Write curl headers to $1 (mode 0600). Accept value is $2.
 # Reads GH_TOKEN or GITHUB_TOKEN from the environment; never prints them.
@@ -202,34 +210,35 @@ PY
   return 1
 }
 
-if [ -z "${SRC:-}" ] || [ ! -f "${SRC:-}/model.ort" ]; then
-  if [ -z "${FETCH_URL:-}" ]; then
-    skip_optional "no local model.ort and no VOICE_MODEL_URL"
-  fi
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  release_parts=$(parse_github_release_url "$FETCH_URL" || true)
-  FETCH_HTTP_CODE=
-  if { [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; } && [ -n "$release_parts" ]; then
-    IFS=$'\t' read -r gh_owner gh_repo gh_tag gh_name <<<"$release_parts"
-    if fetch_github_release_asset "$tmp/model.ort" "$gh_owner" "$gh_repo" "$gh_tag" "$gh_name"; then
-      SRC=$tmp
-    else
-      err=$(redact_err "$tmp/curl.err" 2>/dev/null || true)
-      skip_optional "authenticated fetch of ${gh_name} from ${gh_owner}/${gh_repo} tag ${gh_tag} returned HTTP ${FETCH_HTTP_CODE:-000} ${err}"
-    fi
-  else
-    echo "sync-voice-model: fetching $FETCH_URL"
-    set +e
-    FETCH_HTTP_CODE=$(curl -sS -L --retry 2 --retry-delay 1 -o "$tmp/model.ort" -w '%{http_code}' "$FETCH_URL" 2>"$tmp/curl.err")
-    curl_rc=$?
-    set -e
-    if [ "$curl_rc" -ne 0 ] || [ "$FETCH_HTTP_CODE" != 200 ] || [ ! -s "$tmp/model.ort" ]; then
-      err=$(redact_err "$tmp/curl.err" 2>/dev/null || true)
-      skip_optional "fetch of pinned URL returned HTTP ${FETCH_HTTP_CODE:-000} (curl $curl_rc) ${err}"
-    fi
+if [ -z "${FETCH_URL:-}" ]; then
+  echo "sync-voice-model: VOICE_MODEL=required but no VOICE_MODEL_URL is pinned" >&2
+  exit 1
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+release_parts=$(parse_github_release_url "$FETCH_URL" || true)
+FETCH_HTTP_CODE=
+if { [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; } && [ -n "$release_parts" ]; then
+  IFS=$'\t' read -r gh_owner gh_repo gh_tag gh_name <<<"$release_parts"
+  if fetch_github_release_asset "$tmp/model.ort" "$gh_owner" "$gh_repo" "$gh_tag" "$gh_name"; then
     SRC=$tmp
+  else
+    err=$(redact_err "$tmp/curl.err" 2>/dev/null || true)
+    echo "sync-voice-model: required authenticated fetch of ${gh_name} from ${gh_owner}/${gh_repo} tag ${gh_tag} returned HTTP ${FETCH_HTTP_CODE:-000} ${err}" >&2
+    exit 1
   fi
+else
+  echo "sync-voice-model: fetching $FETCH_URL"
+  set +e
+  FETCH_HTTP_CODE=$(curl -sS -L --retry 2 --retry-delay 1 -o "$tmp/model.ort" -w '%{http_code}' "$FETCH_URL" 2>"$tmp/curl.err")
+  curl_rc=$?
+  set -e
+  if [ "$curl_rc" -ne 0 ] || [ "$FETCH_HTTP_CODE" != 200 ] || [ ! -s "$tmp/model.ort" ]; then
+    err=$(redact_err "$tmp/curl.err" 2>/dev/null || true)
+    echo "sync-voice-model: required fetch of pinned URL returned HTTP ${FETCH_HTTP_CODE:-000} (curl $curl_rc) ${err}" >&2
+    exit 1
+  fi
+  SRC=$tmp
 fi
 
 got=$(sha "$SRC/model.ort")
@@ -251,4 +260,4 @@ for f in tokens.txt clusters.json; do
     fi
   fi
 done
-echo "sync-voice-model: verified -> $DEST"
+echo "sync-voice-model: verified -> $DEST sha256 $got"
