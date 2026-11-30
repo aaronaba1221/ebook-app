@@ -87,7 +87,7 @@
         "apk_asset_dir": "assets/voice/candidate",
         "files": {
           "MODEL_CARD.md": {
-            "sha256": "6484a6d4038342b31c0c5d1feb3e8a9e62f203d18799e40f3407b6e40c1411eb"
+            "sha256": "097636b86419ba41d0923742e01a2de4bd5824fe3f06b57ed04afc9fc1f3ad85"
           },
           "README.md": {
             "sha256": "dce285d57ba2e6c02657d364ebaea5658c1f509c5dae54731619b780a59368f8"
