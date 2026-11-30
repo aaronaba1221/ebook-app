@@ -48,7 +48,7 @@
     "org.jetbrains:annotations": {"spdx": "Apache-2.0", "reason": "github.com/JetBrains/java-annotations LICENSE; POM sometimes resolved via parent"}
   },
   "voice_assets": {
-    "_comment": "Read by scripts/check-voice-licences.py (not by licence-report.py, which only sees Maven modules). forbidden_in_apk: espeak-ng RUNTIME/CODE and espeak-ng-data are third-party GPL material that the section 7 permission cannot cover; they fail in play, and in free unless a recorded exception names them (none today). recorded_exceptions: data files allowed by an explicit user decision; each needs the listed files next to it. Edit only with Jojo (and Gauge) sign-off.",
+    "_comment": "Read by scripts/check-voice-licences.py (not by licence-report.py, which only sees Maven modules). forbidden_in_apk: espeak-ng RUNTIME/CODE and espeak-ng-data are third-party GPL material that the section 7 permission cannot cover; they fail in play, and in free unless a recorded exception names them (none today). recorded_exceptions: data files allowed by an explicit user decision; each needs the listed files next to it. asset_allowlists: sha256-pinned allow-lists for assets/voice/candidate and assets/voice/g2p (Gauge r6b §12.4/§12.7 item 5, 2026-11-30). Unlisted files fail. optional=true files (the gitignored, fetched model.ort) may be absent; if present they must match sha256 and bytes. Edit only with Jojo (and Gauge) sign-off.",
     "forbidden_in_apk": {
       "path_regex": ["(^|/)espeak-ng-data(/|$)", "(^|/)lib[^/]*espeak[^/]*\\.so$", "(^|/)espeakbridge[^/]*$", "(^|/)[^/]*piper[_-]?phonemize[^/]*$", "(^|/)phondata$", "(^|/)phontab$"],
       "_native_symbols_note": "Function names, not the bare words espeak/piper_phonemize: sherpa-onnx 2.0.3 .so files contain deprecation text that mentions both (checked 2026-11-27).",
@@ -72,6 +72,69 @@
         "risk_accepted_by_user": "2026-11-27 (relayed by Jojo): \"I accept the risk, no lawyer review needed.\"",
         "counsel_review": "declined by the user, 2026-11-27",
         "oov_fallback": "g2p_en (Apache-2.0) in both flavours; user, 2026-11-27 (relayed by Jojo): \"Yes, use g2p_en for unknown words in both versions.\""
+      }
+    ],
+    "asset_allowlists": [
+      {
+        "id": "owner-voice-candidate",
+        "what": "Candidate owner-voice sidecars and the optional fetched 64 MiB model.ort (run-5090, Piper en_US-hifi_tts_92-medium base, CC BY 4.0)",
+        "license": "CC-BY-4.0 (base weights) + enrolling-user recording (docs/voice/CONSENT.md, 2026-11-30)",
+        "flavours": [
+          "play",
+          "free"
+        ],
+        "asset_dir": "tts/src/main/assets/voice/candidate",
+        "apk_asset_dir": "assets/voice/candidate",
+        "files": {
+          "MODEL_CARD.md": {
+            "sha256": "6484a6d4038342b31c0c5d1feb3e8a9e62f203d18799e40f3407b6e40c1411eb"
+          },
+          "README.md": {
+            "sha256": "dce285d57ba2e6c02657d364ebaea5658c1f509c5dae54731619b780a59368f8"
+          },
+          "clusters.json": {
+            "sha256": "6fd1326a497d482b4a6162b413c9008c53214cab6a36b5ea1ccc3c38b8a6ec94"
+          },
+          "manifest.json": {
+            "sha256": "d3b6d1918c1ea709f6678e500ed0f0c7638650d1cc5671639711abc70ebc04a3"
+          },
+          "tokens.txt": {
+            "sha256": "d9cda511aa50e7bdfb83258ff24c58df701ca1ad339db1e1ab0e614d52e26fec"
+          },
+          "model.ort": {
+            "sha256": "5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948",
+            "bytes": 64160824,
+            "optional": true,
+            "note": "gitignored; fetched by scripts/sync-voice-model.sh. Absence is ok; if present, sha256 and size must match."
+          }
+        },
+        "decision": "Gauge r6b (2026-11-30): add a sha256 allow-list for assets/voice/candidate and assets/voice/g2p. User approved shipping the candidate voice in public builds (relayed by Jojo, 2026-11-30 06:36 America/New_York).",
+        "reference": "tts/src/main/assets/voice/candidate/MODEL_CARD.md; docs/voice/CONSENT.md; scripts/voice-model-pin.env; qa/build-verification-2026-11-29.md section 12"
+      },
+      {
+        "id": "g2p-en-checkpoint",
+        "what": "g2p_en 2.1.0 official GRU checkpoint (checkpoint20.npz) plus the Apache-2.0 LICENSE and README shipped next to it",
+        "license": "Apache-2.0",
+        "flavours": [
+          "play",
+          "free"
+        ],
+        "asset_dir": "tts/src/main/assets/voice/g2p",
+        "apk_asset_dir": "assets/voice/g2p",
+        "files": {
+          "LICENSE": {
+            "sha256": "9a03cdf16f3efec0f1d8b34a08cf48f46d1f68031977db1f1ed97d13c70d2147"
+          },
+          "README.md": {
+            "sha256": "d99cb189c3568e8808a6a1a14e6b1e8f8631d44c513a10e38506959b158ccfb3"
+          },
+          "checkpoint20.npz": {
+            "sha256": "b8af35e4596d8dd5836dfd3fe9b2ba4f97b9c311efe8879544cbcfcbd566d8c6",
+            "bytes": 3342298
+          }
+        },
+        "decision": "User, 2026-11-27 (relayed by Jojo): \"Yes, use g2p_en for unknown words in both versions.\" Allow-list with shas added for Gauge r6b, 2026-11-30.",
+        "reference": "tts/src/main/assets/voice/g2p/LICENSE; PyPI g2p-en 2.1.0; qa/build-verification-2026-11-29.md section 12"
       }
     ]
   }
