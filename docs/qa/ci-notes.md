@@ -1,5 +1,16 @@
 # CI notes (Gauge, QA) — branches `qa/ci-baseline` (merged as af587cb), `qa/voice-licence-gate`
 
+**2026-11-30 update:** `aaronaba1221/ebook-app` and `aaronaba1221/ocr` are
+public (about 3:33 PM America/New_York). An anonymous recursive clone of
+ebook-app succeeds, and the `ocr` submodule (url `../ocr.git`) checks out
+publicly; Tesseract4Android is vendored in that tree, not a nested
+submodule. The `voice-run-5090` `model.ort` asset also fetches
+anonymously and matches the pin in `scripts/voice-model-pin.env`. The
+F-Droid recipe therefore uses `VOICE_MODEL=required` (see
+[FDROID_RECIPE.md](../FDROID_RECIPE.md)). CI, release and reproducible
+workflows still hard-require `secrets.OCR_READ_TOKEN` for
+`submodules: true` checkout; that requirement was left in place.
+
 **2026-11-29 update:** GitHub Actions checkouts that use `submodules: true` now take
 `token: ${{ secrets.OCR_READ_TOKEN }}` (a read-only fine-grained PAT with Contents: Read on
 `aaronaba1221/ebook-app` and `aaronaba1221/ocr`). The default `GITHUB_TOKEN` cannot read the
@@ -201,4 +212,5 @@ Builds:
 `sdkmanager`; platforms 37.x: AGP can also auto-install them (the buildserver grants Gradle write access to `platforms/`). The
 recipe (with `rm:`) was built locally with fdroidserver 2.4.6 on 2026-11-29 (not in the buildserver VM; `sudo:` not exercised); run it in the buildserver image before submitting.
 `submodules: true` means fdroidserver clones `ocr` via `../ocr.git` itself; it has no access to
-`OCR_READ_TOKEN`. The `ocr` repo must be public at F-Droid submission time (see section 3a).
+`OCR_READ_TOKEN`. `aaronaba1221/ocr` is public as of 2026-11-30, so that
+anonymous clone works (see section 3a).

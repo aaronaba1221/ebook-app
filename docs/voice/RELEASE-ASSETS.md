@@ -1,9 +1,13 @@
-# Prepared GitHub Release for `model.ort` (do not run yet)
+# GitHub Release for `model.ort` (published)
 
-Aaron must separately approve creating this public GitHub Release. Do **not**
-run the commands below until he does. The ebook-app repository is still
-private; the URL is only world-readable once the repo (or a public mirror)
-is public.
+The `voice-run-5090` GitHub Release already exists on
+`aaronaba1221/ebook-app`. As of 2026-11-30, 3:33 PM America/New_York the
+repository is public, and an anonymous download of `model.ort` returns
+HTTP 200, 64,160,824 bytes, sha256
+`5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948`.
+Do **not** create another release unless Aaron asks. The staging and
+`gh release create` commands below are the historical record of how this
+asset was published.
 
 - Tag: `voice-run-5090` (not a `v*.*.*` app tag, so it will not start
   `.github/workflows/release.yml`)
@@ -57,6 +61,7 @@ curl -fsSL -o /tmp/model.ort \
 echo "5f4a5825087ca17dd2277c7be01ee78fa14d4da10f68300f56505da0efb88948  /tmp/model.ort" | sha256sum -c
 ```
 
-Then F-Droid submission can change the prebuild fetch from
-`VOICE_MODEL=none` to `VOICE_MODEL=required` so a missing model fails the
-build. There is no default; the recipe must set one or the other.
+The F-Droid recipe now sets `VOICE_MODEL=required` in prebuild and
+postbuild so a missing or mismatched model fails the build. There is no
+default; the recipe must set `required` or `none`. See
+[FDROID_RECIPE.md](../FDROID_RECIPE.md).

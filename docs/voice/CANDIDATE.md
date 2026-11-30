@@ -37,15 +37,16 @@ the same way:
    `GH_TOKEN` / `GITHUB_TOKEN`, the GitHub API. There is no local-path
    fallback.
 2. The URL is a GitHub Release asset on tag `voice-run-5090` (see
-   [RELEASE-ASSETS.md](RELEASE-ASSETS.md)). The repository is still private, so
-   an anonymous fetch 404s. When `GH_TOKEN` or `GITHUB_TOKEN` is set, the
-   script downloads through the GitHub API instead. CI passes `GITHUB_TOKEN`
-   (`contents: read`).
+   [RELEASE-ASSETS.md](RELEASE-ASSETS.md)). As of 2026-11-30 the repository
+   is public, so an anonymous fetch of that URL succeeds (64,160,824 B,
+   sha256 `5f4a5825…88948`). When `GH_TOKEN` or `GITHUB_TOKEN` is set, the
+   script still prefers the GitHub API. CI passes `GITHUB_TOKEN`
+   (`contents: read`). The F-Droid buildserver has no token and uses the
+   anonymous URL.
 3. `VOICE_MODEL=required` fails the build if the model cannot be fetched or
    the sha256 does not match. `VOICE_MODEL=none` does not fetch and fails if
-   `model.ort` is already in the tree. CI, release and reproducible set
-   `required`. The F-Droid recipe sets `none` until the repository is public
-   (see [FDROID_RECIPE.md](../FDROID_RECIPE.md)).
+   `model.ort` is already in the tree. CI, release, reproducible, and the
+   F-Droid recipe all set `required` (see [FDROID_RECIPE.md](../FDROID_RECIPE.md)).
    After the fetch (or the decision not to fetch),
    `scripts/check-voice-model-in-apk.py` checks the tree and each APK against
    the declared mode: `required` means the pinned `model.ort` is present,
@@ -56,13 +57,12 @@ the same way:
 5. When the file is present, AGP packages it in both flavours' APKs
    (`androidResources.noCompress` includes `ort` and `npz`).
 
-Pinned URL (once the release exists):
+Pinned URL:
 
 `https://github.com/aaronaba1221/ebook-app/releases/download/voice-run-5090/model.ort`
 
-The ebook-app repository is still private, so that URL is not world-readable
-until the repo (or a public mirror) is public. F-Droid needs a public source
-at submission time.
+The ebook-app and ocr repositories, and this release asset, are public as of
+2026-11-30, 3:33 PM America/New_York.
 
 ## Runtime config
 
