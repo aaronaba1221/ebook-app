@@ -12,8 +12,9 @@ Usage:
   ./gradlew -q :app:dependencies --configuration freeReleaseRuntimeClasspath > build/deps-free.txt
   scripts/licence-report.py --variant free --deps build/deps-free.txt --out build/licence-free.tsv
 Exit codes: 0 ok, 1 policy failure, 2 usage/input error.
-Native code (Tesseract, Leptonica, libpng, sherpa-onnx, ONNX Runtime source builds) is NOT in the Maven graph;
-it is covered by NOTICE and the licence audit in qa/play-release-checklist.md section 7 (outside this repo).
+Native code that is not in the Maven graph is appended from scripts/native-licences.json
+(sherpa-onnx static-link deps, Eigen, nlohmann/json). Tesseract/Leptonica/libpng/libjpeg remain
+covered by NOTICE, packaged licence assets, and check-l-g01.py (they are not Maven modules).
 """
 import argparse, json, os, re, sys, xml.etree.ElementTree as ET
 from pathlib import Path
@@ -77,6 +78,20 @@ def to_spdx(name, url, aliases):
             return s
     return f"UNKNOWN({name or url or 'empty'})"
 
+def native_rows():
+    path = Path(__file__).with_name("native-licences.json")
+    data = json.loads(path.read_text())
+    rows = []
+    for c in data["components"]:
+        rows.append((
+            f"native:{c['id']}",
+            str(c.get("version") or ""),
+            c["spdx"],
+            "ok",
+            "native-licences.json / NOTICE",
+        ))
+    return rows
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--variant", required=True, choices=["free", "play"])
@@ -123,6 +138,7 @@ def main():
             fails.append(f"{ga}:{v}  {verdict}  {' OR '.join(spdx)}")
         elif verdict == "REVIEW":
             reviews.append(f"{ga}:{v}  REVIEW  {' OR '.join(spdx)}")
+    rows.extend(native_rows())
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         with open(a.out, "w") as f:

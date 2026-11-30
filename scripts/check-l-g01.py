@@ -6,9 +6,13 @@
    to the repository file named in scripts/l-g01-map.json, and the APK has no extra
    licence assets.
 2. Optional: every module in a licence-report TSV is covered by a notices-screen
-   entry in that map, and every maven notice for the variant has at least one module
-   (a report entry the screen omits, or a screen maven entry missing from the report,
-   fails).
+   entry in that map, and every maven or native notice for the variant has at least one
+   module (a report entry the screen omits, or a screen maven/native entry missing
+   from the report, fails). native:<id> rows match notices with kind=native and
+   native_id=<id>.
+3. NOTICE (repository) must not contain TODO, and must contain the required
+   substrings from scripts/native-licences.json (kissfft, utf8proc, nlohmann/json,
+   Eigen, Kaldi legal notices).
 
 Usage:
   python3 scripts/check-l-g01.py --self-test
@@ -63,6 +67,27 @@ def check_apk(apk: Path, repo: Path, assets: dict[str, str]) -> list[str]:
     return fails
 
 
+
+NATIVE_LICENCES = "native-licences.json"
+
+
+def check_notice_native(notice: Path, native_path: Path) -> list[str]:
+    fails = []
+    if not notice.is_file():
+        return [f"{notice}: NOTICE file missing"]
+    body = notice.read_text()
+    if "TODO" in body:
+        fails.append(f"{notice}: still contains TODO")
+    data = json.loads(native_path.read_text())
+    for c in data["components"]:
+        for needle in c.get("notice_must_contain") or []:
+            if needle not in body:
+                fails.append(f"{notice}: missing {c['id']!r} text: {needle!r}")
+            else:
+                print(f"{notice}: found {c['id']!r} text ({needle[:48]}…)")
+    return fails
+
+
 def group_matches(group: str, prefix: str) -> bool:
     return group == prefix or group.startswith(prefix + ".")
 
@@ -108,8 +133,21 @@ def check_report(tsv: Path, notices: list[dict], variant: str) -> list[str]:
             continue
         modules.append(module)
     applicable = applicable_notices(notices, variant)
-    hits: dict[str, int] = {n["component"]: 0 for n in applicable if n.get("kind") == "maven"}
+    hits: dict[str, int] = {
+        n["component"]: 0
+        for n in applicable
+        if n.get("kind") in ("maven", "native")
+    }
+    native_by_id = {n["native_id"]: n for n in applicable if n.get("kind") == "native" and n.get("native_id")}
     for module in modules:
+        if module.startswith("native:"):
+            nid = module.split(":", 1)[1]
+            notice = native_by_id.get(nid)
+            if notice is None:
+                fails.append(f"{tsv}: {module} has no notices-screen entry")
+            else:
+                hits[notice["component"]] = hits.get(notice["component"], 0) + 1
+            continue
         group = module.split(":", 1)[0]
         notice = longest_maven_match(group, applicable)
         if notice is None:
@@ -135,6 +173,7 @@ def self_test() -> int:
             {"component": "AndroidX family", "kind": "maven", "groups": ["androidx", "org.jetbrains"]},
             {"component": "Native lib", "kind": "non_maven"},
             {"component": "Play SDK", "kind": "maven", "variant": "play", "groups": ["com.google.mlkit"]},
+            {"component": "kissfft", "kind": "native", "native_id": "kissfft"},
         ],
     }
     # good APK
@@ -162,6 +201,7 @@ def self_test() -> int:
         "androidx.core:core\t1\tApache-2.0\tok\tx\n"
         "org.jetbrains.kotlin:kotlin-stdlib\t1\tApache-2.0\tok\tx\n"
         "com.google.mlkit:text-recognition\t1\tProprietary\tok-play-s7\tx\n"
+        "native:kissfft\tfebd4cae\tBSD-3-Clause\tok\tNOTICE\n"
     )
     fails = check_report(tsv, mapping["notices"], "play")
     if fails:
@@ -182,10 +222,21 @@ def self_test() -> int:
     tsv_free.write_text(
         "module\tversion\tspdx\tverdict\tsource\n"
         "androidx.core:core\t1\tApache-2.0\tok\tx\n"
+        "native:kissfft\tfebd4cae\tBSD-3-Clause\tok\tNOTICE\n"
     )
     fails = check_report(tsv_free, mapping["notices"], "free")
     if fails:
         print("FAIL self-test: free report should ignore play-only notice:", fails); return 1
+    # native row without a map entry fails
+    tsv_nat_bad = repo / "licence-native-bad.tsv"
+    tsv_nat_bad.write_text(
+        "module\tversion\tspdx\tverdict\tsource\n"
+        "androidx.core:core\t1\tApache-2.0\tok\tx\n"
+        "native:missing-lib\t1\tMIT\tok\tNOTICE\n"
+    )
+    fails = check_report(tsv_nat_bad, mapping["notices"], "free")
+    if not any("native:missing-lib" in f for f in fails):
+        print("FAIL self-test: unmapped native module not reported:", fails); return 1
     print("check-l-g01 self-test: ok")
     return 0
 
@@ -201,17 +252,23 @@ def main() -> int:
     args = ap.parse_args()
     if args.self_test:
         return self_test()
-    if not args.apk and not args.report:
-        print(__doc__); return 2
     map_path = args.map or Path(__file__).with_name(MAP_NAME)
     data = load_map(map_path)
     repo = args.repo.resolve()
     fails: list[str] = []
+    if not args.apk and not args.report and not (repo / "NOTICE").is_file():
+        print(__doc__); return 2
+    if not args.apk and not args.report:
+        # NOTICE-only check (native licence texts).
+        pass
     for apk in args.apk:
         if not apk.is_file():
             fails.append(f"{apk}: file not found")
             continue
         fails.extend(check_apk(apk, repo, data["assets"]))
+    native_path = Path(__file__).with_name(NATIVE_LICENCES)
+    if native_path.is_file():
+        fails.extend(check_notice_native(repo / "NOTICE", native_path))
     if args.report:
         if not args.variant:
             print("check-l-g01: --report requires --variant"); return 2

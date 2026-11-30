@@ -66,6 +66,31 @@
       "kind": "non_maven"
     },
     {
+      "component": "kissfft (kissfft-float, statically linked into libsherpa-onnx-jni.so)",
+      "kind": "native",
+      "native_id": "kissfft"
+    },
+    {
+      "component": "utf8proc 2.12.0 (statically linked into libsherpa-onnx-jni.so)",
+      "kind": "native",
+      "native_id": "utf8proc"
+    },
+    {
+      "component": "nlohmann/json 3.12.0 (header-only, used by sherpa-onnx)",
+      "kind": "native",
+      "native_id": "nlohmann-json"
+    },
+    {
+      "component": "Eigen 5.0.1 (header-only, MPL-2.0)",
+      "kind": "native",
+      "native_id": "eigen"
+    },
+    {
+      "component": "Kaldi-derived libraries (legal notices)",
+      "kind": "native",
+      "native_id": "kaldi-notices"
+    },
+    {
       "component": "g2p_en (out-of-vocabulary pronunciation model)",
       "kind": "non_maven"
     },

@@ -1,0 +1,59 @@
+{
+  "_comment": "Native components statically linked into libsherpa-onnx-jni.so (and Eigen/json headers). licence-report.py appends these as native:<id> rows; check-l-g01.py requires each id to have a notices-screen map entry and the listed substrings in NOTICE. Texts are reproduced in NOTICE.",
+  "components": [
+    {
+      "id": "kissfft",
+      "component": "kissfft (kissfft-float, statically linked into libsherpa-onnx-jni.so)",
+      "version": "febd4caeed32e33ad8b2e0bb5ea77542c40f18ec",
+      "spdx": "BSD-3-Clause",
+      "notice_must_contain": [
+        "Copyright (c) 2003-2010 Mark Borgerding",
+        "SPDX-License-Identifier: BSD-3-Clause",
+        "Redistributions in binary form must reproduce the above copyright notice"
+      ]
+    },
+    {
+      "id": "utf8proc",
+      "component": "utf8proc 2.12.0 (statically linked into libsherpa-onnx-jni.so)",
+      "version": "2.12.0",
+      "spdx": "MIT AND Unicode-DFS-2015",
+      "notice_must_contain": [
+        "Copyright (c) 2014-2021 by Steven G. Johnson",
+        "Copyright (c) 2009, 2013 Public Software Group e. V., Berlin, Germany",
+        "Copyright (c) 1991-2007 Unicode, Inc."
+      ]
+    },
+    {
+      "id": "nlohmann-json",
+      "component": "nlohmann/json 3.12.0 (header-only, used by sherpa-onnx)",
+      "version": "3.12.0",
+      "spdx": "MIT",
+      "notice_must_contain": [
+        "Copyright (c) 2013-2025 Niels Lohmann",
+        "MIT License"
+      ]
+    },
+    {
+      "id": "eigen",
+      "component": "Eigen 5.0.1 (header-only, MPL-2.0)",
+      "version": "5.0.1",
+      "spdx": "MPL-2.0",
+      "notice_must_contain": [
+        "Eigen is primarily MPL2 licensed",
+        "MPL-2.0 source availability"
+      ]
+    },
+    {
+      "id": "kaldi-notices",
+      "component": "Kaldi-derived libraries (legal notices)",
+      "version": "kaldi-native-fbank 1.23.1, kaldi-decoder 0.4.0, kaldi-native-io 1.23.2, kaldi-hmm-gmm 1.2.1, kaldifst 1.9.0, openfst 1.8.5, simple-sentencepiece 0.7",
+      "spdx": "Apache-2.0",
+      "notice_must_contain": [
+        "Legal Notices",
+        "this is not from the Apache License",
+        "authors (or their employers, if noted in individual files) own their",
+        "kaldi-native-fbank 1.23.1"
+      ]
+    }
+  ]
+}
