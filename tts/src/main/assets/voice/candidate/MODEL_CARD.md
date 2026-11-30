@@ -11,10 +11,10 @@ This card is provenance and attribution only. It is not a quality certification.
 
 ## Dataset (fine-tune)
 
-Recordings of the user's own voice, enrolled in this app. The in-app consent
-record (timestamp, app version, script hash) is unchanged from the existing
-enrollment path. The model is bound to the enrolling user and is not a
-shareable system voice until the user decides otherwise
+Recordings of the user's own voice. Aaron Armstrong consented on 2026-11-30
+to distribute this candidate voice in the public Play and F-Droid apps
+(see `docs/voice/CONSENT.md`). The model is bound to the enrolling user and
+is not a shareable system voice until he decides otherwise
 (`ClonedVoiceTtsService` stays `android:enabled="false"`).
 
 ## Training
