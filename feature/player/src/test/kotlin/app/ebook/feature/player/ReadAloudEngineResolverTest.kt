@@ -58,6 +58,24 @@ class ReadAloudEngineResolverTest {
         selection.engine.close()
     }
 
+
+    @Test fun ownerInitExceptionFallsBackToSystemTts() = runTest {
+        val system = FakeEngine("system", available = true)
+        val failures = mutableListOf<Throwable>()
+        val boom = IllegalStateException("corrupt sidecar")
+        val selection = ReadAloudEngineResolver.resolve(
+            useBundledVoice = true,
+            ownerFactory = { throw boom },
+            systemFactory = { system },
+            onOwnerInitFailed = { failures.add(it) },
+        )
+        assertEquals("system", selection.engine.id)
+        assertFalse(selection.ownerVoiceAvailable)
+        assertEquals(1, failures.size)
+        assertEquals(boom, failures.single())
+        assertEquals(system, selection.engine)
+    }
+
     private class FakeEngine(
         override val id: String,
         private val available: Boolean,

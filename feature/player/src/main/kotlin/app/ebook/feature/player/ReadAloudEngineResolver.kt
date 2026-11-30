@@ -20,6 +20,11 @@ data class ReadAloudEngineSelection(
  * Kokoro stub is not on this path (it is never available). System TTS is
  * constructed only when the owner voice is not used, so a working owner voice
  * does not also start the device engine.
+ *
+ * [TimedSpeechEngine] calls [ownerFactory] in its constructor. A corrupt
+ * sidecar or other init failure must not escape: it is reported to
+ * [onOwnerInitFailed], the owner voice is marked unavailable, and the
+ * caller gets system TTS.
  */
 internal object ReadAloudEngineResolver {
 
@@ -27,14 +32,22 @@ internal object ReadAloudEngineResolver {
         useBundledVoice: Boolean,
         ownerFactory: () -> SpeechEngine,
         systemFactory: () -> SpeechEngine,
+        onOwnerInitFailed: (Throwable) -> Unit = {},
     ): ReadAloudEngineSelection {
         if (useBundledVoice) {
-            val owner = TimedSpeechEngine(factory = ownerFactory)
-            val picked = SpeechEngineRegistry(listOf(owner)).pick()
-            if (picked === owner) {
-                return ReadAloudEngineSelection(engine = owner, ownerVoiceAvailable = true)
+            val owner = try {
+                TimedSpeechEngine(factory = ownerFactory)
+            } catch (t: Throwable) {
+                onOwnerInitFailed(t)
+                null
             }
-            owner.close()
+            if (owner != null) {
+                val picked = SpeechEngineRegistry(listOf(owner)).pick()
+                if (picked === owner) {
+                    return ReadAloudEngineSelection(engine = owner, ownerVoiceAvailable = true)
+                }
+                owner.close()
+            }
         }
         return ReadAloudEngineSelection(engine = systemFactory(), ownerVoiceAvailable = false)
     }

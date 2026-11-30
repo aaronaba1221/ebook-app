@@ -3,6 +3,7 @@
 package app.ebook.feature.player
 
 import android.media.AudioManager
+import android.util.Log
 import android.os.HandlerThread
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -129,10 +130,14 @@ class ReadAloudPlaybackService : MediaSessionService() {
             useBundledVoice = state.useBundled,
             ownerFactory = { OwnerVoiceEngine.fromContext(applicationContext, copyModel = state.copyModel) },
             systemFactory = { SystemTtsEngine(applicationContext) },
+            onOwnerInitFailed = { error ->
+                Log.w(TAG, "Owner voice init failed; falling back to system TTS", error)
+            },
         ).engine
     }
 
     companion object {
+        private const val TAG = "ReadAloudPlayback"
         const val SESSION_ID = "read-aloud"
     }
 }
