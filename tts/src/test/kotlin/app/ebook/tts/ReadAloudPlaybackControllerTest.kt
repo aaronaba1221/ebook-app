@@ -68,8 +68,25 @@ class ReadAloudPlaybackControllerTest {
             loaded = samples.copyOf(); loadStartFrame = startFrame; playheadFrame = startFrame
         }
         override fun play() { isPlaying = true }
-        override fun pause() { isPlaying = false }
-        override fun flush() { loaded = ShortArray(0); loadStartFrame = 0; playheadFrame = 0; isPlaying = false }
+        var pauseCalls = 0
+            private set
+        var flushCalls = 0
+            private set
+        override fun append(samples: ShortArray) {
+            if (samples.isEmpty()) return
+            val grown = ShortArray(loaded.size + samples.size)
+            loaded.copyInto(grown)
+            samples.copyInto(grown, loaded.size)
+            loaded = grown
+        }
+        override fun pause() { pauseCalls++; isPlaying = false }
+        override fun flush() {
+            flushCalls++
+            loaded = ShortArray(0)
+            loadStartFrame = 0
+            playheadFrame = 0
+            isPlaying = false
+        }
         override fun seekToFrame(frame: Long) { playheadFrame = frame }
         override fun setListener(listener: PcmSink.Listener?) { this.listener = listener }
         override fun close() { flush(); listener = null }
@@ -237,6 +254,83 @@ class ReadAloudPlaybackControllerTest {
                 emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(0), 22_050))
                 emit(SpeechEvent.Done(request.utteranceId))
             }
+        }
+    }
+
+    @Test fun firstClausePlaysBeforeTheRestAndAppendDoesNotFlush() = runTest {
+        val releaseSecond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val pcm = mapOf("a" to ShortArray(10), "b" to ShortArray(20), "c" to ShortArray(30))
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                if (request.utteranceId == "a") {
+                    emit(SpeechEvent.WordRange(request.utteranceId, TextRange(0, 3), 0L))
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(10) { 1 }, 22_050))
+                    releaseSecond.await()
+                    emit(SpeechEvent.WordRange(request.utteranceId, TextRange(4, 7), 10L))
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(6) { 2 }, 22_050))
+                } else {
+                    emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(0), 22_050))
+                }
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val sink = FakeSink()
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session())
+            runCurrent()
+            assertEquals(10, sink.loaded.size)
+            assertEquals(0, player.currentSentenceIndex.value)
+            assertTrue(player.play())
+            runCurrent()
+            assertTrue(player.isPlaying.value)
+            val flushAfterPlay = sink.flushCalls
+            val pauseAfterPlay = sink.pauseCalls
+            sink.advanceTo(10)
+            runCurrent()
+            assertEquals(0, player.currentSentenceIndex.value)
+            releaseSecond.complete(Unit)
+            runCurrent()
+            assertEquals(16, sink.loaded.size)
+            assertEquals(flushAfterPlay, sink.flushCalls)
+            assertEquals(pauseAfterPlay, sink.pauseCalls)
+            assertEquals(0, player.currentSentenceIndex.value)
+            val firstWord = player.snapshot()?.timing?.words?.firstOrNull()
+            assertEquals(0L, firstWord?.startFrame)
+            assertEquals(10L, player.snapshot()?.timing?.words?.getOrNull(1)?.startFrame)
+            sink.advanceTo(16)
+            runCurrent()
+            assertEquals(1, player.currentSentenceIndex.value)
+        }
+    }
+
+    @Test fun seekPastKnownAudioWaitsUntilThatClauseExists() = runTest {
+        val releaseSecond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                emit(SpeechEvent.Audio(request.utteranceId, ShortArray(10) { 1 }, 22_050))
+                if (request.utteranceId == "a") {
+                    releaseSecond.await()
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(40) { 2 }, 22_050))
+                }
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val sink = FakeSink()
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session())
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            player.seekToFrame(30)
+            assertEquals(0L, sink.loadStartFrame)
+            assertEquals(10, sink.loaded.size)
+            assertTrue(player.isPlaying.value)
+            releaseSecond.complete(Unit)
+            runCurrent()
+            assertEquals(30L, sink.loadStartFrame)
+            assertEquals(20, sink.loaded.size)
         }
     }
 

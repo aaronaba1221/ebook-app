@@ -7,11 +7,11 @@ import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
 import app.ebook.tts.playback.BoundedNativeDispatcher
 import app.ebook.tts.playback.NativeCallOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -26,10 +26,16 @@ import kotlin.time.Duration
  *
  * [factory] must return a new engine instance each time; it is called on the caller's thread.
  *
- * The worker Callable is a blocking collect (no `runBlocking` on the JNI thread). A
- * same-thread [Dispatchers.Unconfined] collector is used so a synchronous `speak()` Flow
- * runs on the worker; the dispatcher's wall-clock [java.util.concurrent.Future.get] is still
- * the timeout.
+ * Each [ClauseNativeRunner.call] from the inner engine is one [dispatcher] run with
+ * [timeout] (default 15 s). Events already produced are forwarded as that call returns,
+ * so a later clause does not hold the earlier clause's audio inside the timeout.
+ * The timeout is not a single budget for every clause in the request. On timeout the
+ * utterance is [SpeechEvent.Failed], the hung worker is abandoned, and [recreateInner]
+ * replaces the engine. [isAvailable] is still one run with the same timeout.
+ *
+ * The worker Callable does not use `runBlocking`. [isAvailable] uses a same-thread
+ * [Dispatchers.Unconfined] collector; the dispatcher's wall-clock
+ * [java.util.concurrent.Future.get] is the timeout, not `withTimeout`.
  *
  * If this instance [ownsDispatcher] (the no-dispatcher constructor), [close] shuts that
  * dispatcher down. An injected dispatcher is left open for the caller to close.
@@ -75,25 +81,31 @@ class TimedSpeechEngine private constructor(
     }
 
     override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
-        val outcome = dispatcher.run(timeout) { speakOnWorker(request) }
-        when (outcome) {
-            is NativeCallOutcome.Ok -> {
-                for (event in outcome.value) emit(event)
+        val engine = inner
+        val scoped = engine as? ClauseNativeCalls
+        val runner = object : ClauseNativeRunner {
+            override suspend fun <T> call(block: () -> T): T {
+                return when (val outcome = dispatcher.run(timeout) { block() }) {
+                    is NativeCallOutcome.Ok -> outcome.value
+                    is NativeCallOutcome.TimedOut -> throw NativeSynthesisException.TimedOut(timeout)
+                    is NativeCallOutcome.Failed -> throw NativeSynthesisException.CallFailed(outcome.cause)
+                }
             }
-            is NativeCallOutcome.TimedOut -> {
-                recreateInner()
-                emit(
-                    SpeechEvent.Failed(
-                        request.utteranceId,
-                        "native synthesis timed out after $timeout",
-                    ),
-                )
-            }
-            is NativeCallOutcome.Failed -> {
-                recreateInner()
-                val reason = outcome.cause.message ?: outcome.cause::class.simpleName ?: "native synthesis failed"
-                emit(SpeechEvent.Failed(request.utteranceId, reason))
-            }
+        }
+        scoped?.bindNativeCalls(runner)
+        try {
+            engine.speak(request).collect { emit(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: NativeSynthesisException) {
+            recreateInner()
+            emit(SpeechEvent.Failed(request.utteranceId, e.reason))
+        } catch (t: Throwable) {
+            recreateInner()
+            val reason = t.message ?: t::class.simpleName ?: "native synthesis failed"
+            emit(SpeechEvent.Failed(request.utteranceId, reason))
+        } finally {
+            scoped?.bindNativeCalls(ClauseNativeRunner.Inline)
         }
     }
 
@@ -129,14 +141,10 @@ class TimedSpeechEngine private constructor(
     }
 
     /**
-     * Collect [SpeechEngine.speak] on the current (JNI worker) thread without [kotlinx.coroutines.runBlocking].
-     * A synchronous Flow completes inside [launch] before this returns; a Flow that suspends is
-     * waited out via [CompletableFuture.get], still on the worker, until the dispatcher times out.
+     * Runs [isAvailable] on the current (JNI worker) thread without [kotlinx.coroutines.runBlocking].
+     * A synchronous body completes inside [launch] before this returns; a body that suspends is
+     * waited out via [CompletableFuture.get], still on the worker.
      */
-    private fun speakOnWorker(request: SpeechRequest): List<SpeechEvent> {
-        return awaitOnWorker { inner.speak(request).toList() }
-    }
-
     private fun availableOnWorker(): Boolean {
         return awaitOnWorker { inner.isAvailable() }
     }
@@ -156,4 +164,18 @@ class TimedSpeechEngine private constructor(
             throw (e.cause ?: e)
         }
     }
+}
+
+private sealed class NativeSynthesisException(message: String, cause: Throwable?) : RuntimeException(message, cause) {
+    class TimedOut(timeout: Duration) : NativeSynthesisException(
+        "native synthesis timed out after $timeout",
+        null,
+    )
+
+    class CallFailed(cause: Throwable) : NativeSynthesisException(
+        cause.message ?: cause::class.simpleName ?: "native synthesis failed",
+        cause,
+    )
+
+    val reason: String get() = message ?: "native synthesis failed"
 }

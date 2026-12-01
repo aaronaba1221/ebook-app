@@ -14,6 +14,8 @@ import app.ebook.tts.playback.PcmSink
  *
  * Playhead is [AudioTrack.getPlaybackHeadPosition] plus the start frame of the current buffer.
  * Mid-sentence seek reloads the remaining samples from the retained copy.
+ * [append] writes the next clause while this one plays: it does not pause, flush,
+ * or replace the buffer. [load] remains the path that does.
  */
 class AudioTrackPcmSink(
     private val audioManager: AudioManager,
@@ -56,6 +58,24 @@ class AudioTrackPcmSink(
             var offset = 0
             while (offset < loaded.size) {
                 val written = t.write(loaded, offset, loaded.size - offset, AudioTrack.WRITE_BLOCKING)
+                if (written <= 0) break
+                offset += written
+            }
+        }
+    }
+
+    override fun append(samples: ShortArray) {
+        if (samples.isEmpty()) return
+        synchronized(lock) {
+            if (track == null) track = buildTrack(sampleRateHz)
+            val t = track ?: return
+            val grown = ShortArray(loaded.size + samples.size)
+            loaded.copyInto(grown)
+            samples.copyInto(grown, loaded.size)
+            loaded = grown
+            var offset = 0
+            while (offset < samples.size) {
+                val written = t.write(samples, offset, samples.size - offset, AudioTrack.WRITE_BLOCKING)
                 if (written <= 0) break
                 offset += written
             }

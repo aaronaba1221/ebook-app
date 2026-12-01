@@ -39,8 +39,12 @@ enum class ReadAloudPauseReason {
  * policy, and becoming-noisy pause. A [PcmSink] is the only audio output (AudioTrack in the
  * service, a fake in unit tests). No Android or Media3 types, so this is JVM-testable.
  *
- * [LookaheadSynthesisQueue] delivers a complete sentence of PCM at a time; the sink is then fed
- * that buffer. Mid-sentence seek reloads the retained buffer from the requested frame.
+ * [LookaheadSynthesisQueue] delivers each clause as [SynthesisQueueEvent.Chunk] and the
+ * finished sentence as [SynthesisQueueEvent.Ready]. The first clause of the current
+ * sentence starts the sink. Later clauses of that sentence are appended. Sentence
+ * index stays the seek and highlight unit. The playhead reaching the end of audio
+ * written so far does not skip to the next sentence until that sentence's speak has
+ * finished. Mid-sentence seek stays inside audio already produced.
  */
 class ReadAloudPlaybackController(
     private val engine: SpeechEngine,
@@ -60,6 +64,8 @@ class ReadAloudPlaybackController(
 
     // [snapshot] reads this map, so it must exist before the clock's immediate first sample.
     private val prepared = ConcurrentHashMap<Int, SynthesizedSentence>()
+    private val sentenceFinished = ConcurrentHashMap.newKeySet<Int>()
+    private var pendingSeekFrame: Long? = null
 
     // After the StateFlows and [prepared]: the clock samples immediately and calls [snapshot].
     private val clock = PollingWordHighlightClock(this, scope)
@@ -92,8 +98,9 @@ class ReadAloudPlaybackController(
 
     init {
         sink.setListener { _, _, ended ->
-            if (ended && playWhenReady) {
-                skipToSentence(_currentSentenceIndex.value + 1, fromPlayheadEnd = true)
+            val index = _currentSentenceIndex.value
+            if (ended && playWhenReady && sentenceFinished.contains(index)) {
+                skipToSentence(index + 1, fromPlayheadEnd = true)
             } else if (playWhenReady) {
                 clock.refresh()
             }
@@ -103,6 +110,8 @@ class ReadAloudPlaybackController(
     fun load(session: ReadAloudSession) {
         queue.cancelFrom(Int.MIN_VALUE)
         prepared.clear()
+        sentenceFinished.clear()
+        pendingSeekFrame = null
         sink.flush()
         this.session = session
         playWhenReady = false
@@ -178,6 +187,7 @@ class ReadAloudPlaybackController(
             return
         }
         _isEnded.value = false
+        pendingSeekFrame = null
         val clamped = index.coerceAtLeast(min)
         if (!fromPlayheadEnd && clamped == _currentSentenceIndex.value && prepared[clamped] != null) {
             return
@@ -204,7 +214,14 @@ class ReadAloudPlaybackController(
 
     fun seekToFrame(frame: Long) {
         val item = prepared[_currentSentenceIndex.value] ?: return
-        val clamped = frame.coerceIn(0L, item.pcm.size.toLong())
+        val known = item.pcm.size.toLong()
+        if (frame > known) {
+            // The clause that contains this frame has not been generated yet.
+            pendingSeekFrame = frame
+            return
+        }
+        pendingSeekFrame = null
+        val clamped = frame.coerceIn(0L, known)
         loadIntoSink(item, startFrame = clamped)
         if (playWhenReady) {
             sink.play()
@@ -283,6 +300,41 @@ class ReadAloudPlaybackController(
         session = null
     }
 
+    /**
+     * First clause of the current sentence starts playback. Later clauses append.
+     * A sentence that is not current is only retained for seek and for when we
+     * land on it.
+     */
+    private fun acceptSentenceAudio(item: SynthesizedSentence, complete: Boolean) {
+        val index = item.sentence.index
+        val previous = prepared[index]
+        prepared[index] = item
+        if (complete) sentenceFinished.add(index)
+        if (index != _currentSentenceIndex.value) return
+        if (previous == null) {
+            if (playWhenReady) {
+                startCurrent(item)
+            } else {
+                sink.pause()
+                loadIntoSink(item, startFrame = 0L)
+                clock.refresh()
+            }
+        } else if (item.pcm.size > previous.pcm.size) {
+            sink.append(item.pcm.copyOfRange(previous.pcm.size, item.pcm.size))
+            if (playWhenReady && !sink.isPlaying) {
+                sink.play()
+                _isPlaying.value = true
+            }
+            clock.refresh()
+        } else {
+            clock.refresh()
+        }
+        val pending = pendingSeekFrame
+        if (pending != null && pending <= item.pcm.size.toLong()) {
+            seekToFrame(pending)
+        }
+    }
+
     private fun startCurrent(item: SynthesizedSentence) {
         loadIntoSink(item, startFrame = 0L)
         sink.play()
@@ -309,13 +361,10 @@ class ReadAloudPlaybackController(
             try {
                 queue.enqueue(toEnqueue).collect { event ->
                     when (event) {
-                        is SynthesisQueueEvent.Ready -> {
-                            prepared[event.item.sentence.index] = event.item
-                            if (event.item.sentence.index == _currentSentenceIndex.value && playWhenReady) {
-                                startCurrent(event.item)
-                            }
-                        }
+                        is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
+                        is SynthesisQueueEvent.Ready -> acceptSentenceAudio(event.item, complete = true)
                         is SynthesisQueueEvent.Failed -> {
+                            sentenceFinished.add(event.index)
                             if (event.index == _currentSentenceIndex.value && playWhenReady) {
                                 skipToSentence(event.index + 1)
                             }

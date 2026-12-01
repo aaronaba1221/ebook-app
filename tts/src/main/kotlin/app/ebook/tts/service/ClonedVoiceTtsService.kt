@@ -13,9 +13,7 @@ import app.ebook.tts.OnDevicePcmEngine
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.SpeechEngine
 import app.ebook.tts.ThermalInferencePolicy
-import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
-import app.ebook.tts.WordTimingEstimator
 import app.ebook.tts.engines.OwnerVoiceEngine
 import app.ebook.tts.engines.TimedSpeechEngine
 import java.util.Locale
@@ -23,9 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 /**
  * System TTS engine so other apps can speak with the owner's cloned voice after
@@ -196,39 +192,10 @@ class ClonedVoiceTtsService : TextToSpeechService() {
             // SynthesisRequest.getSpeechRate() is an int, 100 = 1x.
             speed = (request.speechRate / 100f).coerceIn(0.1f, 6.0f),
         )
-        val events = try {
-            runBlocking { engine.speak(speechRequest).toList() }
-        } catch (_: Throwable) {
-            ClonedVoiceTtsRejection.reject(callback, TextToSpeech.ERROR_SYNTHESIS)
-            return
-        }
-        if (stopRequested) {
-            if (callback.hasStarted() && !callback.hasFinished()) callback.done()
-            return
-        }
-        val failed = events.filterIsInstance<SpeechEvent.Failed>().firstOrNull()
-        if (failed != null) {
-            ClonedVoiceTtsRejection.reject(callback, TextToSpeech.ERROR_SYNTHESIS)
-            return
-        }
-        val audio = events.filterIsInstance<SpeechEvent.Audio>().firstOrNull()
-        if (audio == null) {
-            ClonedVoiceTtsRejection.reject(callback, TextToSpeech.ERROR_SYNTHESIS)
-            return
-        }
-        val words = events.filterIsInstance<SpeechEvent.WordRange>().map { event ->
-            WordTimingEstimator.TimedWord(
-                range = event.range,
-                startFrame = event.atFrame ?: 0L,
-                endFrame = event.atFrame ?: 0L,
-                phonemeCount = 1,
-            )
-        }
-        ClonedVoiceTtsPcm.stream(
+        ClonedVoiceTtsSynthesis.speak(
+            engine = engine,
+            request = speechRequest,
             callback = callback,
-            samples = audio.samples,
-            sampleRateHz = audio.sampleRateHz,
-            words = words,
             shouldStop = { stopRequested },
         )
     }
