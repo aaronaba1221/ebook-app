@@ -16,9 +16,17 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /**
  * First-run cloned-voice explainer (Wren, 2026-11-29; DESIGN.md §14 Q14).
@@ -27,8 +35,14 @@ import androidx.compose.ui.unit.dp
  * at 200% font (`fontScale` 2f). Manual check (Compose UI test / Robolectric not on the
  * classpath, so not added here): open the sheet at Settings font size 200% and confirm the
  * headline, body, and "Got it" button are fully reachable by scrolling, with no clipped text.
+ * The headline is a TalkBack heading; the body and button keep their visible text.
  *
  * Swiping the sheet away does **not** set the DataStore flag; only [onGotIt] does.
+ *
+ * [ReadAloudExplainerHost] is the shared host. MainActivity shows it on the launcher
+ * start destination. [PlayerScreen] shows it before cloned-voice playback. Both read
+ * the same DataStore flag and wait until that flag is known, so a returning user
+ * does not see a second flash of the sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +68,7 @@ fun ReadAloudExplainerBottomSheet(
             Text(
                 text = stringResource(R.string.read_aloud_explainer_headline),
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = stringResource(R.string.read_aloud_explainer_body),
@@ -67,4 +82,30 @@ fun ReadAloudExplainerBottomSheet(
             }
         }
     }
+}
+
+/**
+ * Shows [ReadAloudExplainerBottomSheet] when [showWhen] is true for the stored flag.
+ *
+ * The flag is collected before the sheet is composed. A missing value (DataStore
+ * still loading) does not show the sheet, so a user who already tapped Got it is
+ * not asked again for a frame. [showWhen] is [ReadAloudDisclosurePreferences.shouldShowOnFirstOpen]
+ * or [ReadAloudDisclosurePreferences.shouldShowExplainer].
+ */
+@Composable
+fun ReadAloudExplainerHost(
+    showWhen: (explainerDismissed: Boolean) -> Boolean,
+) {
+    val context = LocalContext.current
+    val disclosure = remember { context.readAloudDisclosurePreferences() }
+    val dismissed by produceState<Boolean?>(initialValue = null, disclosure) {
+        disclosure.explainerDismissed.collect { value = it }
+    }
+    val known = dismissed
+    if (known == null || !showWhen(known)) return
+    val scope = rememberCoroutineScope()
+    ReadAloudExplainerBottomSheet(
+        onGotIt = { scope.launch { disclosure.markExplainerGotIt() } },
+        onDismissRequest = { /* swiping away does not set the DataStore flag */ },
+    )
 }

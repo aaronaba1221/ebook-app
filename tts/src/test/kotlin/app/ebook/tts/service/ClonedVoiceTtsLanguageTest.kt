@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class ClonedVoiceTtsLanguageTest {
 
@@ -74,6 +75,8 @@ class ClonedVoiceTtsLanguageTest {
 
     @Test
     fun sampleTextIsEnglishOnlyAndMakesNoQualityClaim() {
+        val sample = "This is a sample of an AI copy of Aaron\u2019s voice."
+        assertEquals(sample, ClonedVoiceTtsLanguage.SAMPLE_TEXT)
         assertEquals(ClonedVoiceTtsLanguage.SAMPLE_TEXT, ClonedVoiceTtsLanguage.sampleText(null, null))
         assertEquals(ClonedVoiceTtsLanguage.SAMPLE_TEXT, ClonedVoiceTtsLanguage.sampleText("eng", "USA"))
         assertEquals(ClonedVoiceTtsLanguage.SAMPLE_TEXT, ClonedVoiceTtsLanguage.sampleText("en", "GB"))
@@ -81,5 +84,34 @@ class ClonedVoiceTtsLanguageTest {
         assertFalse(ClonedVoiceTtsLanguage.SAMPLE_TEXT.contains("natural", ignoreCase = true))
         assertFalse(ClonedVoiceTtsLanguage.SAMPLE_TEXT.contains("quality", ignoreCase = true))
         assertFalse(ClonedVoiceTtsLanguage.SAMPLE_TEXT.contains("best", ignoreCase = true))
+        assertFalse(ClonedVoiceTtsLanguage.SAMPLE_TEXT.contains("realistic", ignoreCase = true))
+        assertFalse(ClonedVoiceTtsLanguage.SAMPLE_TEXT.contains("sounds like", ignoreCase = true))
+        val xml = ttsStrings().readText()
+        assertEquals(sample, stringValue(xml, "tts_sample_text"))
+        assertEquals("Aaron voice", stringValue(xml, "tts_engine_label"))
+        assertFalse(xml.contains("Owner voice (candidate)"))
+        assertFalse(xml.contains("63.5"))
+    }
+
+    private fun ttsStrings(): File {
+        val relative = "src/main/res/values/strings.xml"
+        val candidates = listOf(File(relative), File("tts", relative), File("../tts", relative))
+        return candidates.firstOrNull { it.isFile }
+            ?: error("$relative not found from ${File(".").canonicalPath}")
+    }
+
+    private fun stringValue(xml: String, name: String): String {
+        val match = Regex(
+            """<string name="$name">(.*?)</string>""",
+            RegexOption.DOT_MATCHES_ALL,
+        ).find(xml) ?: error("missing string $name")
+        return match.groupValues[1]
+            .replace("\\'", "'")
+            .replace("\\n", "\n")
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
     }
 }
