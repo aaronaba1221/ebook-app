@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.player
 
+import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.ReadAloudVoiceKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -94,7 +95,7 @@ class ReadAloudDisclosureGatingTest {
             stringValue(xml, "read_aloud_settings_use_bundled_voice"),
         )
         assertEquals(
-            "This app uses the device voice. Other apps that ask for this voice are told it isn\u2019t available.",
+            "This app uses the device voice. It\u2019s still listed as \u201cAaron voice.\u201d Other apps that ask for it are told it isn\u2019t available.",
             stringValue(xml, "read_aloud_settings_use_bundled_voice_off"),
         )
         assertEquals(
@@ -102,7 +103,7 @@ class ReadAloudDisclosureGatingTest {
             stringValue(xml, "read_aloud_settings_voice_removed"),
         )
         assertEquals(
-            "It still appears in your phone\u2019s text-to-speech list. Other apps that ask for it are told it isn\u2019t available.",
+            "It still appears in your phone\u2019s text-to-speech list as \u201cAaron voice.\u201d Other apps that ask for it are told it isn\u2019t available.",
             stringValue(xml, "read_aloud_settings_voice_removed_still_listed"),
         )
         assertEquals("Restore the voice", stringValue(xml, "read_aloud_settings_restore_voice"))
@@ -128,6 +129,14 @@ class ReadAloudDisclosureGatingTest {
             assertFalse(value.contains("indistinguishable"), name)
             assertFalse(value.contains("sounds like"), name)
         }
+    }
+
+    @Test fun otherAppsLineIsHiddenWhenTheVoiceIsOffOrRemoved() {
+        assertTrue(showsOtherAppsLine(BundledVoiceState(enabled = true, deleted = false)))
+        assertTrue(showsOtherAppsLine(BundledVoiceState()))
+        assertFalse(showsOtherAppsLine(BundledVoiceState(enabled = false, deleted = false)))
+        assertFalse(showsOtherAppsLine(BundledVoiceState(enabled = true, deleted = true)))
+        assertFalse(showsOtherAppsLine(BundledVoiceState(enabled = false, deleted = true)))
     }
 
     @Test fun explainerSheetScrollsAtLargeFontAndKeepsATalkBackHeading() {

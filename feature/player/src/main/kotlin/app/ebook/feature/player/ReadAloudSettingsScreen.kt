@@ -34,8 +34,10 @@ import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.bundledVoicePreferences
 
 /**
- * Settings > Read aloud. Voice supporting text is Wren's copy (2026-11-29), plus the
- * system-engine line under it. The off and removed lines say what other apps are told.
+ * Settings > Read aloud. Voice supporting text is Wren's copy (2026-11-29).
+ * [showsOtherAppsLine] gates the other-apps sentence. It is composed only while
+ * the bundled voice is on (`enabled` and not `deleted`). The off and
+ * removed lines name the system list entry and say other apps are told it is unavailable.
  * The in-app switch label is unchanged.
  *
  * Scrollable column, no fixed heights, so the row remains usable at 200% font (`fontScale` 2f).
@@ -43,6 +45,9 @@ import app.ebook.tts.bundledVoicePreferences
  * — title, Voice heading, supporting text, switch and delete/restore are fully visible or
  * scrollable, nothing clipped.
  */
+internal fun showsOtherAppsLine(state: BundledVoiceState): Boolean =
+    !state.deleted && state.enabled
+
 @Composable
 fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -66,11 +71,13 @@ fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(
-            text = stringResource(R.string.read_aloud_settings_other_apps),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (showsOtherAppsLine(state)) {
+            Text(
+                text = stringResource(R.string.read_aloud_settings_other_apps),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         if (state.deleted) {
             Text(
                 text = stringResource(R.string.read_aloud_settings_voice_removed),
