@@ -49,7 +49,9 @@ object ChapterDocuments {
      * Book scripts and inline handlers are removed so the page cannot run code.
      */
     fun withWordLinks(html: String): String {
-        val stripped = handler.replace(iframe.replace(script.replace(html, "")), "")
+        val noScript = script.replace(html, "")
+        val noFrame = iframe.replace(noScript, "")
+        val stripped = handler.replace(noFrame, "")
         val doc = parse(stripped)
         if (doc.words.isEmpty()) return stripped
         val spans = wordHtmlSpans(stripped, doc.words.size)
@@ -65,9 +67,9 @@ object ChapterDocuments {
             out.append("\" data-s=\"")
             out.append(word.start)
             out.append("\">")
-            out.append(stripped, span.first, span.last)
+            out.append(stripped, span.first, span.last + 1)
             out.append("</a>")
-            cursor = span.last
+            cursor = span.last + 1
         }
         out.append(stripped, cursor, stripped.length)
         return out.toString()
