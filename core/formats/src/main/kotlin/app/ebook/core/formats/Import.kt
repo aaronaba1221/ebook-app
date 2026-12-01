@@ -30,15 +30,13 @@ internal object Messages {
     const val lcp = "This EPUB is protected with Readium LCP. This app does not remove DRM."
     const val epubEncryption = "This EPUB is encrypted. This app does not remove DRM."
     const val kindleDrm = "This Kindle book is protected with Kindle DRM. This app does not remove DRM."
-    const val huff = "This Kindle book is DRM-free but uses HUFF/CDIC compression, which this app does not decode. Nothing was decrypted."
+    const val huff = "This Kindle book is DRM-free but uses HUFF/CDIC compression, and the Kindle reader is not loaded. Nothing was decrypted."
     const val pdfEncrypted = "This PDF is encrypted. This app does not remove passwords or DRM."
     const val officeEncrypted = "This document is encrypted. This app does not remove passwords or DRM."
     const val rarPassword = "This CBR archive is password-protected. This app does not bypass archive passwords."
-    const val cbrNoExtractor =
-        "This CBR comic is not password-protected, but this build does not extract RAR archives. " +
-            "junrar is under the UnRAR license and is not shipped. libarchive (BSD) was not linked. Convert the comic to CBZ and import that."
-    const val djvu =
-        "This is a DjVu file. DjVu decoding is off in this build: DjVuLibre is GPL and is not included in the Play or F-Droid package. Convert it to PDF and import that."
+    const val djvuUnavailable = "This is a DjVu file, and the DjVu reader is not loaded."
+    const val topaz = "This Topaz book is not supported. This app does not remove Kindle DRM and does not open Topaz."
+    const val kfx = "This KFX book is not supported. This app does not remove Kindle DRM and does not open KFX."
     const val unknown = "That file is not a supported ebook."
 }
 
@@ -55,7 +53,7 @@ object ImportPickerSpec {
     val extensions: List<String> = listOf(
         "epub", "pdf", "cbz", "cbr", "mobi", "azw", "azw3", "kf8", "prc",
         "fb2", "txt", "text", "html", "htm", "xhtml", "md", "markdown",
-        "rtf", "docx", "djvu", "djv", "jpg", "jpeg", "png", "webp",
+        "rtf", "docx", "djvu", "djv", "jpg", "jpeg", "png", "webp", "xps",
     )
 
     val mimeTypes: List<String> = buildList {
@@ -107,17 +105,20 @@ object EbookImporter {
             Kind.EPUB -> readEpub(file, name)
             Kind.PDF -> readPdf(file, name)
             Kind.DOCX -> runCatching { ZipFormats.convertDocx(file) }.getOrElse { failed(it) }
+            Kind.XPS -> runCatching { XpsConvert.convert(file) }.getOrElse { failed(it) }
             Kind.FB2_ZIP -> readFb2Zip(file, name)
             Kind.FB2 -> runCatching { ZipFormats.convertFb2(file.readBytes(), name.substringBeforeLast('.')) }
                 .getOrElse { failed(it) }
             Kind.CBZ -> runCatching { ZipFormats.convertCbz(file) }.getOrElse { failed(it) }
-            Kind.CBR -> readCbr(file)
+            Kind.CBR -> runCatching { CbrConvert.convert(file) }.getOrElse { failed(it) }
             Kind.MOBI -> runCatching { MobiConvert.convert(file) }.getOrElse { failed(it) }
+            Kind.TOPAZ -> ImportResult.Rejected(Messages.topaz, drm = false)
+            Kind.KFX -> ImportResult.Rejected(Messages.kfx, drm = false)
             Kind.RTF -> readTextLike(file, name, BookFormat.RTF) { bytes -> rtfToText(bytes.toString(Charsets.UTF_8)) }
             Kind.HTML -> readTextLike(file, name, BookFormat.HTML) { bytes -> htmlToText(decodeText(bytes)) }
             Kind.MARKDOWN -> readMarkdown(file, name)
             Kind.TXT -> readTextLike(file, name, BookFormat.TXT) { bytes -> decodeText(bytes).trim() }
-            Kind.DJVU -> ImportResult.Rejected(Messages.djvu, drm = false)
+            Kind.DJVU -> readDjvu(file, name)
             Kind.IMAGE -> readImage(file, name, head)
             Kind.OLE_ENCRYPTED -> ImportResult.Rejected(Messages.officeEncrypted, drm = true)
             Kind.OLE_OTHER -> ImportResult.Rejected(
@@ -129,12 +130,13 @@ object EbookImporter {
     }
 
     private enum class Kind {
-        EPUB, PDF, DOCX, FB2, FB2_ZIP, CBZ, CBR, MOBI, RTF, HTML, MARKDOWN, TXT, DJVU, IMAGE,
-        OLE_ENCRYPTED, OLE_OTHER, UNKNOWN,
+        EPUB, PDF, DOCX, XPS, FB2, FB2_ZIP, CBZ, CBR, MOBI, RTF, HTML, MARKDOWN, TXT, DJVU, IMAGE,
+        TOPAZ, KFX, OLE_ENCRYPTED, OLE_OTHER, UNKNOWN,
     }
 
     private fun sniff(head: ByteArray, displayName: String, file: File): Kind {
         if (head.startsWith("%PDF".toByteArray())) return Kind.PDF
+        if (head.startsWith("TPZ0".toByteArray())) return Kind.TOPAZ
         if (isDjvu(head)) return Kind.DJVU
         if (isRar(head)) return Kind.CBR
         if (isOle(head)) {
@@ -156,6 +158,7 @@ object EbookImporter {
         if (trimmed.contains("<FictionBook") || trimmed.contains("fictionbook/2.0")) return Kind.FB2
         if (looksLikeHtml(trimmed)) return Kind.HTML
         val ext = displayName.substringAfterLast('.', "").lowercase()
+        if (ext == "kfx" || ext == "azw8") return Kind.KFX
         val signals = markdownSignals(text)
         if (signals >= 2 || (signals >= 1 && ext in setOf("md", "markdown", "mdown"))) return Kind.MARKDOWN
         if (textLooksPlain(text)) return Kind.TXT
@@ -173,6 +176,7 @@ object EbookImporter {
                 names.any { it.equals("EncryptionInfo", true) || it.equals("EncryptedPackage", true) } -> Kind.DOCX
                 names.any { it.equals("word/document.xml", true) } -> Kind.DOCX
                 names.any { it.endsWith(".fb2", true) } -> Kind.FB2_ZIP
+                names.any { it.endsWith(".fpage", true) || it.endsWith("FixedDocumentSequence.fdseq", true) } -> Kind.XPS
                 names.count { isZipImage(it) } > 0 -> Kind.CBZ
                 else -> Kind.UNKNOWN
             }
@@ -251,12 +255,32 @@ object EbookImporter {
         }
     }.getOrElse { failed(it) }
 
-    private fun readCbr(file: File): ImportResult {
-        val bytes = sample(file, 1024 * 1024)
-        return when (RarProbe.scan(bytes)) {
-            RarProbe.Status.PASSWORD -> ImportResult.Rejected(Messages.rarPassword, drm = true)
-            RarProbe.Status.CLEAR -> ImportResult.Rejected(Messages.cbrNoExtractor, drm = false)
-            RarProbe.Status.NOT_RAR -> ImportResult.Rejected(Messages.unknown, drm = false)
+    private fun readDjvu(file: File, name: String): ImportResult {
+        val renderer = KindleCodecs.djvuPages
+            ?: return ImportResult.Rejected(Messages.djvuUnavailable, drm = false)
+        val dir = File(file.parentFile, file.name + "-djvu").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        return try {
+            val pages = renderer(file, dir)
+            if (pages.isEmpty()) return ImportResult.Rejected("That DjVu file has no pages.", drm = false)
+            val images = pages.map { it.readBytes() to "png" }
+            ImportResult.Ok(
+                pageImagesDocument(
+                    BookFormat.DJVU,
+                    name.substringBeforeLast('.').ifBlank { "DjVu" },
+                    "",
+                    images,
+                    needsImageOcr = true,
+                ),
+            )
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            ImportResult.Rejected(error.message ?: "Could not open that DjVu file.", drm = false)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

@@ -26,9 +26,6 @@ import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.SpeechEngine
-import app.ebook.tts.engines.OwnerVoiceEngine
-import app.ebook.tts.engines.SystemTtsEngine
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -54,7 +51,7 @@ fun PlayerScreen(
         disclosure.explainerDismissed.collect { value = it }
     }
     val scope = rememberCoroutineScope()
-    var playback by remember { mutableStateOf<Job?>(null) }
+    var playing by remember { mutableStateOf(false) }
     val requests = remember(bookText) { bookText?.let { ReadAloudTextRequests.requests(it) }.orEmpty() }
 
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -75,26 +72,23 @@ fun PlayerScreen(
                     val known = dismissed
                     if (known == null || !ReadAloudDisclosurePreferences.mayStartPlayback(known, voiceKind)) return@Button
                     if (requests.isEmpty()) return@Button
-                    playback?.cancel()
-                    playback = scope.launch {
-                        val active = engine ?: ReadAloudEngineResolver.resolve(
-                            useBundledVoice = bundledState.useBundled,
-                            ownerFactory = { OwnerVoiceEngine.fromContext(context) },
-                            systemFactory = { SystemTtsEngine(context) },
-                        ).engine
-                        try {
-                            for (request in requests) {
-                                active.speak(request).collect { }
-                            }
-                        } finally {
-                            if (engine == null) active.close()
-                        }
+                    scope.launch {
+                        val service = ReadAloudPlaybackService.connect(context)
+                        service.playBook(
+                            bookTitle ?: "Book",
+                            requests,
+                            voiceKind,
+                        )
+                        playing = true
                     }
                 },
                 enabled = requests.isNotEmpty(),
             ) { Text("Play") }
-            if (playback != null) {
-                Button(onClick = { playback?.cancel(); playback = null }) { Text("Stop") }
+            if (playing) {
+                Button(onClick = {
+                    ReadAloudPlaybackService.connected()?.stopBook()
+                    playing = false
+                }) { Text("Stop") }
             }
         }
         Button(onClick = onBack) { Text("Back") }

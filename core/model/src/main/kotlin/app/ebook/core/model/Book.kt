@@ -21,6 +21,7 @@ enum class BookFormat(val mimeTypes: Set<String>) {
     RTF(setOf("application/rtf", "text/rtf")),
     DOCX(setOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
     DJVU(setOf("image/vnd.djvu", "image/x-djvu", "image/vnd.djvu+multipage")),
+    XPS(setOf("application/vnd.ms-xpsdocument", "application/oxps")),
     SCANNED_IMAGES(setOf("image/jpeg", "image/png", "image/webp")),
     ;
 

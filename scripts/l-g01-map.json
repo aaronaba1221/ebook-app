@@ -125,6 +125,30 @@
       ]
     },
     {
+      "component": "junrar 8.1.2",
+      "kind": "maven",
+      "groups": [
+        "com.github.junrar"
+      ]
+    },
+    {
+      "component": "SLF4J 2.0.17",
+      "kind": "maven",
+      "groups": [
+        "org.slf4j"
+      ]
+    },
+    {
+      "component": "libmobi 0.12",
+      "kind": "native",
+      "native_id": "libmobi"
+    },
+    {
+      "component": "DjVuLibre 3.5.27",
+      "kind": "native",
+      "native_id": "djvulibre"
+    },
+    {
       "component": "Google ML Kit Text Recognition v2 (bundled)",
       "kind": "maven",
       "variant": "play",

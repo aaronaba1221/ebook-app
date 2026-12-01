@@ -14,6 +14,7 @@ java {
 
 dependencies {
     api(project(":core:model"))
+    implementation(libs.junrar)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

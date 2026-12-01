@@ -112,6 +112,31 @@ object Notices {
                 "Poko, Error Prone annotations, J2ObjC annotations, and JSR-330 / javax.inject).",
         ),
         Notice("MaterialKolor material-color-utilities", "MIT and Apache-2.0", "Copyright Jordon de Hoog; Material Color Utilities copyright Google LLC."),
+        Notice(
+            "junrar 8.1.2",
+            "UnRAR license (owner-accepted 2026-12-01)",
+            "com.github.junrar:junrar 8.1.2 extracts clear CBR comics. The UnRAR licence forbids using the code to recreate the RAR compressor. " +
+                "Aaron accepted that licence on 2026-12-01. Password-protected archives are refused and no password is supplied. " +
+                "https://github.com/junrar/junrar/blob/v8.1.2/LICENSE",
+        ),
+        Notice(
+            "SLF4J 2.0.17",
+            "MIT",
+            "org.slf4j:slf4j-api is the logging API pulled in by junrar. Copyright (c) 2004-2023 QOS.ch. MIT License.",
+        ),
+        Notice(
+            "libmobi 0.12",
+            "LGPL-3.0-or-later (owner-accepted 2026-12-01)",
+            "libmobi 0.12 (commit 85dcfe803fc2a21020ddcf15c3eb66b93d388add) reads DRM-free MOBI, AZW3, and KF8, including HUFF/CDIC. " +
+                "Built from source with USE_ENCRYPTION off, so the decryption sources are not compiled. " +
+                "Aaron accepted the LGPL-3.0-or-later risk on 2026-12-01. Encrypted Kindle files are refused.",
+        ),
+        Notice(
+            "DjVuLibre 3.5.27",
+            "GPL-2.0-or-later (owner-accepted 2026-12-01)",
+            "DjVuLibre 3.5.27.1 (commit 4e04145b823ed77a5435fa3dd25e44165a1c7a3c) renders DjVu pages in both the Play and F-Droid builds. " +
+                "Aaron accepted the GPL risk on 2026-12-01. JPEG-encoded DjVu chunks are not linked; IW44 and JB2 pages are.",
+        ),
     )
 
     /** Everything shown on the notices screen for this build's flavor. Callers must pass the packaged texts; there is no filesystem fallback. */

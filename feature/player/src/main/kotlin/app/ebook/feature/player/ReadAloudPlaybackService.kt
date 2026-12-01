@@ -25,8 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
 
@@ -122,11 +123,13 @@ class ReadAloudPlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, pcmPlayer as Player)
             .setId(SESSION_ID)
             .build()
+        publish(this)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        clear(this)
         thermalHandler?.removeCallbacksAndMessages(null)
         thermalHandler = null
         thermalMonitor?.close()
@@ -165,9 +168,56 @@ class ReadAloudPlaybackService : MediaSessionService() {
         ).engine
     }
 
+    /**
+     * Plays [requests] on the service controller. PCM is written to the AudioTrack sink.
+     * The engine is the one already chosen for this process. This does not call
+     * [android.speech.tts.TextToSpeech.setEngineByPackageName] or otherwise change the
+     * phone's default TTS engine.
+     */
+    suspend fun playBook(title: String, requests: List<app.ebook.tts.SpeechRequest>, voiceKind: app.ebook.tts.ReadAloudVoiceKind) {
+        val state = applicationContext.bundledVoicePreferences().state.first()
+        val engine = speechEngineFor(state)
+        val previous = engineHolder.delegate
+        engineHolder.delegate = engine
+        if (previous !== UnavailableSpeechEngine && previous !== engine) previous.close()
+        val ctrl = controller ?: return
+        BookPlayback.start(ctrl, BookPlayback.session(title, voiceKind, requests))
+    }
+
+    fun stopBook() {
+        controller?.stop()
+    }
+
     companion object {
         private const val TAG = "ReadAloudPlayback"
         const val SESSION_ID = "read-aloud"
+
+        @Volatile
+        private var instance: ReadAloudPlaybackService? = null
+        private val waiters = mutableListOf<kotlinx.coroutines.CompletableDeferred<ReadAloudPlaybackService>>()
+
+        fun connected(): ReadAloudPlaybackService? = instance
+
+        suspend fun connect(context: android.content.Context): ReadAloudPlaybackService {
+            instance?.let { return it }
+            val waiter = kotlinx.coroutines.CompletableDeferred<ReadAloudPlaybackService>()
+            synchronized(waiters) {
+                instance?.let { return it }
+                waiters += waiter
+            }
+            context.startService(android.content.Intent(context, ReadAloudPlaybackService::class.java))
+            return waiter.await()
+        }
+
+        private fun publish(service: ReadAloudPlaybackService) {
+            instance = service
+            val pending = synchronized(waiters) { waiters.toList().also { waiters.clear() } }
+            pending.forEach { it.complete(service) }
+        }
+
+        private fun clear(service: ReadAloudPlaybackService) {
+            if (instance === service) instance = null
+        }
     }
 }
 

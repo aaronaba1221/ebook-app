@@ -88,12 +88,13 @@ private fun ChapterReader(reading: LoadedReading, modifier: Modifier) {
                 WebView(context).apply {
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     settings.blockNetworkLoads = true
                     webViewClient = LocalChapterClient()
                 }
             },
             update = { web ->
-                val html = HtmlInliner.inline(chapter.html, chapter.baseDir, chapter.baseDir)
+                val html = HtmlInliner.inline(chapter.html, chapter.baseDir, reading.contentRoot)
                 web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             },
             modifier = Modifier.fillMaxWidth().weight(1f),

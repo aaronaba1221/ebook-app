@@ -107,6 +107,22 @@ class EbookImporterTest {
         assertTrue(result.document.speakableText.contains("Still readable."))
     }
 
+    @Test fun adobeFontObfuscationOnFontsOnlyOpens() {
+        val bytes = epubWithChapter(
+            "Readable chapter.",
+            encryptionXml = """
+                <encryption>
+                  <EncryptedData>
+                    <EncryptionMethod Algorithm="http://www.adobe.com/pdf/enc#RC"/>
+                    <CipherData><CipherReference URI="OEBPS/Fonts/Garamond.otf"/></CipherData>
+                  </EncryptedData>
+                </encryption>
+            """.trimIndent(),
+        )
+        val result = EbookImporter.read(file("adobe-font.epub", bytes), "adobe-font.epub") as ImportResult.Ok
+        assertTrue(result.document.speakableText.contains("Readable chapter."))
+    }
+
     @Test fun encryptedPdfIsRefusedAndAClearPdfWaitsForThePlatformProbe() {
         val locked = file(
             "secret.pdf",
@@ -151,11 +167,10 @@ class EbookImporterTest {
         assertTrue(refused.message.contains("password-protected"))
         assertFalse(refused.message.contains("DRM_SECRET_SENTINEL"))
 
-        val clear = file("open.cbr", sig5 + rar5Block(1) + rar5Block(5))
-        val unsupported = EbookImporter.read(clear, "open.cbr") as ImportResult.Rejected
-        assertFalse(unsupported.drm)
-        assertTrue(unsupported.message.contains("libarchive"))
-        assertTrue(unsupported.message.contains("UnRAR"))
+        val clear = file("open.cbr", storedRar("page.png", pngBytes()))
+        val opened = EbookImporter.read(clear, "open.cbr") as ImportResult.Ok
+        assertEquals(BookFormat.CBR, opened.document.format)
+        assertFalse(opened.document.speakableText.contains("password"))
 
         val rar4 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00)
         val header = ByteArray(32)
@@ -174,7 +189,7 @@ class EbookImporterTest {
         val result = EbookImporter.read(file("scan.djvu", bytes), "scan.djvu") as ImportResult.Rejected
         assertFalse(result.drm)
         assertTrue(result.message.contains("DjVu"))
-        assertTrue(result.message.contains("off"))
+        assertTrue(result.message.contains("not loaded"))
     }
 
     @Test fun mobiAzaw3AndDrm() {
@@ -335,6 +350,18 @@ class EbookImporterTest {
         assertEquals("id-2", again.id)
     }
 
+    @Test fun corruptLibraryIndexSkipsBadEntries(@TempDir libraryRoot: Path) {
+        val root = libraryRoot.toFile()
+        File(root, "library.json").writeText("{ not json")
+        val library = ReadingLibrary(root)
+        assertEquals(emptyList<String>(), library.books().map { it.id })
+        val imported = EbookImporter.read(file("story.epub", epubWithChapter("Kept.")), "story.epub") as ImportResult.Ok
+        library.add("content://books/kept", imported.document, "kept", 1L)
+        val raw = File(root, "library.json").readText().trim()
+        File(root, "library.json").writeText(raw.removeSuffix("]") + ", \"not-a-book\"]")
+        assertEquals(listOf("kept"), library.books().map { it.id })
+    }
+
     @Test fun htmlInlinerEmbedsLocalImagesAndRefusesToLeaveTheBook(@TempDir dir: Path) {
         val root = dir.toFile()
         val images = File(root, "images").apply { mkdirs() }
@@ -345,6 +372,21 @@ class EbookImporterTest {
         assertTrue(inlined.contains("data:image/png;base64,"))
         assertTrue(inlined.contains("color: black"))
         assertFalse(inlined.contains("../secret.png"))
+        assertFalse(inlined.contains("&lt;"))
+    }
+
+    @Test fun htmlInlinerResolvesImagesAboveTheChapterFromThePublicationRoot(@TempDir dir: Path) {
+        val root = dir.toFile()
+        val chapter = File(root, "OEBPS").apply { mkdirs() }
+        val images = File(root, "Images").apply { mkdirs() }
+        val styles = File(root, "Styles").apply { mkdirs() }
+        File(images, "cover.png").writeBytes(pngBytes())
+        File(styles, "book.css").writeText("p { color: #112233; }")
+        val html = """<html><head><link rel="stylesheet" href="../Styles/book.css"/></head><body><img src="../Images/cover.png"/></body></html>"""
+        val inlined = HtmlInliner.inline(html, chapter, root)
+        assertTrue(inlined.contains("data:image/png;base64,"))
+        assertTrue(inlined.contains("#112233"))
+        assertFalse(inlined.contains("&lt;"))
     }
 
     private fun file(name: String, bytes: ByteArray): File = File(temp.toFile(), name).apply { writeBytes(bytes) }

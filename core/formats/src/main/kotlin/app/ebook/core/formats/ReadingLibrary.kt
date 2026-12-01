@@ -17,6 +17,7 @@ data class LoadedReading(
     val speakableText: String,
     val chapters: List<LoadedChapter>,
     val pages: List<File>,
+    val contentRoot: File,
 )
 
 /** App-private shelf. [Book.sourceUri] stays the SAF URI; the reading copy lives under [root]. */
@@ -25,20 +26,32 @@ class ReadingLibrary(private val root: File) {
 
     fun books(): List<Book> {
         if (!indexFile.isFile) return emptyList()
-        val parsed = MiniJson.parse(indexFile.readText()) as? List<*> ?: return emptyList()
-        return parsed.mapNotNull { item ->
-            val map = item as? Map<*, *> ?: return@mapNotNull null
-            val format = runCatching { BookFormat.valueOf(map["format"].jsonString()) }.getOrNull() ?: return@mapNotNull null
-            Book(
-                id = map["id"].jsonString(),
-                title = map["title"].jsonString(),
-                authors = map["authors"].jsonList().map { it.jsonString() },
-                format = format,
-                sourceUri = map["sourceUri"].jsonString(),
-                addedAtEpochMs = (map["addedAtEpochMs"] as? Long) ?: (map["addedAtEpochMs"] as? Int)?.toLong() ?: 0L,
-                readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
-            )
+        val parsed = try {
+            MiniJson.parse(indexFile.readText())
+        } catch (_: Exception) {
+            return emptyList()
         }
+        val entries = parsed as? List<*> ?: return emptyList()
+        return entries.mapNotNull { item ->
+            runCatching {
+                val map = item as? Map<*, *> ?: return@runCatching null
+                val format = BookFormat.valueOf(map["format"].jsonString())
+                Book(
+                    id = map["id"].jsonString(),
+                    title = map["title"].jsonString(),
+                    authors = map["authors"].jsonList().map { it.jsonString() },
+                    format = format,
+                    sourceUri = map["sourceUri"].jsonString(),
+                    addedAtEpochMs = (map["addedAtEpochMs"] as? Long) ?: (map["addedAtEpochMs"] as? Int)?.toLong() ?: 0L,
+                    readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
+                )
+            }.getOrNull()
+        }
+    }
+
+    fun remove(book: Book) {
+        book.readingCopyPath?.let { path -> runCatching { File(path).deleteRecursively() } }
+        save(books().filterNot { it.id == book.id })
     }
 
     fun add(sourceUri: String, document: ImportedDocument, id: String, addedAtEpochMs: Long): Book {
@@ -65,7 +78,7 @@ class ReadingLibrary(private val root: File) {
             val meta = readMeta(dir).toMutableMap()
             meta["mode"] = ReadMode.PAGES.name
             meta["pages"] = pageRelativePaths
-            File(dir, "meta.json").writeText(MiniJson.encode(meta))
+            writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
         }
     }
 
@@ -75,6 +88,8 @@ class ReadingLibrary(private val root: File) {
         val meta = readMeta(dir)
         val mode = runCatching { ReadMode.valueOf(meta["mode"].jsonString()) }.getOrDefault(ReadMode.REFLOW)
         val speakable = File(dir, "speakable.txt").takeIf { it.isFile }?.readText().orEmpty()
+        val publication = File(dir, "publication")
+        val contentRoot = if (publication.isDirectory) publication else dir
         val chapters = meta["chapters"].jsonList().mapNotNull { item ->
             val map = item as? Map<*, *> ?: return@mapNotNull null
             val relative = map["html"].jsonString()
@@ -92,6 +107,7 @@ class ReadingLibrary(private val root: File) {
             speakableText = speakable,
             chapters = chapters,
             pages = pages,
+            contentRoot = contentRoot,
         )
     }
 
@@ -140,7 +156,7 @@ class ReadingLibrary(private val root: File) {
             "chapters" to chapterMeta,
             "pages" to pageMeta,
         )
-        File(dir, "meta.json").writeText(MiniJson.encode(meta))
+        writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
     }
 
     private fun readMeta(dir: File): Map<String, Any?> {
@@ -162,7 +178,17 @@ class ReadingLibrary(private val root: File) {
                 "readingCopyPath" to book.readingCopyPath.orEmpty(),
             )
         }
-        indexFile.writeText(MiniJson.encode(payload))
+        writeAtomic(indexFile, MiniJson.encode(payload))
+    }
+
+    private fun writeAtomic(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        temp.writeText(text)
+        if (!temp.renameTo(file)) {
+            file.writeText(text)
+            temp.delete()
+        }
     }
 
     private fun File.invariantPath(): String = path.replace('\\', '/')
@@ -181,7 +207,7 @@ object HtmlInliner {
             if (href.contains("://")) return@replace tag
             val file = resolve(baseDir, sandbox, href) ?: return@replace ""
             if (!file.isFile) return@replace ""
-            "<style>${xmlEscape(file.readText())}</style>"
+            "<style>${file.readText().replace(Regex("(?i)</style"), "")}</style>"
         }
         return Regex("(?i)(\\bsrc\\s*=\\s*)([\"'])([^\"']+)\\2").replace(withCss) { match ->
             val src = match.groupValues[3]

@@ -31,6 +31,7 @@ import app.ebook.core.formats.LoadedReading
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.importing.DeviceBookImporter
 import app.ebook.importing.ImportDocumentsContract
+import app.ebook.importing.ImportScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.ebook.feature.player.PlayerScreen
@@ -70,7 +71,13 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val importer = remember { DeviceBookImporter(context) }
             var books by remember { mutableStateOf(importer.books()) }
-            var importMessage by rememberSaveable { mutableStateOf<String?>(null) }
+            var importMessage by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(Unit) {
+                ImportScheduler.status.collect {
+                    importMessage = it
+                    books = importer.books()
+                }
+            }
             var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
             val openBook = books.firstOrNull { it.id == openBookId }
             var reading by remember(openBookId) { mutableStateOf<LoadedReading?>(null) }
@@ -79,13 +86,7 @@ class MainActivity : ComponentActivity() {
             }
             val importLauncher = rememberLauncherForActivityResult(ImportDocumentsContract()) { uris ->
                 if (uris.isEmpty()) return@rememberLauncherForActivityResult
-                scope.launch {
-                    importMessage = "Importing…"
-                    val error = importer.importAll(uris)
-                    books = importer.books()
-                    importMessage = error
-                    reading = books.firstOrNull { it.id == openBookId }?.let { importer.load(it) }
-                }
+                ImportScheduler.enqueue(context, uris)
             }
             val themeId = settings.resolvedArtThemeId()
             var highlight by remember { mutableStateOf(HighlightSettings()) }

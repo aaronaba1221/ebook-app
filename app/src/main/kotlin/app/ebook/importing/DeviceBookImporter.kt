@@ -29,6 +29,11 @@ import app.ebook.ocr.pdf.PdfTextLayerGate
 import app.ebook.ocr.pdf.PdfTextProbeFactory
 import app.ebook.ocr.text.OcrTextMapBuilder
 import app.ebook.ocr.text.SpeechPolicy
+import app.ebook.codecs.DjvuNative
+import app.ebook.codecs.MobiNative
+import app.ebook.core.formats.KindleCodecs
+import app.ebook.core.formats.NativeBook
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -49,6 +54,7 @@ class DeviceBookImporter(private val context: Context) {
     fun load(book: Book): LoadedReading? = library.load(book)
 
     suspend fun importAll(uris: List<Uri>): String? = withContext(Dispatchers.IO) {
+        installCodecs()
         val messages = mutableListOf<String>()
         var engines: List<OcrEngine>? = null
         try {
@@ -96,15 +102,67 @@ class DeviceBookImporter(private val context: Context) {
                     val book = library.add(uri.toString(), outcome.document, UUID.randomUUID().toString(), System.currentTimeMillis())
                     val dir = File(book.readingCopyPath!!)
                     val source = File(dir, "source.bin")
-                    temp.copyTo(source, overwrite = true)
-                    enrich(book, outcome.document, source, recognize)
-                    return null
+                    return try {
+                        temp.copyTo(source, overwrite = true)
+                        enrich(book, outcome.document, source, recognize)
+                    } catch (cancelled: CancellationException) {
+                        library.remove(book)
+                        throw cancelled
+                    } catch (error: Exception) {
+                        library.remove(book)
+                        if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
+                            runCatching {
+                                context.contentResolver.releasePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                )
+                            }
+                        }
+                        error.message ?: "Couldn't import that file."
+                    }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             return error.message ?: "Couldn't import that file."
         } finally {
             temp.delete()
+        }
+    }
+
+    private fun installCodecs() {
+        if (KindleCodecs.huff != null || KindleCodecs.djvuPages != null) return
+        try {
+            KindleCodecs.huff = { file ->
+                try {
+                    val raw = MobiNative.nativeText(file.absolutePath)
+                    when {
+                        raw.startsWith("E") -> NativeBook.Encrypted
+                        raw.startsWith("T") -> {
+                            val parts = raw.removePrefix("T").removePrefix("\u001f").split('\u001f', limit = 3)
+                            NativeBook.Text(
+                                parts.getOrElse(0) { "" },
+                                parts.getOrElse(1) { "" }.split(", ").filter { it.isNotBlank() },
+                                parts.getOrElse(2) { "" },
+                            )
+                        }
+                        else -> NativeBook.Failed(raw.removePrefix("F\n").ifBlank { "Could not read that Kindle book." })
+                    }
+                } catch (_: LinkageError) {
+                    NativeBook.Failed("Kindle reader is not loaded.")
+                }
+            }
+            KindleCodecs.djvuPages = { file, directory ->
+                try {
+                    DjvuNative.render(file, directory)
+                } catch (error: LinkageError) {
+                    throw java.io.IOException("DjVu reader is not loaded.", error)
+                }
+            }
+        } catch (_: LinkageError) {
+            KindleCodecs.huff = null
+            KindleCodecs.djvuPages = null
         }
     }
 
@@ -113,28 +171,46 @@ class DeviceBookImporter(private val context: Context) {
         document: ImportedDocument,
         source: File,
         recognize: suspend (File, Int) -> String,
-    ) {
+    ): String? {
+        val problems = mutableListOf<String>()
         if (document.needsPlatformPdf) {
             val pageDir = File(book.readingCopyPath!!, "pages")
             val rendered = renderPdf(source, pageDir)
             val plan = probePdf(source, rendered.size)
             val ocr = linkedMapOf<Int, String>()
             for (index in plan.sources.indices) {
-                if (plan.sources[index] == PdfTextLayerGate.PageSource.OCR && index in rendered.indices) {
-                    ocr[index] = runCatching { recognize(rendered[index], index) }.getOrDefault("")
+                if (plan.sources[index] != PdfTextLayerGate.PageSource.OCR || index !in rendered.indices) continue
+                val text = try {
+                    recognize(rendered[index], index)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
+                if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
+                else ocr[index] = text
             }
-            val text = PdfTextPlanBuilder.speakable(plan, ocr)
-            library.updateText(book, text, rendered.map { "pages/${it.name}" })
-            return
+            library.updateText(book, PdfTextPlanBuilder.speakable(plan, ocr), rendered.map { "pages/${it.name}" })
+            return problems.distinct().joinToString("\n").ifBlank { null }
         }
         if (document.needsImageOcr) {
             val pages = library.load(book)?.pages.orEmpty()
-            val text = pages.mapIndexed { index, page ->
-                runCatching { recognize(page, index) }.getOrDefault("")
-            }.filter { it.isNotBlank() }.joinToString("\n\n")
-            if (text.isNotBlank()) library.updateText(book, text, null)
+            val parts = mutableListOf<String>()
+            pages.forEachIndexed { index, page ->
+                val text = try {
+                    recognize(page, index)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
+                else parts += text
+            }
+            if (parts.isNotEmpty()) library.updateText(book, parts.joinToString("\n\n"), null)
+            return problems.distinct().joinToString("\n").ifBlank { null }
         }
+        return null
     }
 
     private suspend fun probePdf(file: File, renderedCount: Int): PdfTextPlan {
@@ -146,6 +222,9 @@ class DeviceBookImporter(private val context: Context) {
             } finally {
                 runCatching { probe.close() }
             }
+        } catch (cancelled: CancellationException) {
+            runCatching { fd.close() }
+            throw cancelled
         } catch (_: Exception) {
             runCatching { fd.close() }
             PdfTextPlan(

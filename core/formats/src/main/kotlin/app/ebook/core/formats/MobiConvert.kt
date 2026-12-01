@@ -25,7 +25,7 @@ internal object MobiConvert {
             return ImportResult.Rejected(Messages.kindleDrm, drm = true)
         }
         if (header.compression == 17480) {
-            return ImportResult.Rejected(Messages.huff, drm = false)
+            return decodeHuff(file)
         }
         if (header.compression != 1 && header.compression != 2) {
             return ImportResult.Rejected("That Kindle book uses an unsupported compression (${header.compression}).", drm = false)
@@ -33,7 +33,7 @@ internal object MobiConvert {
         val section = if (header.kf8Record != null && header.kf8Record in records.indices) {
             val kf8 = readHeader(records[header.kf8Record]) ?: header
             if (kf8.encryption != 0 || kf8.drmOffset) return ImportResult.Rejected(Messages.kindleDrm, drm = true)
-            if (kf8.compression == 17480) return ImportResult.Rejected(Messages.huff, drm = false)
+            if (kf8.compression == 17480) return decodeHuff(file)
             kf8 to header.kf8Record
         } else {
             header to 0
@@ -57,6 +57,21 @@ internal object MobiConvert {
                 epubBytes = epub,
             ),
         )
+    }
+
+    private fun decodeHuff(file: File): ImportResult {
+        val decoder = KindleCodecs.huff
+            ?: return ImportResult.Rejected(Messages.huff, drm = false)
+        return when (val decoded = decoder(file)) {
+            NativeBook.Encrypted -> ImportResult.Rejected(Messages.kindleDrm, drm = true)
+            is NativeBook.Failed -> ImportResult.Rejected(decoded.message, drm = false)
+            is NativeBook.Text -> {
+                val title = decoded.title.ifBlank { file.nameWithoutExtension }
+                val (html, plain) = markupChapter(decoded.body)
+                val chapter = EpubChapter(title, xhtmlDocument(title, html), plain)
+                ImportResult.Ok(document(BookFormat.AZW3, title, decoded.authors, plain, listOf(chapter)))
+            }
+        }
     }
 
     internal fun decompressPalmDoc(data: ByteArray): ByteArray {

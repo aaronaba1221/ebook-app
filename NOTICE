@@ -395,6 +395,12 @@ Apache-2.0 NOTICE files and packaged licence texts (checked 2026-11-29 against t
 - This product's NOTICE file is packaged in both APKs as assets/licenses/NOTICE and shown on the in-app notices
   screen.
 
+Import codecs
+- junrar 8.1.2 (com.github.junrar:junrar) extracts clear CBR and RAR comics. It is under the UnRAR license. The owner accepted that licence on 2026-12-01 for this one job. Password-protected archives are refused and no password is ever supplied. The licence text is https://github.com/junrar/junrar/blob/v8.1.2/LICENSE
+- SLF4J 2.0.17 (org.slf4j:slf4j-api) is the MIT logging API that junrar depends on. Copyright (c) 2004-2023 QOS.ch.
+- libmobi 0.12, commit 85dcfe803fc2a21020ddcf15c3eb66b93d388add, reads DRM-free MOBI, AZW3, and KF8, including HUFF/CDIC. It is LGPL-3.0-or-later. The owner accepted that licence on 2026-12-01. The copy in native/libmobi is built with USE_ENCRYPTION off, so encryption.c is not compiled and an encrypted Kindle file is refused.
+- DjVuLibre 3.5.27.1, commit 4e04145b823ed77a5435fa3dd25e44165a1c7a3c, renders DjVu pages in both the Play and F-Droid builds. It is GPL-2.0-or-later. The owner accepted that licence on 2026-12-01. The copy in native/djvulibre is built without libjpeg.
+
 Art themes
 The six bundled painterly-splat art themes (Midnight Stacks, Mossy Hollow, Ice Crypt, Rose Window Chapel, Bog Witch Cottage, and Alchemist's Lab) are original works of this project, licensed under GPL-3.0-or-later. See ui/LICENSES.md.
 

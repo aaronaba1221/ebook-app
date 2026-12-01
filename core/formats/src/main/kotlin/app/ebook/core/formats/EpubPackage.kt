@@ -68,19 +68,21 @@ internal object EpubPackage {
      */
     fun encryptionScheme(xml: String): String? {
         val lower = xml.lowercase()
-        val adept = "http://ns.adobe.com/adept" in lower || "www.adobe.com/adept" in lower
-        val lcp = "http://readium.org/2014/01/lcp" in lower || "http://readium.org/lcp" in lower
-        if (adept) return "Adobe ADEPT"
-        if (lcp) return "Readium LCP"
         if ("encrypteddata" !in lower) return null
-        val onlyFonts = !Regex("cipherreference\\s+uri\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE).findAll(xml).any { match ->
-            val uri = match.groupValues[1].lowercase().substringBefore('?')
-            !uri.endsWith(".otf") && !uri.endsWith(".ttf") && !uri.endsWith(".woff") && !uri.endsWith(".woff2")
-        }
-        val fontAlgo = "http://www.idpf.org/2008/embedding" in lower
-        if (onlyFonts && fontAlgo) return null
-        if ("encrypteddata" in lower) return "EPUB encryption"
-        return null
+        val refs = Regex("cipherreference\\s+uri\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+            .findAll(xml)
+            .map { it.groupValues[1].substringBefore('?').substringBefore('#') }
+            .toList()
+        // Font-only obfuscation, including Adobe pdf/enc#RC and IDPF embedding, is not book DRM.
+        if (refs.isNotEmpty() && refs.all { isFontUri(it) }) return null
+        if ("http://ns.adobe.com/adept" in lower || "www.adobe.com/adept" in lower) return "Adobe ADEPT"
+        if ("http://readium.org/2014/01/lcp" in lower || "http://readium.org/lcp" in lower) return "Readium LCP"
+        return "EPUB encryption"
+    }
+
+    private fun isFontUri(uri: String): Boolean {
+        val path = uri.lowercase()
+        return path.endsWith(".otf") || path.endsWith(".ttf") || path.endsWith(".woff") || path.endsWith(".woff2")
     }
 
     fun read(file: File): ParsedEpub {

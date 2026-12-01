@@ -99,6 +99,55 @@ private fun put32(bytes: ByteArray, offset: Int, value: Int) {
     bytes[offset + 3] = value.toByte()
 }
 
+/** A RAR4 archive with one stored file. No password flag is set. */
+internal fun storedRar(name: String, data: ByteArray): ByteArray {
+    val nameBytes = name.toByteArray(Charsets.US_ASCII)
+    val archive = ByteArray(13)
+    archive[2] = 0x73
+    archive[5] = 13
+    writeHeadCrc(archive)
+
+    val header = ByteArray(32 + nameBytes.size)
+    header[2] = 0x74
+    header[5] = (header.size and 0xff).toByte()
+    header[6] = ((header.size shr 8) and 0xff).toByte()
+    put32le(header, 7, data.size)
+    put32le(header, 11, data.size)
+    put32le(header, 16, crc32(data))
+    header[24] = 20
+    header[25] = 0x30
+    header[26] = (nameBytes.size and 0xff).toByte()
+    header[27] = ((nameBytes.size shr 8) and 0xff).toByte()
+    nameBytes.copyInto(header, 32)
+    writeHeadCrc(header)
+
+    val end = ByteArray(7)
+    end[2] = 0x7B
+    end[5] = 7
+    writeHeadCrc(end)
+    val sig = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00)
+    return sig + archive + header + data + end
+}
+
+private fun put32le(bytes: ByteArray, offset: Int, value: Int) {
+    bytes[offset] = value.toByte()
+    bytes[offset + 1] = (value shr 8).toByte()
+    bytes[offset + 2] = (value shr 16).toByte()
+    bytes[offset + 3] = (value shr 24).toByte()
+}
+
+private fun crc32(data: ByteArray): Int {
+    val crc = java.util.zip.CRC32()
+    crc.update(data)
+    return crc.value.toInt()
+}
+
+private fun writeHeadCrc(header: ByteArray) {
+    val crc = crc32(header.copyOfRange(2, header.size)) and 0xffff
+    header[0] = crc.toByte()
+    header[1] = (crc shr 8).toByte()
+}
+
 internal fun rar5Block(type: Int, flags: Int = 0): ByteArray {
     val body = byteArrayOf(type.toByte(), flags.toByte())
     val out = ByteArrayOutputStream()
