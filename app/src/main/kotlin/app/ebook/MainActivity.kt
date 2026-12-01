@@ -13,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,9 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.ebook.core.formats.LoadedReading
 import app.ebook.feature.library.LibraryScreen
+import app.ebook.importing.DeviceBookImporter
+import app.ebook.importing.ImportDocumentsContract
+import app.ebook.importing.ImportScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.ebook.feature.player.PlayerScreen
 import app.ebook.feature.player.ReadAloudDisclosurePreferences
 import app.ebook.feature.player.ReadAloudExplainerHost
@@ -59,6 +68,26 @@ class MainActivity : ComponentActivity() {
             val artNeutral = remember { repo.artNeutralTable() }
             val settings by themePrefs.settings.collectAsState(initial = ThemeSettings())
             val scope = rememberCoroutineScope()
+            val context = LocalContext.current
+            val importer = remember { DeviceBookImporter(context) }
+            var books by remember { mutableStateOf(importer.books()) }
+            var importMessage by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(Unit) {
+                ImportScheduler.status.collect {
+                    importMessage = it
+                    books = importer.books()
+                }
+            }
+            var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
+            val openBook = books.firstOrNull { it.id == openBookId }
+            var reading by remember(openBookId) { mutableStateOf<LoadedReading?>(null) }
+            LaunchedEffect(openBook?.readingCopyPath) {
+                reading = withContext(Dispatchers.IO) { openBook?.let { importer.load(it) } }
+            }
+            val importLauncher = rememberLauncherForActivityResult(ImportDocumentsContract()) { uris ->
+                if (uris.isEmpty()) return@rememberLauncherForActivityResult
+                ImportScheduler.enqueue(context, uris)
+            }
             val themeId = settings.resolvedArtThemeId()
             var highlight by remember { mutableStateOf(HighlightSettings()) }
             var stack by rememberSaveable { mutableStateOf(listOf(Routes.LIBRARY)) }
@@ -86,10 +115,14 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                         when (stack.last()) {
                             Routes.LIBRARY -> LibraryScreen(
-                                emptyList(),
-                                onImport = {},
-                                onOpenBook = { go(Routes.READER) },
+                                books,
+                                onImport = { importLauncher.launch(true) },
+                                onOpenBook = { book ->
+                                    openBookId = book.id
+                                    go(Routes.READER)
+                                },
                                 onOpenSettings = { go(Routes.SETTINGS) },
+                                statusMessage = importMessage,
                                 artHeader = {
                                     LibraryArtHeader(
                                         slug = fadeThemeId,
@@ -99,8 +132,18 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                             )
-                            Routes.READER -> ReaderScreen(null, onListen = { go(Routes.PLAYER) }, onBack = ::back)
-                            Routes.PLAYER -> PlayerScreen(null, onBack = ::back)
+                            Routes.READER -> ReaderScreen(
+                                openBook,
+                                onListen = { go(Routes.PLAYER) },
+                                onBack = ::back,
+                                reading = reading,
+                            )
+                            Routes.PLAYER -> PlayerScreen(
+                                null,
+                                onBack = ::back,
+                                bookText = reading?.speakableText,
+                                bookTitle = reading?.title ?: openBook?.title,
+                            )
                             Routes.SETTINGS -> SettingsScreen(
                                 onDisplay = { go(Routes.DISPLAY) },
                                 onReadAloud = { go(Routes.SETTINGS_READ_ALOUD) },

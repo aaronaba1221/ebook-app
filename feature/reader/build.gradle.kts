@@ -27,7 +27,10 @@ kotlin {
 
 dependencies {
     implementation(project(":core:model"))
-    // Readium 3.4.0 (BSD-3) navigator lands here; version in the catalog (readium). Not wired yet.
+    implementation(project(":core:formats"))
+    // Readium 3.4.0 (BSD-3) navigator is still not a dependency. The reader opens the imported
+    // EPUB package (original or converted) directly so the graph stays free of readium-lcp,
+    // readium-adapter-pdfium, and JitPack.
     implementation(project(":ui:theme"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)

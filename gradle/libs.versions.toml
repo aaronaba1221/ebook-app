@@ -94,6 +94,11 @@ media3 = "1.11.1"
 # and https://dl.google.com/dl/android/maven2/androidx/datastore/datastore-preferences/maven-metadata.xml
 # (<release>1.3.0</release>, lastUpdated 20261021170535). Apache-2.0.
 datastore = "1.3.0"
+# junrar 8.1.2 is the newest release in
+# https://repo1.maven.org/maven2/com/github/junrar/junrar/maven-metadata.xml
+# (<release>8.1.2</release>, lastUpdated 20261009091308). Checked 2026-12-01.
+# Licence is the UnRAR licence. Owner accepted it on 2026-12-01 for clear CBR only.
+junrar = "8.1.2"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -144,6 +149,8 @@ androidx-media3-common = { module = "androidx.media3:media3-common", version.ref
 # Apache-2.0. Pin cited above. Dependency of :feature:player (disclosure flag).
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
+# UnRAR licence. Owner-accepted 2026-12-01 for extracting clear CBR. Password archives are refused.
+junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
 
 [plugins]
 android-library = { id = "com.android.library", version.ref = "agp" }

@@ -48,7 +48,24 @@
 * **Does not allow:** the espeak-ng runtime or code (`libespeak-ng`, `espeakbridge`, piper-phonemize), `espeak-ng-data/`, or any
   other espeak-ng material in an APK. `scripts/check-voice-licences.py` fails on all of those.
 
-## F. Original art
+## F. Import formats
+
+Aaron, in his own words at 12:31 PM ET on 2026-12-01: make any necessary changes so the next APK opens all conceivable DRM-free ebook file types, and he accepts the licensure risk. That acceptance covers the three libraries below. It does not cover decrypting Adobe ADEPT, Readium LCP, or Kindle DRM, and it does not cover trying archive or PDF passwords. Those files are still detected and refused.
+
+| Component | Licence | Flavours | What ships | Status |
+|---|---|---|---|---|
+| junrar 8.1.2 (`com.github.junrar:junrar`) | UnRAR license | play, free | Maven jar. Extracts clear CBR/RAR only. `Junrar.extract(file, dest)` is called with no password. | **Owner-accepted risk.** The global UnRAR deny in `scripts/licence-policy.json` still applies to every other module. `owner_accepted_modules` names only `com.github.junrar:junrar`. |
+| SLF4J 2.0.17 (`org.slf4j:slf4j-api`) | MIT | play, free | Maven jar, the logging API junrar pulls in. | Allowed. |
+| libmobi 0.12 (commit `85dcfe803fc2a21020ddcf15c3eb66b93d388add`) | LGPL-3.0-or-later | play, free | `libebookcodecs.so`, built from `native/libmobi` with `USE_ENCRYPTION` off. `encryption.c` is not compiled. | **Owner-accepted risk.** Encrypted MOBI/AZW is refused. |
+| DjVuLibre 3.5.27.1 (commit `4e04145b823ed77a5435fa3dd25e44165a1c7a3c`) | GPL-2.0-or-later | play, free | Same `libebookcodecs.so`, from `native/djvulibre`. JPEG and iconv are compiled out (Bionic iconv needs API 28). `pthread_cancel` is a no-op because Bionic does not provide it. | **Owner-accepted risk.** Ships in Play as well as F-Droid. |
+
+PalmDOC (compression 1 and 2), FB2, FB2.ZIP, DOCX, RTF, TXT, HTML, Markdown, XPS, CBZ, and clear PDF stay project code. PDF text-layer decisions still go through the existing `:ocr` probe. Scanned pages use the existing `OcrPageRouter`.
+
+Still refused, with no decryption and no password attempt: Adobe ADEPT, Readium LCP, other EPUB encryption that is not font-only obfuscation, Kindle encryption types, password-protected RAR, encrypted PDF, encrypted DOCX, Topaz (`TPZ0`), and KFX/AZW8. Font-only obfuscation, including IDPF embedding and Adobe `pdf/enc#RC` on font files only, opens.
+
+Considered and not added: libarchive, Readium LCP, readium-adapter-pdfium, readium-adapter-pspdfkit. No JitPack repository.
+
+## G. Original art
 
 | Component | Licence | Flavours | What ships | Status |
 |---|---|---|---|---|

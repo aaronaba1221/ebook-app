@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.importing
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import androidx.core.graphics.createBitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import app.ebook.core.formats.EbookImporter
+import app.ebook.core.formats.ImportResult
+import app.ebook.core.formats.ImportedDocument
+import app.ebook.core.formats.LoadedReading
+import app.ebook.core.formats.ReadingLibrary
+import app.ebook.core.formats.SafImportPolicy
+import app.ebook.core.model.Book
+import app.ebook.ocr.OcrEngine
+import app.ebook.ocr.OcrImage
+import app.ebook.ocr.OcrPageRouter
+import app.ebook.ocr.OcrRequest
+import app.ebook.ocr.PageColumnClassifier
+import app.ebook.ocr.flavor.FlavorOcr
+import app.ebook.ocr.pdf.DocumentTextVerdict
+import app.ebook.ocr.pdf.PdfTextLayerGate
+import app.ebook.ocr.pdf.PdfTextProbeFactory
+import app.ebook.ocr.text.OcrTextMapBuilder
+import app.ebook.ocr.text.SpeechPolicy
+import app.ebook.codecs.DjvuNative
+import app.ebook.codecs.MobiNative
+import app.ebook.core.formats.KindleCodecs
+import app.ebook.core.formats.NativeBook
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Copies a SAF URI into app storage, persists the read grant when the provider allows it,
+ * and adds the book. A SecurityException from takePersistableUriPermission keeps the local copy.
+ */
+class DeviceBookImporter(private val context: Context) {
+    private val library = ReadingLibrary(context.filesDir)
+
+    fun books(): List<Book> = library.books()
+
+    fun load(book: Book): LoadedReading? = library.load(book)
+
+    suspend fun importAll(uris: List<Uri>): String? = withContext(Dispatchers.IO) {
+        installCodecs()
+        val messages = mutableListOf<String>()
+        var engines: List<OcrEngine>? = null
+        try {
+            for (uri in uris) {
+                val message = importOne(uri) { page, index ->
+                    val router = FlavorOcr.router(engines ?: FlavorPdfOcr.engines(context).also { engines = it })
+                    recognize(router, page, index)
+                }
+                if (message != null) messages += message
+            }
+        } finally {
+            engines?.forEach { runCatching { it.close() } }
+        }
+        messages.joinToString("\n").ifBlank { null }
+    }
+
+    private suspend fun importOne(uri: Uri, recognize: suspend (File, Int) -> String): String? {
+        val name = displayName(uri)
+        val temp = File.createTempFile("import-", ".bin", context.cacheDir)
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: return "Couldn't read that file."
+            input.use { stream -> temp.outputStream().use { stream.copyTo(it) } }
+            val persistError = runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.exceptionOrNull()
+            val persisted = persistError == null
+            // SecurityException: the provider refused a durable grant. The bytes are already copied.
+            if (persistError != null && !SafImportPolicy.keepLocalCopy(persistError)) {
+                return "Couldn't keep permission for that file."
+            }
+            when (val outcome = EbookImporter.read(temp, name)) {
+                is ImportResult.Rejected -> {
+                    if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
+                        runCatching {
+                            context.contentResolver.releasePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        }
+                    }
+                    return outcome.message
+                }
+                is ImportResult.Ok -> {
+                    val book = library.add(uri.toString(), outcome.document, UUID.randomUUID().toString(), System.currentTimeMillis())
+                    val dir = File(book.readingCopyPath!!)
+                    val source = File(dir, "source.bin")
+                    return try {
+                        temp.copyTo(source, overwrite = true)
+                        enrich(book, outcome.document, source, recognize)
+                    } catch (cancelled: CancellationException) {
+                        library.remove(book)
+                        throw cancelled
+                    } catch (error: Exception) {
+                        library.remove(book)
+                        if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
+                            runCatching {
+                                context.contentResolver.releasePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                )
+                            }
+                        }
+                        error.message ?: "Couldn't import that file."
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return error.message ?: "Couldn't import that file."
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun installCodecs() {
+        if (KindleCodecs.huff != null || KindleCodecs.djvuPages != null) return
+        try {
+            KindleCodecs.huff = { file ->
+                try {
+                    val raw = MobiNative.nativeText(file.absolutePath)
+                    when {
+                        raw.startsWith("E") -> NativeBook.Encrypted
+                        raw.startsWith("T") -> {
+                            val parts = raw.removePrefix("T").removePrefix("\u001f").split('\u001f', limit = 3)
+                            NativeBook.Text(
+                                parts.getOrElse(0) { "" },
+                                parts.getOrElse(1) { "" }.split(", ").filter { it.isNotBlank() },
+                                parts.getOrElse(2) { "" },
+                            )
+                        }
+                        else -> NativeBook.Failed(raw.removePrefix("F\n").ifBlank { "Could not read that Kindle book." })
+                    }
+                } catch (_: LinkageError) {
+                    NativeBook.Failed("Kindle reader is not loaded.")
+                }
+            }
+            KindleCodecs.djvuPages = { file, directory ->
+                try {
+                    DjvuNative.render(file, directory)
+                } catch (error: LinkageError) {
+                    throw java.io.IOException("DjVu reader is not loaded.", error)
+                }
+            }
+        } catch (_: LinkageError) {
+            KindleCodecs.huff = null
+            KindleCodecs.djvuPages = null
+        }
+    }
+
+    private suspend fun enrich(
+        book: Book,
+        document: ImportedDocument,
+        source: File,
+        recognize: suspend (File, Int) -> String,
+    ): String? {
+        val problems = mutableListOf<String>()
+        if (document.needsPlatformPdf) {
+            val pageDir = File(book.readingCopyPath!!, "pages")
+            val rendered = renderPdf(source, pageDir)
+            val plan = probePdf(source, rendered.size)
+            val ocr = linkedMapOf<Int, String>()
+            for (index in plan.sources.indices) {
+                if (plan.sources[index] != PdfTextLayerGate.PageSource.OCR || index !in rendered.indices) continue
+                val text = try {
+                    recognize(rendered[index], index)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
+                else ocr[index] = text
+            }
+            library.updateText(book, PdfTextPlanBuilder.speakable(plan, ocr), rendered.map { "pages/${it.name}" })
+            return problems.distinct().joinToString("\n").ifBlank { null }
+        }
+        if (document.needsImageOcr) {
+            val pages = library.load(book)?.pages.orEmpty()
+            val parts = mutableListOf<String>()
+            pages.forEachIndexed { index, page ->
+                val text = try {
+                    recognize(page, index)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
+                else parts += text
+            }
+            if (parts.isNotEmpty()) library.updateText(book, parts.joinToString("\n\n"), null)
+            return problems.distinct().joinToString("\n").ifBlank { null }
+        }
+        return null
+    }
+
+    private suspend fun probePdf(file: File, renderedCount: Int): PdfTextPlan {
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        return try {
+            val probe = PdfTextProbeFactory.open(fd, true)
+            try {
+                PdfTextPlanBuilder.build(probe)
+            } finally {
+                runCatching { probe.close() }
+            }
+        } catch (cancelled: CancellationException) {
+            runCatching { fd.close() }
+            throw cancelled
+        } catch (_: Exception) {
+            runCatching { fd.close() }
+            PdfTextPlan(
+                DocumentTextVerdict.SCANNED_NO_TEXT,
+                PdfTextLayerGate.ocrAll(renderedCount),
+                emptyMap(),
+            )
+        }
+    }
+
+    private fun renderPdf(pdf: File, pageDir: File): List<File> {
+        pageDir.mkdirs()
+        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
+        return try {
+            PdfRenderer(fd).use { renderer ->
+                List(renderer.pageCount) { index ->
+                    renderer.openPage(index).use { page ->
+                        val longSide = max(page.width, page.height).coerceAtLeast(1)
+                        val scale = min(2f, 2000f / longSide)
+                        val width = max(1, (page.width * scale).toInt())
+                        val height = max(1, (page.height * scale).toInt())
+                        val bitmap = createBitmap(width, height)
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val out = File(pageDir, "page-%04d.png".format(index + 1))
+                        FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
+                        bitmap.recycle()
+                        out
+                    }
+                }
+            }
+        } finally {
+            runCatching { fd.close() }
+        }
+    }
+
+    private suspend fun recognize(router: OcrPageRouter, image: File, pageIndex: Int): String {
+        val routed = router.recognize(
+            OcrImage.FileImage(image),
+            OcrRequest(),
+            PageColumnClassifier.of(1),
+            pageIndex,
+        )
+        return OcrTextMapBuilder.build(listOf(routed.page), SpeechPolicy.readAloud()).text
+    }
+
+    private fun displayName(uri: Uri): String? {
+        val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?: return null
+        cursor.use {
+            if (!it.moveToFirst()) return null
+            val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            return if (index >= 0) it.getString(index) else null
+        }
+    }
+}

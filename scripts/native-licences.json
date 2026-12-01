@@ -54,6 +54,27 @@
         "authors (or their employers, if noted in individual files) own their",
         "kaldi-native-fbank 1.23.1"
       ]
+    },
+    {
+      "id": "libmobi",
+      "component": "libmobi 0.12",
+      "version": "0.12",
+      "spdx": "LGPL-3.0-or-later",
+      "notice_must_contain": [
+        "libmobi 0.12",
+        "LGPL-3.0-or-later",
+        "USE_ENCRYPTION off"
+      ]
+    },
+    {
+      "id": "djvulibre",
+      "component": "DjVuLibre 3.5.27.1",
+      "version": "3.5.27.1",
+      "spdx": "GPL-2.0-or-later",
+      "notice_must_contain": [
+        "DjVuLibre 3.5.27.1",
+        "GPL-2.0-or-later"
+      ]
     }
   ]
 }

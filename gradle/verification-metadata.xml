@@ -728,14 +728,14 @@
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-android" version="1.3.0">
-         <artifact name="datastore.aar">
-            <sha256 value="c187fea8ed248eb25f43c71af323e6108db1d3c35945120983954f77e7769eb9" origin="Verified against https://dl.google.com/dl/android/maven2"/>
-         </artifact>
          <artifact name="datastore-android-1.3.0.module">
             <sha256 value="ef65cd1baf3e5402bc32b6ba081ca0febceea44d40b62a2c2376d3efcb0c0a90" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
          <artifact name="datastore-android-1.3.0.pom">
             <sha256 value="ab652694e3d2087e14a71b059c85e18df9d8e77c724418ec7a093531dcaa08af" origin="Verified against https://dl.google.com/dl/android/maven2"/>
+         </artifact>
+         <artifact name="datastore.aar">
+            <sha256 value="c187fea8ed248eb25f43c71af323e6108db1d3c35945120983954f77e7769eb9" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-core" version="1.3.0">
@@ -747,14 +747,14 @@
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-core-android" version="1.3.0">
-         <artifact name="datastore-core.aar">
-            <sha256 value="b518fe03fbc8cdd1bfaddc1c0ab8a28ba7570c42462ac0a8c6caed7a389cc875" origin="Verified against https://dl.google.com/dl/android/maven2"/>
-         </artifact>
          <artifact name="datastore-core-android-1.3.0.module">
             <sha256 value="99a4556d8b11edae8acc3e120d8ac58ab81378a4de9b4f7ce3e2c70d9f8dda86" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
          <artifact name="datastore-core-android-1.3.0.pom">
             <sha256 value="f3f3058388634d0f012467e6123a11c2095a9d866fcd828199e8cd5262f9f759" origin="Verified against https://dl.google.com/dl/android/maven2"/>
+         </artifact>
+         <artifact name="datastore-core.aar">
+            <sha256 value="b518fe03fbc8cdd1bfaddc1c0ab8a28ba7570c42462ac0a8c6caed7a389cc875" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-core-okio" version="1.3.0">
@@ -785,14 +785,14 @@
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-preferences-android" version="1.3.0">
-         <artifact name="datastore-preferences.aar">
-            <sha256 value="1a6b2952271e6f87262338eb530561d5f4b47ef4bd9aadd2793b3beae10c69b5" origin="Verified against https://dl.google.com/dl/android/maven2"/>
-         </artifact>
          <artifact name="datastore-preferences-android-1.3.0.module">
             <sha256 value="3955ece0f48604fe5a4a9b818d00356d6005f244933fc14dfbe05f6c00ee4b35" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
          <artifact name="datastore-preferences-android-1.3.0.pom">
             <sha256 value="1d67392ce291d87885075f63e3062c0d2a3a0a033a9a411dbb7f67a3e41335c3" origin="Verified against https://dl.google.com/dl/android/maven2"/>
+         </artifact>
+         <artifact name="datastore-preferences.aar">
+            <sha256 value="1a6b2952271e6f87262338eb530561d5f4b47ef4bd9aadd2793b3beae10c69b5" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-preferences-core" version="1.3.0">
@@ -804,14 +804,14 @@
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-preferences-core-android" version="1.3.0">
-         <artifact name="datastore-preferences-core.aar">
-            <sha256 value="45f9b2b89e8122c347e53ed1cfd6f30850777521f078d707d5b06ffa5337876a" origin="Verified against https://dl.google.com/dl/android/maven2"/>
-         </artifact>
          <artifact name="datastore-preferences-core-android-1.3.0.module">
             <sha256 value="364c6cd207918067a8c90278b3621850b90692d648cfcca05a3d1756460cdfc5" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
          <artifact name="datastore-preferences-core-android-1.3.0.pom">
             <sha256 value="61ab89cb3ea80e72b505666f47759cf5a0094bf24dbc833817778179bc6ef23b" origin="Verified against https://dl.google.com/dl/android/maven2"/>
+         </artifact>
+         <artifact name="datastore-preferences-core.aar">
+            <sha256 value="45f9b2b89e8122c347e53ed1cfd6f30850777521f078d707d5b06ffa5337876a" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
       </component>
       <component group="androidx.datastore" name="datastore-preferences-external-protobuf" version="1.3.0">
@@ -1740,14 +1740,14 @@
          </artifact>
       </component>
       <component group="androidx.tracing" name="tracing-android" version="2.0.1">
-         <artifact name="tracing.aar">
-            <sha256 value="d094408d356e5d2556db33362eae90c4fe0f22856c72982dd5f744634fdeb18c" origin="Verified against https://dl.google.com/dl/android/maven2"/>
-         </artifact>
          <artifact name="tracing-android-2.0.1.module">
             <sha256 value="c810ba588a1b1e6134088c72c7d0706331b008e4618c024bad61ca0d23b638d5" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
          <artifact name="tracing-android-2.0.1.pom">
             <sha256 value="3b2064b50360f6c62356fced0327e9c79feb74b04257c6cfd025042d97ded2fb" origin="Verified against https://dl.google.com/dl/android/maven2"/>
+         </artifact>
+         <artifact name="tracing.aar">
+            <sha256 value="d094408d356e5d2556db33362eae90c4fe0f22856c72982dd5f744634fdeb18c" origin="Verified against https://dl.google.com/dl/android/maven2"/>
          </artifact>
       </component>
       <component group="androidx.vectordrawable" name="vectordrawable" version="1.1.0">
@@ -2192,6 +2192,14 @@
          </artifact>
          <artifact name="gradle-work-action-api-32.5.3.module">
             <sha256 value="0bedc2947dae72ebdf8c0efa5346a03e467b8e1c79c6798e1fdcba1c7feca98d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.github.junrar" name="junrar" version="8.1.2">
+         <artifact name="junrar-8.1.2.jar">
+            <sha256 value="6f8204a7fa257af3fb127d0d71176bc5f55d9a572fc576d02d67bf79def19b15" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="junrar-8.1.2.module">
+            <sha256 value="cb7081d4412ee1c09f85cb07a23f4a19138a29c6ad62eaf255d4ba3cea99651d" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.google.android.datatransport" name="transport-api" version="2.2.1">
@@ -3948,9 +3956,27 @@
             <sha256 value="7e0747751e9b67e19dcb5206f04ea22cc03d250c422426402eadd03513f2c314" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.slf4j" name="slf4j-api" version="2.0.17">
+         <artifact name="slf4j-api-2.0.17.jar">
+            <sha256 value="7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="slf4j-api-2.0.17.pom">
+            <sha256 value="150c40287f7cecdc21b9380caac98e928c4f33c023db6b348df1c5ac977026bf" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-bom" version="2.0.17">
+         <artifact name="slf4j-bom-2.0.17.pom">
+            <sha256 value="f78d27b642b4b886eb839fc102b5cd9fe7f30f37599ffe68185be4e1609031e9" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.slf4j" name="slf4j-parent" version="1.7.30">
          <artifact name="slf4j-parent-1.7.30.pom">
             <sha256 value="11647956e48a0c5bfb3ac33f6da7e83f341002b6857efd335a505b687be34b75" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-parent" version="2.0.17">
+         <artifact name="slf4j-parent-2.0.17.pom">
+            <sha256 value="95cd71e852dfdb29126e58b7b939d57ec2b2e6024391852e0b545dee082bbf3b" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.sonatype.oss" name="oss-parent" version="7">

@@ -2,17 +2,26 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.core.model
 
-/** Formats from the v1 support matrix. Detection happens on import (SAF), never by file extension alone. */
+/**
+ * Formats the importer can recognise. Detection uses magic bytes and container structure.
+ * A MIME type or extension is only a hint: providers often label .mobi, .azw3, .fb2, .cbr and .djvu
+ * as application/octet-stream.
+ */
 enum class BookFormat(val mimeTypes: Set<String>) {
     EPUB(setOf("application/epub+zip")),
     PDF(setOf("application/pdf")),
     CBZ(setOf("application/vnd.comicbook+zip", "application/x-cbz")),
-    FB2(setOf("application/x-fictionbook+xml")),
-    MOBI(setOf("application/x-mobipocket-ebook")),
+    CBR(setOf("application/vnd.comicbook-rar", "application/x-cbr", "application/x-rar-compressed")),
+    FB2(setOf("application/x-fictionbook+xml", "application/x-fictionbook")),
+    MOBI(setOf("application/x-mobipocket-ebook", "application/vnd.amazon.mobi8-ebook")),
+    AZW3(setOf("application/vnd.amazon.ebook", "application/x-mobi8-ebook", "application/x-azw3")),
     TXT(setOf("text/plain")),
-    HTML(setOf("text/html")),
-    MARKDOWN(setOf("text/markdown")),
+    HTML(setOf("text/html", "application/xhtml+xml")),
+    MARKDOWN(setOf("text/markdown", "text/x-markdown")),
+    RTF(setOf("application/rtf", "text/rtf")),
     DOCX(setOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+    DJVU(setOf("image/vnd.djvu", "image/x-djvu", "image/vnd.djvu+multipage")),
+    XPS(setOf("application/vnd.ms-xpsdocument", "application/oxps")),
     SCANNED_IMAGES(setOf("image/jpeg", "image/png", "image/webp")),
     ;
 
@@ -32,6 +41,8 @@ data class Book(
     val addedAtEpochMs: Long,
     val lastLocator: ReadingLocator? = null,
     val isDrmProtected: Boolean = false,
+    /** App-private directory holding the reading copy. Null until import has written one. */
+    val readingCopyPath: String? = null,
 )
 
 /**

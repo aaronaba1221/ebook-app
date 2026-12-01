@@ -43,6 +43,10 @@
     "developer.android.com/studio/terms": "Proprietary",
     "firebase": "Proprietary"
   },
+  "owner_accepted_modules": {
+    "_comment": "Modules whose licence is on the deny list but which the owner explicitly accepted for one job. The global deny list still applies to every other module. Aaron, 2026-12-01 12:31 PM ET: open every practical DRM-free ebook type and accept the licence risk. Password archives and DRM are still refused.",
+    "com.github.junrar:junrar": "UnRAR licence, accepted 2026-12-01 for extracting clear CBR/RAR only. No password is supplied. The global UnRAR deny still applies to any other module."
+  },
   "exceptions": {
     "_comment": "group:name -> {spdx, reason}. Use when a POM has no <licenses> but the licence is verified elsewhere (cite URL + date).",
     "org.jetbrains:annotations": {"spdx": "Apache-2.0", "reason": "github.com/JetBrains/java-annotations LICENSE; POM sometimes resolved via parent"}

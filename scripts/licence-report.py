@@ -111,6 +111,11 @@ def main():
     play_groups = pol["play_only_allow"]["groups"]
     free_forbidden = pol["free_forbidden_groups"]
     exc = {k: v for k, v in pol["exceptions"].items() if not k.startswith("_")}
+    owner_accepted = pol.get("owner_accepted_modules") or {}
+    if isinstance(owner_accepted, dict):
+        owner_accepted = {k: v for k, v in owner_accepted.items() if not str(k).startswith("_")}
+    else:
+        owner_accepted = {}
     rows, fails, reviews = [], [], []
     for ga, v in sorted(mods.items()):
         g = ga.split(":")[0]
@@ -123,7 +128,10 @@ def main():
             spdx = [to_spdx(n, u, aliases) for n, u in (lic or [])] or ["UNKNOWN(no <licenses>)"]
         # A module offering several licences passes if ANY is allowed (dual licensing, e.g. EPL-2.0 OR GPL-2.0-CPE).
         is_play_sdk = any(g == pg or g.startswith(pg + ".") for pg in play_groups)
-        if any(s in allow for s in spdx):
+        if ga in owner_accepted:
+            verdict = "ok-owner-accepted"
+            src = "owner-accepted: " + str(owner_accepted[ga])
+        elif any(s in allow for s in spdx):
             verdict = "ok"
         elif a.variant == "play" and is_play_sdk:
             verdict = "ok-play-s7"
