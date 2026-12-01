@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.core.formats
+
+import app.ebook.core.model.BookFormat
+import java.io.File
+import java.util.zip.ZipFile
+
+enum class ReadMode { REFLOW, PAGES }
+
+data class ImportedDocument(
+    val format: BookFormat,
+    val title: String,
+    val authors: List<String>,
+    val fixedLayout: Boolean,
+    val mode: ReadMode,
+    val speakableText: String,
+    val epubBytes: ByteArray?,
+    val needsPlatformPdf: Boolean = false,
+    val needsImageOcr: Boolean = false,
+)
+
+sealed class ImportResult {
+    data class Ok(val document: ImportedDocument) : ImportResult()
+    data class Rejected(val message: String, val drm: Boolean) : ImportResult()
+}
+
+internal object Messages {
+    const val adept = "This EPUB is protected with Adobe ADEPT DRM. This app does not remove DRM."
+    const val lcp = "This EPUB is protected with Readium LCP. This app does not remove DRM."
+    const val epubEncryption = "This EPUB is encrypted. This app does not remove DRM."
+    const val kindleDrm = "This Kindle book is protected with Kindle DRM. This app does not remove DRM."
+    const val huff = "This Kindle book is DRM-free but uses HUFF/CDIC compression, which this app does not decode. Nothing was decrypted."
+    const val pdfEncrypted = "This PDF is encrypted. This app does not remove passwords or DRM."
+    const val officeEncrypted = "This document is encrypted. This app does not remove passwords or DRM."
+    const val rarPassword = "This CBR archive is password-protected. This app does not bypass archive passwords."
+    const val cbrNoExtractor =
+        "This CBR comic is not password-protected, but this build does not extract RAR archives. " +
+            "junrar is under the UnRAR license and is not shipped. libarchive (BSD) was not linked. Convert the comic to CBZ and import that."
+    const val djvu =
+        "This is a DjVu file. DjVu decoding is off in this build: DjVuLibre is GPL and is not included in the Play or F-Droid package. Convert it to PDF and import that."
+    const val unknown = "That file is not a supported ebook."
+}
+
+/**
+ * What the system document picker is asked to show.
+ * [type] is star-slash-star and [mimeTypes] includes star-slash-star plus application/octet-stream
+ * so a provider that does not know application/x-mobipocket-ebook still lists the file.
+ */
+object ImportPickerSpec {
+    const val ACTION = "android.intent.action.OPEN_DOCUMENT"
+    const val CATEGORY_OPENABLE = "android.intent.category.OPENABLE"
+    const val EXTENSION_EXTRA = "android.provider.extra.FILTER_EXTENSIONS"
+
+    val extensions: List<String> = listOf(
+        "epub", "pdf", "cbz", "cbr", "mobi", "azw", "azw3", "kf8", "prc",
+        "fb2", "txt", "text", "html", "htm", "xhtml", "md", "markdown",
+        "rtf", "docx", "djvu", "djv", "jpg", "jpeg", "png", "webp",
+    )
+
+    val mimeTypes: List<String> = buildList {
+        add("*/*")
+        add("application/octet-stream")
+        BookFormat.entries.forEach { addAll(it.mimeTypes) }
+        add("application/x-fictionbook+xml")
+        add("application/zip")
+    }.distinct()
+
+    data class Fields(
+        val action: String,
+        val categories: List<String>,
+        val type: String,
+        val mimeTypes: List<String>,
+        val allowMultiple: Boolean,
+        val extensionExtraKey: String,
+        val extensions: List<String>,
+    )
+
+    fun fields(allowMultiple: Boolean): Fields = Fields(
+        action = ACTION,
+        categories = listOf(CATEGORY_OPENABLE),
+        type = "*/*",
+        mimeTypes = mimeTypes,
+        allowMultiple = allowMultiple,
+        extensionExtraKey = EXTENSION_EXTRA,
+        extensions = extensions,
+    )
+}
+
+/** Persist succeeded or failed. A failed persist still keeps the local copy. */
+object SafImportPolicy {
+    fun releaseGrant(persisted: Boolean, addedToLibrary: Boolean): Boolean = persisted && !addedToLibrary
+
+    fun keepLocalCopy(persistError: Throwable?): Boolean = persistError == null || persistError is SecurityException
+}
+
+object EbookImporter {
+    fun read(file: File, displayName: String? = null): ImportResult {
+        val head = file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            val n = input.read(buf)
+            if (n <= 0) ByteArray(0) else buf.copyOf(n)
+        }
+        if (head.isEmpty()) return ImportResult.Rejected(Messages.unknown, drm = false)
+        val name = displayName ?: file.name
+        return when (sniff(head, name, file)) {
+            Kind.EPUB -> readEpub(file, name)
+            Kind.PDF -> readPdf(file, name)
+            Kind.DOCX -> runCatching { ZipFormats.convertDocx(file) }.getOrElse { failed(it) }
+            Kind.FB2_ZIP -> readFb2Zip(file, name)
+            Kind.FB2 -> runCatching { ZipFormats.convertFb2(file.readBytes(), name.substringBeforeLast('.')) }
+                .getOrElse { failed(it) }
+            Kind.CBZ -> runCatching { ZipFormats.convertCbz(file) }.getOrElse { failed(it) }
+            Kind.CBR -> readCbr(file)
+            Kind.MOBI -> runCatching { MobiConvert.convert(file) }.getOrElse { failed(it) }
+            Kind.RTF -> readTextLike(file, name, BookFormat.RTF) { bytes -> rtfToText(bytes.toString(Charsets.UTF_8)) }
+            Kind.HTML -> readTextLike(file, name, BookFormat.HTML) { bytes -> htmlToText(decodeText(bytes)) }
+            Kind.MARKDOWN -> readMarkdown(file, name)
+            Kind.TXT -> readTextLike(file, name, BookFormat.TXT) { bytes -> decodeText(bytes).trim() }
+            Kind.DJVU -> ImportResult.Rejected(Messages.djvu, drm = false)
+            Kind.IMAGE -> readImage(file, name, head)
+            Kind.OLE_ENCRYPTED -> ImportResult.Rejected(Messages.officeEncrypted, drm = true)
+            Kind.OLE_OTHER -> ImportResult.Rejected(
+                "That looks like a legacy Word .doc file. Save it as DOCX and import that.",
+                drm = false,
+            )
+            Kind.UNKNOWN -> ImportResult.Rejected(Messages.unknown, drm = false)
+        }
+    }
+
+    private enum class Kind {
+        EPUB, PDF, DOCX, FB2, FB2_ZIP, CBZ, CBR, MOBI, RTF, HTML, MARKDOWN, TXT, DJVU, IMAGE,
+        OLE_ENCRYPTED, OLE_OTHER, UNKNOWN,
+    }
+
+    private fun sniff(head: ByteArray, displayName: String, file: File): Kind {
+        if (head.startsWith("%PDF".toByteArray())) return Kind.PDF
+        if (isDjvu(head)) return Kind.DJVU
+        if (isRar(head)) return Kind.CBR
+        if (isOle(head)) {
+            val sample = sample(file, 256 * 1024)
+            return if (containsUtf16(sample, "EncryptionInfo") || containsUtf16(sample, "EncryptedPackage")) {
+                Kind.OLE_ENCRYPTED
+            } else {
+                Kind.OLE_OTHER
+            }
+        }
+        if (isPng(head) || isJpeg(head) || isWebp(head)) return Kind.IMAGE
+        if (head.size >= 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()) {
+            return sniffZip(file)
+        }
+        if (isMobi(head, file)) return Kind.MOBI
+        val text = decodeText(head)
+        val trimmed = text.trimStart()
+        if (trimmed.startsWith("{\\rtf")) return Kind.RTF
+        if (trimmed.contains("<FictionBook") || trimmed.contains("fictionbook/2.0")) return Kind.FB2
+        if (looksLikeHtml(trimmed)) return Kind.HTML
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        val signals = markdownSignals(text)
+        if (signals >= 2 || (signals >= 1 && ext in setOf("md", "markdown", "mdown"))) return Kind.MARKDOWN
+        if (textLooksPlain(text)) return Kind.TXT
+        return Kind.UNKNOWN
+    }
+
+    private fun sniffZip(file: File): Kind = runCatching {
+        ZipFile(file).use { zip ->
+            val names = zip.entries().asSequence().map { it.name.replace('\\', '/') }.toList()
+            val mime = zip.getEntry("mimetype")?.let { entry ->
+                zip.getInputStream(entry).use { it.readBytes() }.toString(Charsets.US_ASCII).trim()
+            }
+            when {
+                mime == "application/epub+zip" || names.any { it.equals("META-INF/container.xml", true) } -> Kind.EPUB
+                names.any { it.equals("EncryptionInfo", true) || it.equals("EncryptedPackage", true) } -> Kind.DOCX
+                names.any { it.equals("word/document.xml", true) } -> Kind.DOCX
+                names.any { it.endsWith(".fb2", true) } -> Kind.FB2_ZIP
+                names.count { isZipImage(it) } > 0 -> Kind.CBZ
+                else -> Kind.UNKNOWN
+            }
+        }
+    }.getOrDefault(Kind.UNKNOWN)
+
+    private fun readEpub(file: File, name: String): ImportResult = runCatching {
+        val parsed = EpubPackage.read(file)
+        when (parsed.protectedScheme) {
+            null -> {
+                val chapters = parsed.chapters
+                val text = chapters.joinToString("\n\n") { it.text }.trim()
+                val title = parsed.title.ifBlank { name.substringBeforeLast('.') }
+                ImportResult.Ok(
+                    ImportedDocument(
+                        format = BookFormat.EPUB,
+                        title = title,
+                        authors = parsed.authors,
+                        fixedLayout = parsed.fixedLayout,
+                        mode = if (parsed.fixedLayout && text.isBlank()) ReadMode.PAGES else ReadMode.REFLOW,
+                        speakableText = text,
+                        epubBytes = file.readBytes(),
+                    ),
+                )
+            }
+            "Adobe ADEPT" -> ImportResult.Rejected(Messages.adept, drm = true)
+            "Readium LCP" -> ImportResult.Rejected(Messages.lcp, drm = true)
+            else -> ImportResult.Rejected(Messages.epubEncryption, drm = true)
+        }
+    }.getOrElse { failed(it) }
+
+    private fun readPdf(file: File, name: String): ImportResult {
+        if (pdfEncrypted(file)) return ImportResult.Rejected(Messages.pdfEncrypted, drm = true)
+        return ImportResult.Ok(
+            ImportedDocument(
+                format = BookFormat.PDF,
+                title = name.substringBeforeLast('.').ifBlank { "PDF" },
+                authors = emptyList(),
+                fixedLayout = true,
+                mode = ReadMode.PAGES,
+                speakableText = "",
+                epubBytes = null,
+                needsPlatformPdf = true,
+            ),
+        )
+    }
+
+    internal fun pdfEncrypted(file: File): Boolean {
+        val head = sample(file, 8 * 1024).toString(Charsets.ISO_8859_1)
+        if (encryptName(head)) return true
+        val tailLen = minOf(file.length(), 64 * 1024L).toInt()
+        if (tailLen <= 0) return false
+        val tail = ByteArray(tailLen)
+        file.inputStream().use { input ->
+            val skip = file.length() - tailLen
+            var left = skip
+            while (left > 0) {
+                val n = input.skip(left)
+                if (n <= 0) break
+                left -= n
+            }
+            input.read(tail)
+        }
+        val window = tail.toString(Charsets.ISO_8859_1)
+        val start = window.lastIndexOf("startxref")
+        val region = if (start >= 0) window.substring(maxOf(0, start - 8192), start) else window
+        return encryptName(region)
+    }
+
+    private fun encryptName(window: String): Boolean = Regex("/Encrypt(?![A-Za-z0-9])").containsMatchIn(window)
+
+    private fun readFb2Zip(file: File, name: String): ImportResult = runCatching {
+        ZipFile(file).use { zip ->
+            val entry = zip.entries().asSequence().first { it.name.endsWith(".fb2", true) }
+            ZipFormats.convertFb2(zip.getInputStream(entry).use { it.readBytes() }, name.substringBeforeLast('.'))
+        }
+    }.getOrElse { failed(it) }
+
+    private fun readCbr(file: File): ImportResult {
+        val bytes = sample(file, 1024 * 1024)
+        return when (RarProbe.scan(bytes)) {
+            RarProbe.Status.PASSWORD -> ImportResult.Rejected(Messages.rarPassword, drm = true)
+            RarProbe.Status.CLEAR -> ImportResult.Rejected(Messages.cbrNoExtractor, drm = false)
+            RarProbe.Status.NOT_RAR -> ImportResult.Rejected(Messages.unknown, drm = false)
+        }
+    }
+
+    private fun readMarkdown(file: File, name: String): ImportResult {
+        val markdown = decodeText(file.readBytes())
+        val (html, text) = markdownToHtml(markdown)
+        val title = Regex("(?m)^#{1,6}\\s+(.+)$").find(markdown)?.groupValues?.get(1)?.trim()
+            ?: name.substringBeforeLast('.')
+        val chapter = EpubChapter(title, xhtmlDocument(title, html), text)
+        return ImportResult.Ok(document(BookFormat.MARKDOWN, title, emptyList(), text, listOf(chapter)))
+    }
+
+    private fun readTextLike(file: File, name: String, format: BookFormat, extract: (ByteArray) -> String): ImportResult {
+        val text = extract(file.readBytes()).trim()
+        val title = name.substringBeforeLast('.').ifBlank { format.name }
+        val chapter = EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(text)), text)
+        return ImportResult.Ok(document(format, title, emptyList(), text, listOf(chapter)))
+    }
+
+    private fun readImage(file: File, name: String, head: ByteArray): ImportResult {
+        val bytes = file.readBytes()
+        val ext = when {
+            isPng(head) -> "png"
+            isWebp(head) -> "webp"
+            else -> "jpg"
+        }
+        val href = "images/page-1.$ext"
+        val title = name.substringBeforeLast('.').ifBlank { "Scanned page" }
+        val chapter = EpubChapter(
+            title,
+            xhtmlDocument(title, """<p><img src="$href" alt="${xmlEscape(title)}"/></p>"""),
+            "",
+            listOf(EpubBinary(href, mediaTypeFor(ext), bytes)),
+        )
+        return ImportResult.Ok(
+            document(
+                BookFormat.SCANNED_IMAGES,
+                title,
+                emptyList(),
+                "",
+                listOf(chapter),
+                fixedLayout = true,
+                mode = ReadMode.PAGES,
+                needsImageOcr = true,
+            ),
+        )
+    }
+
+    private fun mediaTypeFor(ext: String) = when (ext) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    private fun failed(error: Throwable) =
+        ImportResult.Rejected(error.message ?: Messages.unknown, drm = false)
+
+    private fun sample(file: File, max: Int): ByteArray = file.inputStream().use { input ->
+        val buf = ByteArray(max)
+        val n = input.read(buf)
+        if (n <= 0) ByteArray(0) else buf.copyOf(n)
+    }
+
+    private fun isZipImage(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in setOf("jpg", "jpeg", "png", "gif", "webp")
+    }
+
+    private fun isMobi(head: ByteArray, file: File): Boolean {
+        if (head.size < 68 && file.length() >= 68) {
+            val more = sample(file, 80)
+            return palmIds(more)
+        }
+        return palmIds(head)
+    }
+
+    private fun palmIds(bytes: ByteArray): Boolean {
+        if (bytes.size < 68) return false
+        val type = String(bytes, 60, 4, Charsets.US_ASCII)
+        val creator = String(bytes, 64, 4, Charsets.US_ASCII)
+        return (type == "BOOK" && creator == "MOBI") || (type == "TEXt" && creator == "REAd")
+    }
+
+    private fun isDjvu(head: ByteArray): Boolean {
+        if (head.size < 16) return false
+        if (!head.startsWith("AT&TFORM".toByteArray())) return false
+        val kind = String(head, 12, 4, Charsets.US_ASCII)
+        return kind in setOf("DJVU", "DJVM", "DJVI", "THUM")
+    }
+
+    private fun isRar(head: ByteArray): Boolean {
+        val rar4 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00)
+        val rar5 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00)
+        return head.startsWith(rar4) || head.startsWith(rar5)
+    }
+
+    private fun isOle(head: ByteArray): Boolean {
+        val magic = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte())
+        return head.startsWith(magic)
+    }
+
+    private fun containsUtf16(bytes: ByteArray, word: String): Boolean {
+        val encoded = word.flatMap { listOf(it.code.toByte(), 0) }.toByteArray()
+        if (encoded.isEmpty() || bytes.size < encoded.size) return false
+        outer@ for (i in 0..bytes.size - encoded.size) {
+            for (j in encoded.indices) if (bytes[i + j] != encoded[j]) continue@outer
+            return true
+        }
+        return false
+    }
+
+    private fun isPng(head: ByteArray) = head.size >= 8 &&
+        head[0] == 0x89.toByte() && head[1] == 0x50.toByte() && head[2] == 0x4E.toByte() && head[3] == 0x47.toByte()
+
+    private fun isJpeg(head: ByteArray) = head.size >= 3 &&
+        head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() && head[2] == 0xFF.toByte()
+
+    private fun isWebp(head: ByteArray): Boolean {
+        if (head.size < 12) return false
+        return String(head, 0, 4, Charsets.US_ASCII) == "RIFF" && String(head, 8, 4, Charsets.US_ASCII) == "WEBP"
+    }
+
+    private fun looksLikeHtml(text: String): Boolean {
+        val t = text.trimStart().lowercase()
+        return t.startsWith("<!doctype html") || t.startsWith("<html") || t.startsWith("<head") || t.startsWith("<body")
+    }
+
+    private fun textLooksPlain(text: String): Boolean {
+        if (text.isBlank()) return false
+        val sample = text.take(4000)
+        val printable = sample.count { it == '\n' || it == '\r' || it == '\t' || it.code in 32..126 || it.code > 160 }
+        return printable.toFloat() / sample.length > 0.9f
+    }
+
+    internal fun decodeText(bytes: ByteArray): String {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return bytes.copyOfRange(3, bytes.size).toString(Charsets.UTF_8)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+        return bytes.toString(Charsets.UTF_8)
+    }
+}
+
+/**
+ * Walks RAR headers only far enough to see a password flag.
+ * File bytes are not decompressed and no password is tried.
+ *
+ * RAR 5 header type 4 and file extra record type 0x01 are the published encryption markers
+ * (RARLAB technote, RAR 5.0). RAR 4 file-header flag 0x0004 is the published password bit.
+ */
+internal object RarProbe {
+    enum class Status { PASSWORD, CLEAR, NOT_RAR }
+
+    fun scan(bytes: ByteArray): Status {
+        val rar5 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00)
+        val rar4 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00)
+        return when {
+            bytes.startsWith(rar5) -> scan5(bytes, rar5.size)
+            bytes.startsWith(rar4) -> scan4(bytes, rar4.size)
+            else -> Status.NOT_RAR
+        }
+    }
+
+    private fun scan5(bytes: ByteArray, start: Int): Status {
+        var p = start
+        var guard = 0
+        while (p + 5 < bytes.size && guard++ < 10_000) {
+            p += 4
+            val (headerSize, afterSize) = vint(bytes, p)
+            if (headerSize < 0 || afterSize > bytes.size) return Status.CLEAR
+            val headerStart = afterSize
+            val headerEnd = headerStart + headerSize.toInt()
+            if (headerEnd > bytes.size || headerEnd < headerStart) return Status.CLEAR
+            var q = headerStart
+            val (type, q1) = vint(bytes, q)
+            val (flags, q2) = vint(bytes, q1)
+            var q3 = q2
+            var extraSize = 0L
+            var dataSize = 0L
+            if (flags and 0x1L != 0L) {
+                val (extra, next) = vint(bytes, q3)
+                extraSize = extra
+                q3 = next
+            }
+            if (flags and 0x2L != 0L) {
+                val (data, next) = vint(bytes, q3)
+                dataSize = data
+                q3 = next
+            }
+            if (type == 4L) return Status.PASSWORD
+            if (type == 2L && extraSize > 0 && extraSize <= headerSize) {
+                val extraStart = headerEnd - extraSize.toInt()
+                if (extraStart >= headerStart && extraHasType(bytes, extraStart, headerEnd, 1L)) return Status.PASSWORD
+            }
+            val next = headerEnd + dataSize.toInt()
+            if (next <= p) return Status.CLEAR
+            p = next
+            if (type == 5L) return Status.CLEAR
+        }
+        return Status.CLEAR
+    }
+
+    private fun extraHasType(bytes: ByteArray, start: Int, end: Int, wanted: Long): Boolean {
+        var p = start
+        while (p < end) {
+            val (size, after) = vint(bytes, p)
+            if (size < 0 || after > end) return false
+            val (type, typeAt) = vint(bytes, after)
+            if (type == wanted) return true
+            val next = after + size.toInt()
+            if (next <= p || next > end) return false
+            p = next
+            if (typeAt > end) return false
+        }
+        return false
+    }
+
+    private fun scan4(bytes: ByteArray, start: Int): Status {
+        var p = start
+        var guard = 0
+        while (p + 7 <= bytes.size && guard++ < 10_000) {
+            val type = bytes[p + 2].toInt() and 0xFF
+            val flags = (bytes[p + 3].toInt() and 0xFF) or ((bytes[p + 4].toInt() and 0xFF) shl 8)
+            val size = (bytes[p + 5].toInt() and 0xFF) or ((bytes[p + 6].toInt() and 0xFF) shl 8)
+            if (size < 7) return Status.CLEAR
+            if (type == 0x74 && flags and 0x0004 != 0) return Status.PASSWORD
+            var data = 0
+            if (type == 0x74 && p + 11 <= bytes.size) {
+                data = (bytes[p + 7].toInt() and 0xFF) or
+                    ((bytes[p + 8].toInt() and 0xFF) shl 8) or
+                    ((bytes[p + 9].toInt() and 0xFF) shl 16) or
+                    ((bytes[p + 10].toInt() and 0xFF) shl 24)
+            }
+            val next = p + size + data.coerceAtLeast(0)
+            if (next <= p || next > bytes.size) return Status.CLEAR
+            p = next
+        }
+        return Status.CLEAR
+    }
+
+    private fun vint(bytes: ByteArray, start: Int): Pair<Long, Int> {
+        var value = 0L
+        var shift = 0
+        var p = start
+        while (p < bytes.size && shift <= 63) {
+            val b = bytes[p].toInt() and 0xFF
+            value = value or ((b and 0x7F).toLong() shl shift)
+            p++
+            if (b and 0x80 == 0) return value to p
+            shift += 7
+        }
+        return -1L to p
+    }
+}
+
+private fun ByteArray.startsWith(prefix: ByteArray): Boolean {
+    if (size < prefix.size) return false
+    for (i in prefix.indices) if (this[i] != prefix[i]) return false
+    return true
+}

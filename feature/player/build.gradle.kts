@@ -31,6 +31,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(project(":core:text"))
     implementation(project(":tts"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)

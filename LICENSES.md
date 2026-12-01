@@ -48,7 +48,21 @@
 * **Does not allow:** the espeak-ng runtime or code (`libespeak-ng`, `espeakbridge`, piper-phonemize), `espeak-ng-data/`, or any
   other espeak-ng material in an APK. `scripts/check-voice-licences.py` fails on all of those.
 
-## F. Original art
+## F. Import formats
+
+No new third-party package is added for import. Converters for EPUB, FB2, DOCX, RTF, TXT, HTML, and Markdown, and the DRM-free MOBI / AZW3 / KF8 reader, are project code. PDF text-layer decisions go through the existing `:ocr` `PdfTextProbe` / `TextLayerAssessor` / `PdfTextLayerGate` path (Play: PdfiumAndroid already in `:ocr`; free: `PdfRenderer` / `PdfRendererPreV`, then OCR). Scanned pages use the existing `OcrPageRouter`.
+
+Considered and not added:
+
+| Library | Licence | Why it is not in this tree |
+|---|---|---|
+| junrar 8.1.2 (`com.github.junrar:junrar`, Maven Central, checked 2026-12-01) | UnRAR license | `scripts/licence-policy.json` denies UnRAR. CBR passwords are detected and refused; non-password CBR is not extracted. |
+| libarchive | BSD-2-Clause | Preferred RAR reader, not linked. Adding it would be a new native library and a 16 KB alignment gate. |
+| libmobi | LGPL-3.0-or-later | Not used. MOBI / AZW3 / KF8 are read by project code. Encryption type is detected and refused; there is no decryption and `USE_ENCRYPTION` is not built. |
+| DjVuLibre | GPL-2.0-or-later / GPL-3.0-or-later | Not shipped. DjVu is recognised and left closed in both flavours (off, including Play). |
+| Readium LCP, readium-adapter-pdfium, readium-adapter-pspdfkit | various / JitPack | Not added. No JitPack repository. |
+
+## G. Original art
 
 | Component | Licence | Flavours | What ships | Status |
 |---|---|---|---|---|

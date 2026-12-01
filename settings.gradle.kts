@@ -21,6 +21,7 @@ rootProject.name = "ebook-reader"
 include(":app")
 include(":core:model")
 include(":core:text")
+include(":core:formats")
 include(":feature:library")
 include(":feature:reader")
 include(":feature:player")
