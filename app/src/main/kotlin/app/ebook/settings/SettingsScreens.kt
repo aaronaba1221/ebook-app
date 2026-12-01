@@ -24,7 +24,16 @@ import app.ebook.ui.theme.PageTheme
 import app.ebook.ui.theme.ReaderPalettes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import app.ebook.ui.theme.ReaderBackgroundMath
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,11 +66,15 @@ fun DisplayScreen(
     onHighlightChange: (HighlightSettings) -> Unit,
     animatedLibraryHeader: Boolean,
     onAnimatedLibraryHeaderChange: (Boolean) -> Unit,
+    readerBackgroundStrength: Int,
+    onReaderBackgroundStrength: (Int) -> Unit,
     onTheme: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = ReaderPalettes.of(if (isSystemInDarkTheme()) PageTheme.DARK else PageTheme.LIGHT)
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val largeText = LocalDensity.current.fontScale >= 1.5f
+    val strengthLabel = if (readerBackgroundStrength <= 0) "Off" else "$readerBackgroundStrength%"
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
         Text("Display", style = MaterialTheme.typography.headlineSmall)
         TextButton(onClick = onTheme) { Text("Theme") }
@@ -71,8 +84,24 @@ fun DisplayScreen(
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Animated library header", modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Animated theme art")
+                Text("Library header and reader background", style = MaterialTheme.typography.bodyMedium)
+            }
             Switch(checked = animatedLibraryHeader, onCheckedChange = null)
+        }
+        Text("Reader background", style = MaterialTheme.typography.titleMedium)
+        Text(strengthLabel, style = MaterialTheme.typography.bodyLarge)
+        Slider(
+            value = readerBackgroundStrength.toFloat(),
+            onValueChange = { onReaderBackgroundStrength(it.toInt()) },
+            valueRange = 0f..100f,
+            enabled = !largeText,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (readerBackgroundStrength <= 0) "Off" else "$readerBackgroundStrength percent" },
+        )
+        Text("How visible the theme art is behind the page. Text stays readable.", style = MaterialTheme.typography.bodyMedium)
+        if (largeText) {
+            Text("Hidden while text is this large.", style = MaterialTheme.typography.bodyMedium)
         }
         Text("Highlight style", style = MaterialTheme.typography.titleMedium)
         Column(Modifier.selectableGroup()) {

@@ -54,10 +54,18 @@ class AudioTrackPcmSink(
     }
 
     override fun load(samples: ShortArray, startFrame: Long) {
+        // Pause and bump generation before taking writeLock. A WRITE_BLOCKING
+        // drain holds writeLock; pausing the track lets that write return, and
+        // the generation check drops the commit. Taking writeLock first deadlocks
+        // with that drain.
+        synchronized(lock) {
+            generation++
+            track?.pause()
+            isPlaying = false
+        }
         writeLock.lock()
         try {
             val snapshot = synchronized(lock) {
-                generation++
                 if (track == null) track = buildTrack(sampleRateHz)
                 val t = track ?: return
                 t.pause()
@@ -105,19 +113,23 @@ class AudioTrackPcmSink(
     }
 
     override fun pause() {
-        synchronized(lock) {
+        val event = synchronized(lock) {
             track?.pause()
             isPlaying = false
             refreshPlayhead(ended = false)
         }
+        dispatch(event)
     }
 
     override fun flush() {
+        synchronized(lock) {
+            generation++
+            track?.pause()
+            isPlaying = false
+        }
         writeLock.lock()
         try {
             synchronized(lock) {
-                generation++
-                track?.pause()
                 track?.flush()
                 buffer.clear()
                 startFrame = 0L
@@ -148,7 +160,8 @@ class AudioTrackPcmSink(
 
     /** Sample the AudioTrack playhead; the player should call this on its looper tick. */
     fun pollPlayhead() {
-        synchronized(lock) { refreshPlayhead(ended = false) }
+        val event = synchronized(lock) { refreshPlayhead(ended = false) }
+        dispatch(event)
     }
 
     override fun close() {
@@ -202,13 +215,20 @@ class AudioTrackPcmSink(
         return head.coerceAtMost(total)
     }
 
-    private fun refreshPlayhead(ended: Boolean) {
+    private fun refreshPlayhead(ended: Boolean): HeadEvent {
         val total = startFrame + buffer.committedFrames
         val clamped = currentPlayheadLocked()
         reportedPlayhead = clamped
         val atEnd = !buffer.hasUnwritten && total > 0 && clamped >= total
-        listener?.onPlayhead(clamped, total, ended || atEnd)
+        return HeadEvent(clamped, total, ended || atEnd)
     }
+
+    /** Invoke the listener outside [lock] so it can load/flush without deadlocking drain. */
+    private fun dispatch(event: HeadEvent) {
+        listener?.onPlayhead(event.frame, event.total, event.ended)
+    }
+
+    private data class HeadEvent(val frame: Long, val total: Long, val ended: Boolean)
 
     private fun releaseTrack() {
         try {

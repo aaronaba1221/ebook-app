@@ -28,6 +28,22 @@ class NormalizedText(val text: String, private val sourceOffsets: IntArray) {
         require(sourceOffsets.size == text.length + 1) { "offset map must have text.length + 1 entries" }
     }
 
+    /**
+     * First normalised index whose source offset is at or after [sourceOffset].
+     * The result is in `0..text.length`.
+     */
+    fun toNormalized(sourceOffset: Int): Int {
+        if (sourceOffset <= sourceOffsets.first()) return 0
+        if (sourceOffset >= sourceOffsets.last()) return text.length
+        var lo = 0
+        var hi = sourceOffsets.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (sourceOffsets[mid] < sourceOffset) lo = mid + 1 else hi = mid
+        }
+        return lo.coerceAtMost(text.length)
+    }
+
     /** Maps a half-open range in [text] back to a half-open range in the source. */
     fun toSource(range: TextRange): TextRange {
         require(range.end <= text.length) { "range $range outside normalised text of length ${text.length}" }

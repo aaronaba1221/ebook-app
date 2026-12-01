@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -35,7 +36,11 @@ data class ThemeSettings(
     val artThemeId: String = ArtThemes.DEFAULT_SLUG,
     val appearance: AppearanceMode = AppearanceMode.SYSTEM,
     val animatedLibraryHeader: Boolean = false,
+    val readerBackgroundStrength: Int = ReaderBackgroundMath.DEFAULT_STRENGTH,
+    val highlightStyle: HighlightStyle = HighlightStyle.PILL,
+    val tintCurrentSentence: Boolean = false,
 ) {
+    fun highlight(): HighlightSettings = HighlightSettings(highlightStyle, tintCurrentSentence)
     fun resolvedArtThemeId(): String =
         if (artThemeId in ArtThemes.SLUGS) artThemeId else ArtThemes.DEFAULT_SLUG
 }
@@ -51,6 +56,11 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
             artThemeId = prefs[KEY_ART_THEME] ?: ArtThemes.DEFAULT_SLUG,
             appearance = AppearanceMode.fromStored(prefs[KEY_APPEARANCE]),
             animatedLibraryHeader = prefs[KEY_ANIMATED_HEADER] == true,
+            readerBackgroundStrength = (prefs[KEY_READER_BACKGROUND] ?: ReaderBackgroundMath.DEFAULT_STRENGTH)
+                .coerceIn(0, 100),
+            highlightStyle = HighlightStyle.entries.firstOrNull { it.name == prefs[KEY_HIGHLIGHT_STYLE] }
+                ?: HighlightStyle.PILL,
+            tintCurrentSentence = prefs[KEY_TINT_SENTENCE] == true,
         )
     }
 
@@ -67,11 +77,25 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_ANIMATED_HEADER] = enabled }
     }
 
+    suspend fun setReaderBackgroundStrength(strength: Int) {
+        dataStore.edit { it[KEY_READER_BACKGROUND] = strength.coerceIn(0, 100) }
+    }
+
+    suspend fun setHighlight(settings: HighlightSettings) {
+        dataStore.edit {
+            it[KEY_HIGHLIGHT_STYLE] = settings.style.name
+            it[KEY_TINT_SENTENCE] = settings.tintCurrentSentence
+        }
+    }
+
     companion object {
         const val DATA_STORE_NAME = "display_theme"
         val KEY_ART_THEME = stringPreferencesKey("art_theme_id")
         val KEY_APPEARANCE = stringPreferencesKey("appearance_mode")
         val KEY_ANIMATED_HEADER = booleanPreferencesKey("animated_library_header")
+        val KEY_READER_BACKGROUND = intPreferencesKey("reader_background_strength")
+        val KEY_HIGHLIGHT_STYLE = stringPreferencesKey("highlight_style")
+        val KEY_TINT_SENTENCE = booleanPreferencesKey("tint_current_sentence")
     }
 }
 

@@ -60,18 +60,21 @@ class PollingWordHighlightClock(
     override val current: StateFlow<WordHighlight?> = _current.asStateFlow()
     override val highlights: Flow<WordHighlight> = _highlights.asSharedFlow()
 
-    /** Sample the playhead now (seek / skip). Emits only if the word changed. */
-    fun refresh() = sample()
+    /**
+     * Sample the playhead now (seek / skip). Emits only if the word changed.
+     * [force] also emits while paused, so a seek can move the highlight before audio resumes.
+     */
+    fun refresh(force: Boolean = false) = sample(force)
 
     private suspend fun loop() {
         while (true) {
             delay(pollInterval) // cancelled with the clock's job
-            sample()
+            sample(force = false)
         }
     }
 
     @Synchronized
-    private fun sample() {
+    private fun sample(force: Boolean = false) {
         val snap = source.snapshot()
         if (snap == null) {
             _current.value = null
@@ -79,8 +82,9 @@ class PollingWordHighlightClock(
             hasEmitted = false
             return
         }
-        if (!snap.isPlaying) {
+        if (!snap.isPlaying && !force) {
             // Freeze: do not follow a playhead that still advances under a pause flag.
+            // A forced sample (seek / skip) still moves the word while paused.
             return
         }
         val word = snap.timing.wordAtFrame(snap.atFrame)

@@ -52,6 +52,16 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
         /** Playback may start only after the explainer has been dismissed, or when the voice is not cloned. */
         fun mayStartPlayback(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
             !shouldShowExplainer(explainerDismissed, voiceKind)
+
+        /**
+         * Why Play cannot start, or null when it can.
+         * A null DataStore value is not a silent no-op: the player shows this reason.
+         */
+        fun playbackBlockReason(explainerKnown: Boolean?, voiceKind: ReadAloudVoiceKind): String? = when {
+            explainerKnown == null -> "Checking the voice notice…"
+            !mayStartPlayback(explainerKnown, voiceKind) -> "Tap Got it on the AI voice notice, then play."
+            else -> null
+        }
     }
 }
 

@@ -24,6 +24,9 @@ class ThemePreferencesTest {
         assertEquals(ArtThemes.DEFAULT_SLUG, settings.resolvedArtThemeId())
         assertEquals(AppearanceMode.SYSTEM, settings.appearance)
         assertFalse(settings.animatedLibraryHeader)
+        assertEquals(70, settings.readerBackgroundStrength)
+        assertEquals(HighlightStyle.PILL, settings.highlightStyle)
+        assertFalse(settings.tintCurrentSentence)
     }
 
     @Test fun selectionAndAppearancePersist() = runBlocking {

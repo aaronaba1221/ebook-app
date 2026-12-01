@@ -42,6 +42,17 @@ sealed interface SynthesisQueueEvent {
     /** The sentence's speak() has finished. [SynthesizedSentence.pcm] is everything produced. */
     data class Ready(val item: SynthesizedSentence) : SynthesisQueueEvent
     data class Failed(val index: Int, val utteranceId: String, val reason: String) : SynthesisQueueEvent
+
+    /**
+     * A self-playing engine (system TTS) spoke or moved to a word. No PCM is attached.
+     * [finished] means the utterance ended and the player may advance.
+     */
+    data class Spoken(
+        val index: Int,
+        val utteranceId: String,
+        val word: app.ebook.core.model.TextRange?,
+        val finished: Boolean,
+    ) : SynthesisQueueEvent
 }
 
 /**
@@ -87,6 +98,8 @@ class LookaheadSynthesisQueue(
     private val engine: SpeechEngine,
     override val lookahead: Int = 1,
     private val prefetchEnabled: () -> Boolean = { true },
+    /** UI rate applied to each [SpeechRequest] when synthesis of that sentence starts. */
+    private val playbackSpeed: () -> Float = { 1f },
 ) : SynthesisQueue {
     init {
         require(lookahead >= 0) { "lookahead must be >= 0" }
@@ -150,9 +163,10 @@ class LookaheadSynthesisQueue(
                         emit(event)
                         // Release once per sentence. A clause chunk must not free a slot
                         // or the next sentence would start before this one has finished.
-                        if (event is SynthesisQueueEvent.Ready || event is SynthesisQueueEvent.Failed) {
-                            inFlight.release()
-                        }
+                        val releaseSlot = event is SynthesisQueueEvent.Ready ||
+                            event is SynthesisQueueEvent.Failed ||
+                            (event is SynthesisQueueEvent.Spoken && event.finished)
+                        if (releaseSlot) inFlight.release()
                     }
                 } finally {
                     producer.cancel()
@@ -168,6 +182,9 @@ class LookaheadSynthesisQueue(
         sentence: QueuedSentence,
         emit: suspend (SynthesisQueueEvent) -> Unit,
     ): SynthesizeResult {
+        val speed = playbackSpeed()
+        val request = if (speed == sentence.request.speed) sentence.request else sentence.request.copy(speed = speed)
+        if (!engine.producesPcm) return synthesizeSelf(sentence, request, emit)
         return try {
             val pcm = ShortArrayBuffer()
             var sampleRate = 0
@@ -175,7 +192,7 @@ class LookaheadSynthesisQueue(
             val wordRanges = ArrayList<SpeechEvent.WordRange>()
             var sentenceBase = 0L
             var lastRelative = Long.MIN_VALUE
-            engine.speak(sentence.request).collect { event ->
+            engine.speak(request).collect { event ->
                 if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
                 when (event) {
                     is SpeechEvent.Audio -> {
@@ -223,6 +240,46 @@ class LookaheadSynthesisQueue(
                 SynthesisQueueEvent.Failed(
                     sentence.index,
                     sentence.request.utteranceId,
+                    e.message ?: e::class.simpleName ?: "synthesis failed",
+                ),
+            )
+            SynthesizeResult.Sent
+        }
+    }
+
+    /** System TTS plays itself. Do not invent an empty PCM buffer for the AudioTrack. */
+    private suspend fun synthesizeSelf(
+        sentence: QueuedSentence,
+        request: SpeechRequest,
+        emit: suspend (SynthesisQueueEvent) -> Unit,
+    ): SynthesizeResult {
+        return try {
+            engine.speak(request).collect { event ->
+                if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
+                when (event) {
+                    is SpeechEvent.WordRange -> emit(
+                        SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, event.range, finished = false),
+                    )
+                    is SpeechEvent.Done -> emit(
+                        SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, word = null, finished = true),
+                    )
+                    is SpeechEvent.Failed -> {
+                        emit(SynthesisQueueEvent.Failed(sentence.index, request.utteranceId, event.reason))
+                        return@collect
+                    }
+                    is SpeechEvent.Audio, is SpeechEvent.Started -> Unit
+                }
+            }
+            SynthesizeResult.Sent
+        } catch (_: SeekCancelled) {
+            SynthesizeResult.Cancelled
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emit(
+                SynthesisQueueEvent.Failed(
+                    sentence.index,
+                    request.utteranceId,
                     e.message ?: e::class.simpleName ?: "synthesis failed",
                 ),
             )
@@ -335,6 +392,7 @@ private fun eventIndex(event: SynthesisQueueEvent): Int = when (event) {
     is SynthesisQueueEvent.Chunk -> event.item.sentence.index
     is SynthesisQueueEvent.Ready -> event.item.sentence.index
     is SynthesisQueueEvent.Failed -> event.index
+    is SynthesisQueueEvent.Spoken -> event.index
 }
 
 private sealed interface SynthesizeResult {

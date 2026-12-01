@@ -24,6 +24,14 @@ class SpeakableTextNormalizerTest {
         assertEquals("won\u00ADder", src.substring(back.start, back.end))
     }
 
+    @Test fun mapsASourceOffsetIntoNormalisedText() {
+        val src = "One  won\u00ADder"
+        val norm = n.normalize(src)
+        assertEquals(0, norm.toNormalized(0))
+        val wonder = norm.text.indexOf("wonder")
+        assertEquals(wonder, norm.toNormalized(src.indexOf("won")))
+    }
+
     @Test fun segmentsSentences() {
         val text = "It was late. Was it? Yes!"
         val s = BreakIteratorSentenceSegmenter().sentences(text, Locale.ENGLISH).map { text.substring(it.start, it.end) }
