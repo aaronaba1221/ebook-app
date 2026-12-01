@@ -43,6 +43,40 @@ class ReadAloudDisclosurePreferencesTest {
         )
     }
 
+    @Test fun firstOpenUsesTheSameFlagAndDoesNotDependOnVoiceKind() {
+        assertTrue(
+            ReadAloudDisclosurePreferences.shouldShowOnFirstOpen(
+                explainerDismissed = false,
+                atStartDestination = true,
+            ),
+        )
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowOnFirstOpen(
+                explainerDismissed = true,
+                atStartDestination = true,
+            ),
+        )
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowOnFirstOpen(
+                explainerDismissed = false,
+                atStartDestination = false,
+            ),
+        )
+        // Dismissing from either host clears the only flag, so the other host stays hidden.
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowExplainer(
+                explainerDismissed = true,
+                voiceKind = ReadAloudVoiceKind.CLONED,
+            ),
+        )
+        assertFalse(
+            ReadAloudDisclosurePreferences.shouldShowOnFirstOpen(
+                explainerDismissed = true,
+                atStartDestination = true,
+            ),
+        )
+    }
+
     @Test fun gotItPersistsTheDataStoreFlag() = runBlocking {
         val store = PreferenceDataStoreFactory.create(
             produceFile = { File(tmp, "disclosure.preferences_pb") },
