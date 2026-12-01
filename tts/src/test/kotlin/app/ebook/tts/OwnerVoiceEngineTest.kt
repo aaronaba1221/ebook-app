@@ -16,6 +16,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class OwnerVoiceEngineTest {
 
@@ -74,6 +75,95 @@ class OwnerVoiceEngineTest {
         assertTrue(events.first() is SpeechEvent.Started)
         assertTrue(events.any { it is SpeechEvent.Audio })
         assertTrue(events.last() is SpeechEvent.Done)
+        engine.close()
+    }
+
+    @Test fun longSentenceGeneratesOncePerClauseAndKeepsSentenceOffsets(@TempDir tmp: File) = runTest {
+        val dir = VoiceTestAssets.isolatedCandidateWithModel(File(tmp, "candidate"))
+        val batches = mutableListOf<Int>()
+        val fake = CandidateSynthesizer { phonemes, _ ->
+            batches += phonemes.size
+            CandidatePcm(ShortArray(50), 22_050)
+        }
+        val engine = OwnerVoiceEngine.load(
+            dir,
+            VoiceTestAssets.lexiconFile(),
+            VoiceTestAssets.g2pFile(),
+            sherpaJni = SherpaJni(arrayOf("arm64-v8a")) { },
+            synthesizerFactory = { fake },
+        )
+        val sentence = List(8) { "one two three four five" }.joinToString(", ")
+        val events = engine.speak(SpeechRequest("u", sentence)).toList()
+        assertTrue(batches.size > 1, "expected one generate per clause, calls=$batches")
+        assertTrue(batches.all { it == 1 }, "each generateWithConfig is one clause: $batches")
+        val audio = events.filterIsInstance<SpeechEvent.Audio>().single()
+        assertEquals(batches.size * 50, audio.samples.size)
+        val words = events.filterIsInstance<SpeechEvent.WordRange>()
+        assertEquals(0, words.first().range.start)
+        assertTrue(words.any { (it.atFrame ?: 0L) >= 50L })
+        assertTrue(words.all { it.range.end <= sentence.length })
+        engine.close()
+    }
+
+    @Test fun twoShortSentencesStaySeparateGeneratesWithUtteranceOffsets(@TempDir tmp: File) = runTest {
+        val dir = VoiceTestAssets.isolatedCandidateWithModel(File(tmp, "candidate"))
+        val calls = AtomicInteger(0)
+        val fake = CandidateSynthesizer { phonemes, _ ->
+            calls.incrementAndGet()
+            assertEquals(1, phonemes.size)
+            CandidatePcm(ShortArray(10), 22_050)
+        }
+        val engine = OwnerVoiceEngine.load(
+            dir,
+            VoiceTestAssets.lexiconFile(),
+            VoiceTestAssets.g2pFile(),
+            sherpaJni = SherpaJni(arrayOf("arm64-v8a")) { },
+            synthesizerFactory = { fake },
+        )
+        val text = "Hello world. Hello world."
+        val events = engine.speak(SpeechRequest("u", text)).toList()
+        assertEquals(2, calls.get())
+        val words = events.filterIsInstance<SpeechEvent.WordRange>()
+        assertEquals(0, words.first().range.start)
+        val secondHello = words.first { it.range.start > 0 && text.substring(it.range.start, it.range.end).startsWith("Hello") }
+        assertTrue(secondHello.range.start > "Hello world.".length)
+        assertTrue((secondHello.atFrame ?: 0L) >= 10L)
+        engine.close()
+    }
+
+    @Test fun thermalThreadChangeRebuildsTheSynthesizerOnlyWhenApplied(@TempDir tmp: File) = runTest {
+        val dir = VoiceTestAssets.isolatedCandidateWithModel(File(tmp, "candidate"))
+        val policy = ThermalInferencePolicy()
+        val creates = AtomicInteger(0)
+        val fake = CandidateSynthesizer { _, _ -> CandidatePcm(ShortArray(8), 22_050) }
+        val engine = OwnerVoiceEngine.load(
+            dir,
+            VoiceTestAssets.lexiconFile(),
+            VoiceTestAssets.g2pFile(),
+            sherpaJni = SherpaJni(arrayOf("arm64-v8a")) { },
+            synthesizerFactory = {
+                creates.incrementAndGet()
+                fake
+            },
+            thermalPolicy = policy,
+        )
+        suspend fun speak() {
+            engine.speak(SpeechRequest("u", "Hello world.")).toList()
+        }
+        speak()
+        assertEquals(1, creates.get())
+        policy.onStatus(ThermalInferencePolicy.STATUS_MODERATE)
+        speak()
+        assertEquals(1, creates.get())
+        policy.onStatus(ThermalInferencePolicy.STATUS_MODERATE)
+        speak()
+        assertEquals(2, creates.get())
+        policy.onStatus(ThermalInferencePolicy.STATUS_LIGHT)
+        speak()
+        assertEquals(2, creates.get())
+        policy.onStatus(ThermalInferencePolicy.STATUS_NONE)
+        speak()
+        assertEquals(3, creates.get())
         engine.close()
     }
 

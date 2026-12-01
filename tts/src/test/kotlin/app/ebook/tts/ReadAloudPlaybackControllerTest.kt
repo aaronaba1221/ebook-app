@@ -184,6 +184,62 @@ class ReadAloudPlaybackControllerTest {
         }
     }
 
+    @Test fun thermalPrefetchOffSynthesizesOnlyTheCurrentSentenceUntilItEnds() = runTest {
+        val started = mutableListOf<String>()
+        val engine = recordingEngine(started)
+        val sink = FakeSink()
+        ReadAloudPlaybackController(
+            engine,
+            sink,
+            FakeFocus(),
+            backgroundScope,
+            prefetchEnabled = { false },
+        ).use { player ->
+            player.load(session())
+            runCurrent()
+            assertEquals(listOf("a"), started)
+            assertTrue(player.play())
+            runCurrent()
+            sink.advanceTo(10)
+            runCurrent()
+            assertEquals(listOf("a", "b"), started)
+            assertEquals(1, player.currentSentenceIndex.value)
+        }
+    }
+
+    @Test fun restoringPrefetchSynthesizesTheRestOfTheSession() = runTest {
+        val started = mutableListOf<String>()
+        var prefetch = false
+        val engine = recordingEngine(started)
+        ReadAloudPlaybackController(
+            engine,
+            FakeSink(),
+            FakeFocus(),
+            backgroundScope,
+            prefetchEnabled = { prefetch },
+        ).use { player ->
+            player.load(session())
+            runCurrent()
+            assertEquals(listOf("a"), started)
+            prefetch = true
+            player.onPrefetchPolicyChanged()
+            runCurrent()
+            assertEquals(listOf("a", "b", "c"), started)
+        }
+    }
+
+    private fun recordingEngine(started: MutableList<String>): SpeechEngine {
+        val fake = FakeEngine(pcm)
+        return object : SpeechEngine by fake {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                started += request.utteranceId
+                emit(SpeechEvent.Started(request.utteranceId))
+                emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(0), 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+    }
+
     @Test fun stopAbandonsFocus() = runTest {
         val sink = FakeSink(); val focus = FakeFocus()
         ReadAloudPlaybackController(FakeEngine(mapOf("a" to ShortArray(10))), sink, focus, backgroundScope).use { player ->

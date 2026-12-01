@@ -48,9 +48,10 @@ class ReadAloudPlaybackController(
     private val focus: AudioFocusGate,
     private val scope: CoroutineScope,
     private val lookahead: Int = 1,
+    private val prefetchEnabled: () -> Boolean = { true },
 ) : PlayheadSource, WordHighlightClock, AutoCloseable {
 
-    private val queue = LookaheadSynthesisQueue(engine, lookahead)
+    private val queue = LookaheadSynthesisQueue(engine, lookahead, prefetchEnabled)
 
     private val _isPlaying = MutableStateFlow(false)
     private val _currentSentenceIndex = MutableStateFlow(0)
@@ -241,6 +242,26 @@ class ReadAloudPlaybackController(
         pause(ReadAloudPauseReason.BECOMING_NOISY)
     }
 
+    /**
+     * Thermal prefetch changed. Does not rebuild the speech engine.
+     * While prefetch is off, synthesis of later sentences is cancelled and only the
+     * current sentence is queued. Restoring prefetch continues from the next sentence.
+     */
+    fun onPrefetchPolicyChanged() {
+        queue.notifyPrefetchChanged()
+        if (session == null) return
+        if (!prefetchEnabled()) {
+            queue.cancelFrom(_currentSentenceIndex.value + 1)
+            return
+        }
+        val current = _currentSentenceIndex.value
+        val start = when {
+            prepared[current] == null && collectJob?.isActive != true -> current
+            else -> current + 1
+        }
+        startCollectionFrom(start)
+    }
+
     override fun snapshot(): PlayheadSnapshot? {
         val item = prepared[_currentSentenceIndex.value] ?: return null
         return PlayheadSnapshot(
@@ -282,7 +303,8 @@ class ReadAloudPlaybackController(
         val previous = collectJob
         collectJob = scope.launch {
             previous?.join()
-            val toEnqueue = sentences.filter { it.index >= startIndex && !prepared.containsKey(it.index) }
+            val pending = sentences.filter { it.index >= startIndex && !prepared.containsKey(it.index) }
+            val toEnqueue = if (prefetchEnabled()) pending else pending.take(1)
             if (toEnqueue.isEmpty()) return@launch
             try {
                 queue.enqueue(toEnqueue).collect { event ->

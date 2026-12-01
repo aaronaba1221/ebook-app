@@ -3,6 +3,7 @@
 package app.ebook.tts.engines
 
 import app.ebook.tts.CandidateVoiceConfig
+import app.ebook.tts.ThermalInferencePolicy
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -26,7 +27,11 @@ fun interface CandidateSynthesizer : AutoCloseable {
 class SherpaCandidateSynthesizer(
     modelDir: File,
     private val config: CandidateVoiceConfig,
-    numThreads: Int = 2,
+    /**
+     * Shipping default is 2. [app.ebook.tts.ThermalInferencePolicy] passes 1 at
+     * MODERATE or hotter. Do not default this to 4.
+     */
+    numThreads: Int = ThermalInferencePolicy.COOL_THREADS,
 ) : CandidateSynthesizer {
     private val tts: OfflineTts
 

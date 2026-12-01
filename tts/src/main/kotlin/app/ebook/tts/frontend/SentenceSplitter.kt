@@ -2,7 +2,14 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.tts.frontend
 
-/** Piper-compatible split: `.` `!` `?` end a sentence, `,` `;` `:` do not. */
+import app.ebook.core.model.TextRange
+
+/**
+ * Piper-compatible split: `.` `!` `?` end a sentence, `,` `;` `:` do not.
+ *
+ * The sentence remains the seek and word-highlight unit. Long sentences are
+ * subdivided for synthesis by [ClauseSplitter]; that split is not a new sentence.
+ */
 object SentenceSplitter {
     private val ABBR = setOf(
         "mr", "mrs", "ms", "dr", "prof", "st", "vs", "sr", "jr", "etc", "e.g", "i.e",
@@ -38,6 +45,24 @@ object SentenceSplitter {
         }
         val rest = sb.toString().trim()
         if (rest.isNotEmpty()) out.add(rest)
+        return out
+    }
+
+    /**
+     * Same pieces as [split], as half-open ranges into [text].
+     * Offsets match the trimmed sentence strings, so clause timings can be shifted
+     * back onto the original utterance.
+     */
+    fun spans(text: String): List<TextRange> {
+        val parts = split(text)
+        val out = ArrayList<TextRange>(parts.size)
+        var from = 0
+        for (part in parts) {
+            val at = text.indexOf(part, from)
+            if (at < 0) continue
+            out.add(TextRange(at, at + part.length))
+            from = at + part.length
+        }
         return out
     }
 

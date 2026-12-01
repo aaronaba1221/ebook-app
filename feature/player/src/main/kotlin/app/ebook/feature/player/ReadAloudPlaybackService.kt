@@ -10,8 +10,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.ebook.tts.BundledVoiceState
+import app.ebook.tts.DeviceThermalMonitor
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.SpeechEngine
+import app.ebook.tts.ThermalInferencePolicy
 import app.ebook.tts.engines.OwnerVoiceEngine
 import app.ebook.tts.engines.SystemTtsEngine
 import app.ebook.tts.SpeechEvent
@@ -53,6 +55,8 @@ class ReadAloudPlaybackService : MediaSessionService() {
     private var becomingNoisy: BecomingNoisyMonitor? = null
     private var audioFocus: AndroidAudioFocus? = null
     private var sink: AudioTrackPcmSink? = null
+    private val thermalPolicy = ThermalInferencePolicy()
+    private var thermalMonitor: DeviceThermalMonitor? = null
 
     /**
      * Engine used until the reader attaches a real TimedSpeechEngine. Swap by assigning
@@ -92,8 +96,13 @@ class ReadAloudPlaybackService : MediaSessionService() {
             sink = pcmSink,
             focus = focus,
             scope = serviceScope,
+            prefetchEnabled = { thermalPolicy.snapshot().prefetchEnabled },
         )
         controller = ctrl
+        // Listener updates the policy only. The engine rebuilds threads on the next clause.
+        thermalMonitor = DeviceThermalMonitor(applicationContext, thermalPolicy) {
+            serviceScope.launch { controller?.onPrefetchPolicyChanged() }
+        }
         val pcmPlayer = Media3PcmReadAloudPlayer(
             looper = thread.looper,
             controller = ctrl,
@@ -110,6 +119,8 @@ class ReadAloudPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        thermalMonitor?.close()
+        thermalMonitor = null
         becomingNoisy?.setListening(false)
         session?.run {
             player.release()
@@ -130,7 +141,13 @@ class ReadAloudPlaybackService : MediaSessionService() {
     private suspend fun speechEngineFor(state: BundledVoiceState): SpeechEngine {
         return ReadAloudEngineResolver.resolve(
             useBundledVoice = state.useBundled,
-            ownerFactory = { OwnerVoiceEngine.fromContext(applicationContext, copyModel = state.copyModel) },
+            ownerFactory = {
+                OwnerVoiceEngine.fromContext(
+                    applicationContext,
+                    copyModel = state.copyModel,
+                    thermalPolicy = thermalPolicy,
+                )
+            },
             systemFactory = { SystemTtsEngine(applicationContext) },
             onOwnerInitFailed = { error ->
                 Log.w(TAG, "Owner voice init failed; falling back to system TTS", error)
