@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -23,23 +22,19 @@ import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.SpeechEngine
-import kotlinx.coroutines.launch
 
 /**
  * STUB. Playback starts only from a user action. When the bundled candidate voice is in use,
- * Wren's first-run "AI voice" explainer is shown once, and the visible "AI voice" label
- * (text, not art) stays on the screen and on media controls.
+ * Wren's first-run "AI voice" explainer is shown once (same sheet and DataStore flag as the
+ * launcher start destination), and the visible "AI voice" label (text, not art) stays on
+ * the screen and on media controls.
  */
 @Composable
 fun PlayerScreen(engine: SpeechEngine?, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val disclosure = remember { context.readAloudDisclosurePreferences() }
     val bundled = remember { context.bundledVoicePreferences() }
-    val dismissed by disclosure.explainerDismissed.collectAsState(initial = false)
     val bundledState by bundled.state.collectAsState(initial = BundledVoiceState())
     val voiceKind = if (bundledState.useBundled) ReadAloudVoiceKind.CLONED else ReadAloudVoiceKind.SYSTEM
-    val showExplainer = ReadAloudDisclosurePreferences.shouldShowExplainer(dismissed, voiceKind)
-    val scope = rememberCoroutineScope()
 
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Now playing", style = MaterialTheme.typography.headlineMedium)
@@ -53,10 +48,7 @@ fun PlayerScreen(engine: SpeechEngine?, onBack: () -> Unit, modifier: Modifier =
         Button(onClick = onBack) { Text("Back") }
     }
 
-    if (showExplainer) {
-        ReadAloudExplainerBottomSheet(
-            onGotIt = { scope.launch { disclosure.markExplainerGotIt() } },
-            onDismissRequest = { /* swiping away does not set the DataStore flag */ },
-        )
+    ReadAloudExplainerHost { dismissed ->
+        ReadAloudDisclosurePreferences.shouldShowExplainer(dismissed, voiceKind)
     }
 }

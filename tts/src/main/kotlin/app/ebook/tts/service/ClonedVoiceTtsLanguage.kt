@@ -60,8 +60,11 @@ object ClonedVoiceTtsLanguage {
     fun isKnownVoiceName(voiceName: String?): Boolean =
         voiceName?.trim().equals(VOICE_NAME, ignoreCase = true)
 
-    /** Sample sentence for `GET_SAMPLE_TEXT`. Neutral; no quality claim. */
-    const val SAMPLE_TEXT = "This is a sample of the owner voice."
+    /**
+     * Sample sentence for `GET_SAMPLE_TEXT` / listen-in-settings.
+     * Must match `tts_sample_text`. Names the speaker. Not a quality claim.
+     */
+    const val SAMPLE_TEXT = "This is a sample of an AI copy of Aaron’s voice."
 
     fun sampleText(lang: String?, country: String?, variant: String? = null): String? {
         if (lang.isNullOrBlank()) return SAMPLE_TEXT

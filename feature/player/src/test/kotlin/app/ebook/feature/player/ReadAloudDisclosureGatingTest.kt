@@ -79,13 +79,80 @@ class ReadAloudDisclosureGatingTest {
         )
     }
 
-    private fun stringsXml(): File {
-        val candidates = listOf(
-            File("src/main/res/values/strings.xml"),
-            File("feature/player/src/main/res/values/strings.xml"),
+    @Test fun settingsCopyNamesAaronVoiceWithoutQualityOrSizeClaims() {
+        val xml = stringsXml().readText()
+        assertEquals(
+            "Books are read aloud by an AI copy of your voice.",
+            stringValue(xml, "read_aloud_settings_voice_supporting"),
         )
+        assertEquals(
+            "Other apps can use it too, from your phone\u2019s text-to-speech settings, where it\u2019s listed as \u201cAaron voice.\u201d",
+            stringValue(xml, "read_aloud_settings_other_apps"),
+        )
+        assertEquals(
+            "Use your AI voice (candidate)",
+            stringValue(xml, "read_aloud_settings_use_bundled_voice"),
+        )
+        assertEquals(
+            "This app uses the device voice. Other apps that ask for this voice are told it isn\u2019t available.",
+            stringValue(xml, "read_aloud_settings_use_bundled_voice_off"),
+        )
+        assertEquals(
+            "The bundled AI voice has been removed from this device.",
+            stringValue(xml, "read_aloud_settings_voice_removed"),
+        )
+        assertEquals(
+            "It still appears in your phone\u2019s text-to-speech list. Other apps that ask for it are told it isn\u2019t available.",
+            stringValue(xml, "read_aloud_settings_voice_removed_still_listed"),
+        )
+        assertEquals("Restore the voice", stringValue(xml, "read_aloud_settings_restore_voice"))
+        val deleteBody = stringValue(xml, "read_aloud_settings_delete_voice_body")
+        assertTrue(deleteBody.contains("about 64 MB"), deleteBody)
+        assertFalse(deleteBody.contains("63.5"), deleteBody)
+        assertFalse(xml.contains("Uses the device voice instead."))
+        assertFalse(xml.contains("63.5"))
+        for (name in listOf(
+            "read_aloud_settings_voice_supporting",
+            "read_aloud_settings_other_apps",
+            "read_aloud_settings_use_bundled_voice",
+            "read_aloud_settings_use_bundled_voice_off",
+            "read_aloud_settings_voice_removed",
+            "read_aloud_settings_voice_removed_still_listed",
+            "read_aloud_settings_delete_voice_body",
+            "read_aloud_explainer_body",
+        )) {
+            val value = stringValue(xml, name).lowercase()
+            assertFalse(value.contains("natural"), name)
+            assertFalse(value.contains("quality"), name)
+            assertFalse(value.contains("realistic"), name)
+            assertFalse(value.contains("indistinguishable"), name)
+            assertFalse(value.contains("sounds like"), name)
+        }
+    }
+
+    @Test fun explainerSheetScrollsAtLargeFontAndKeepsATalkBackHeading() {
+        val source = uiSource().readText()
+        assertTrue(source.contains("verticalScroll"))
+        assertTrue(source.contains("heading()"))
+        assertFalse(source.contains(".height("))
+        assertFalse(source.contains("requiredHeight"))
+        assertFalse(source.contains("maxLines"))
+    }
+
+    private fun stringsXml(): File = moduleFile(
+        "src/main/res/values/strings.xml",
+        "feature/player/src/main/res/values/strings.xml",
+    )
+
+    private fun uiSource(): File = moduleFile(
+        "src/main/kotlin/app/ebook/feature/player/ReadAloudDisclosureUi.kt",
+        "feature/player/src/main/kotlin/app/ebook/feature/player/ReadAloudDisclosureUi.kt",
+    )
+
+    private fun moduleFile(vararg relative: String): File {
+        val candidates = relative.map { File(it) } + relative.map { File("..", it) }
         return candidates.firstOrNull { it.isFile }
-            ?: error("feature/player strings.xml not found from ${System.getProperty("user.dir")}")
+            ?: error("${relative.first()} not found from ${System.getProperty("user.dir")}")
     }
 
     private fun stringValue(xml: String, name: String): String {

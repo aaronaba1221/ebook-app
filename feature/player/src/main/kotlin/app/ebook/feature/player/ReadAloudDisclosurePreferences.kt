@@ -14,8 +14,16 @@ import kotlinx.coroutines.flow.map
 
 /**
  * DataStore flag for Wren's first-run cloned-voice explainer (DESIGN.md §14 Q14, 2026-11-29).
- * "Got it" is stored under [KEY_EXPLAINER_GOT_IT]. The sheet is shown only before the first
- * cloned-voice playback and only while this flag is false.
+ * "Got it" is stored under [KEY_EXPLAINER_GOT_IT].
+ *
+ * The same flag gates both hosts of [ReadAloudExplainerBottomSheet]:
+ * - [shouldShowOnFirstOpen] on the launcher start destination, the first time the app
+ *   opens, so the disclosure is not delayed until an in-app playback. Another app can
+ *   bind the system engine before the user plays a book here. This check does not
+ *   depend on which in-app voice is selected.
+ * - [shouldShowExplainer] on the player, before cloned-voice playback, if Got it has
+ *   not been tapped (a swipe does not set the flag).
+ * Tapping Got it in either place hides both. The user is not asked twice.
  */
 class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preferences>) {
 
@@ -33,6 +41,13 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
 
         fun shouldShowExplainer(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
             voiceKind == ReadAloudVoiceKind.CLONED && !explainerDismissed
+
+        /**
+         * Launcher start destination (the library). Shown until the same
+         * [KEY_EXPLAINER_GOT_IT] flag the player uses is set.
+         */
+        fun shouldShowOnFirstOpen(explainerDismissed: Boolean, atStartDestination: Boolean): Boolean =
+            atStartDestination && !explainerDismissed
 
         /** Playback may start only after the explainer has been dismissed, or when the voice is not cloned. */
         fun mayStartPlayback(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =

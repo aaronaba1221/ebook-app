@@ -26,6 +26,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.PlayerScreen
+import app.ebook.feature.player.ReadAloudDisclosurePreferences
+import app.ebook.feature.player.ReadAloudExplainerHost
 import app.ebook.feature.player.ReadAloudSettingsScreen
 import app.ebook.feature.reader.ReaderScreen
 import app.ebook.notices.NoticesScreen
@@ -42,7 +44,10 @@ import app.ebook.ui.theme.ThemeSettings
 import app.ebook.ui.theme.themePreferences
 import kotlinx.coroutines.launch
 
-/** Single activity. Navigation is a plain back-stack of route strings until navigation-compose is added. */
+/**
+ * Single activity. Navigation is a plain back-stack of route strings until navigation-compose
+ * is added. The launcher start destination is [Routes.LIBRARY].
+ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -123,6 +128,15 @@ class MainActivity : ComponentActivity() {
                             )
                             Routes.SETTINGS_READ_ALOUD -> ReadAloudSettingsScreen(onBack = ::back)
                             Routes.NOTICES -> NoticesScreen(onBack = ::back)
+                        }
+                        // Same sheet and DataStore flag as the player. First install opens
+                        // on the library, before another app can be the first thing to speak
+                        // with the system engine. Got it on either host hides both.
+                        ReadAloudExplainerHost { dismissed ->
+                            ReadAloudDisclosurePreferences.shouldShowOnFirstOpen(
+                                explainerDismissed = dismissed,
+                                atStartDestination = stack.last() == Routes.LIBRARY,
+                            )
                         }
                     }
                 }
