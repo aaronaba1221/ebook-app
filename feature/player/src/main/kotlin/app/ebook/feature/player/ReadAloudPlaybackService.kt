@@ -3,8 +3,9 @@
 package app.ebook.feature.player
 
 import android.media.AudioManager
-import android.util.Log
+import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
@@ -57,6 +58,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
     private var sink: AudioTrackPcmSink? = null
     private val thermalPolicy = ThermalInferencePolicy()
     private var thermalMonitor: DeviceThermalMonitor? = null
+    private var thermalHandler: Handler? = null
 
     /**
      * Engine used until the reader attaches a real TimedSpeechEngine. Swap by assigning
@@ -100,8 +102,12 @@ class ReadAloudPlaybackService : MediaSessionService() {
         )
         controller = ctrl
         // Listener updates the policy only. The engine rebuilds threads on the next clause.
+        // Prefetch bookkeeping touches the controller, so it runs on the playback looper
+        // rather than on Dispatchers.Default.
+        val handler = Handler(thread.looper)
+        thermalHandler = handler
         thermalMonitor = DeviceThermalMonitor(applicationContext, thermalPolicy) {
-            serviceScope.launch { controller?.onPrefetchPolicyChanged() }
+            handler.post { controller?.onPrefetchPolicyChanged() }
         }
         val pcmPlayer = Media3PcmReadAloudPlayer(
             looper = thread.looper,
@@ -119,6 +125,8 @@ class ReadAloudPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        thermalHandler?.removeCallbacksAndMessages(null)
+        thermalHandler = null
         thermalMonitor?.close()
         thermalMonitor = null
         becomingNoisy?.setListening(false)

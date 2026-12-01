@@ -147,22 +147,32 @@ class OwnerVoiceEngineTest {
             },
             thermalPolicy = policy,
         )
+        val live = AtomicInteger(ThermalInferencePolicy.STATUS_NONE)
+        policy.currentStatus = { live.get() }
         suspend fun speak() {
             engine.speak(SpeechRequest("u", "Hello world.")).toList()
         }
         speak()
         assertEquals(1, creates.get())
-        policy.onStatus(ThermalInferencePolicy.STATUS_MODERATE)
-        speak()
+        assertTrue(policy.onListenerStatus(ThermalInferencePolicy.STATUS_MODERATE))
+        assertEquals(1, policy.snapshot().numThreads)
         assertEquals(1, creates.get())
-        policy.onStatus(ThermalInferencePolicy.STATUS_MODERATE)
+        live.set(ThermalInferencePolicy.STATUS_MODERATE)
         speak()
         assertEquals(2, creates.get())
-        policy.onStatus(ThermalInferencePolicy.STATUS_LIGHT)
-        speak()
+        assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
+        assertEquals(1, policy.snapshot().numThreads)
         assertEquals(2, creates.get())
-        policy.onStatus(ThermalInferencePolicy.STATUS_NONE)
+        // Re-read is still hot, so the LIGHT listener is not confirmed and the
+        // session built for 1 thread is kept.
         speak()
+        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(2, creates.get())
+        assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
+        live.set(ThermalInferencePolicy.STATUS_LIGHT)
+        speak()
+        assertEquals(2, policy.snapshot().numThreads)
+        assertTrue(policy.snapshot().prefetchEnabled)
         assertEquals(3, creates.get())
         engine.close()
     }

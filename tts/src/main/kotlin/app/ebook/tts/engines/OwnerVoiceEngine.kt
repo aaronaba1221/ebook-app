@@ -36,10 +36,12 @@ import java.io.File
  * [ClauseSplitter] cuts it and each clause is one `generateWithConfig` call.
  * Clause PCM is stitched and word timings are shifted back onto the sentence.
  *
- * Inference threads follow [thermalPolicy]: 2 when cool, 1 at MODERATE or
- * hotter. The native session is rebuilt only on the next clause whose thread
- * count differs, never from the thermal callback itself. The 15 s JNI timeout
- * stays on [TimedSpeechEngine]; this class only logs a generate that exceeds 5 s.
+ * Inference threads follow [thermalPolicy]. A MODERATE-or-hotter listener
+ * event throttles to 1 thread immediately; the native session is rebuilt on
+ * the next clause, not from the callback. LIGHT or NONE only arms a restore.
+ * Each clause re-reads the live thermal status and restores 2 threads only
+ * when that read is still cool. The 15 s JNI timeout stays on
+ * [TimedSpeechEngine]; this class only logs a generate that exceeds 5 s.
  */
 class OwnerVoiceEngine(
     private val modelDir: File,
@@ -147,22 +149,27 @@ class OwnerVoiceEngine(
     }
 
     /**
-     * One `generateWithConfig` for this clause. Reads [thermalPolicy] here, not
-     * from the thermal callback, and replaces the native session only when the
-     * applied thread count changed.
+     * One `generateWithConfig` for this clause. Re-reads the live thermal status
+     * here (the confirming sample for a pending restore) and replaces the native
+     * session only when the applied thread count changed. The thermal callback
+     * itself does not rebuild.
      */
     private fun generateClause(codepoints: IntArray, speed: Float): CandidatePcm {
-        synchronized(lock) {
+        var regimeChanged = false
+        val pcm = synchronized(lock) {
+            regimeChanged = thermalPolicy.sampleAtClause()
             val snapshot = thermalPolicy.snapshot()
             val synth = synthesizerFor(snapshot.numThreads)
             val start = nanoTime()
-            val pcm = synth.synthesize(arrayOf(codepoints), speed)
+            val generated = synth.synthesize(arrayOf(codepoints), speed)
             val elapsedMs = (nanoTime() - start) / 1_000_000L
             if (elapsedMs > SLOW_JNI_GENERATE_MS) {
                 slowGenerateLogger.onSlow(elapsedMs, thermalPolicy.snapshot().thermalStatus)
             }
-            return pcm
+            generated
         }
+        if (regimeChanged) thermalPolicy.dispatchAppliedChange()
+        return pcm
     }
 
     private fun synthesizerFor(threads: Int): CandidateSynthesizer {
