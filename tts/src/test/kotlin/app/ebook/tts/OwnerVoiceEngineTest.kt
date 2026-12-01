@@ -5,7 +5,9 @@ package app.ebook.tts
 import app.ebook.tts.engines.CandidatePcm
 import app.ebook.tts.engines.CandidateSynthesizer
 import app.ebook.tts.engines.OwnerVoiceEngine
+import app.ebook.tts.frontend.SentenceSplitter
 import app.ebook.tts.frontend.VoiceTestAssets
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -81,7 +83,18 @@ class OwnerVoiceEngineTest {
     @Test fun longSentenceGeneratesOncePerClauseAndKeepsSentenceOffsets(@TempDir tmp: File) = runTest {
         val dir = VoiceTestAssets.isolatedCandidateWithModel(File(tmp, "candidate"))
         val batches = mutableListOf<Int>()
+        val sentence = List(8) { "one two three four five" }.joinToString(", ")
+        assertEquals(1, SentenceSplitter.spans(sentence).size)
+        val audioBeforeNextGenerate = AtomicInteger(0)
+        var generate = 0
         val fake = CandidateSynthesizer { phonemes, _ ->
+            val call = ++generate
+            if (call >= 2) {
+                assertTrue(
+                    audioBeforeNextGenerate.get() >= call - 1,
+                    "clause $call started before ${call - 1} audio events existed",
+                )
+            }
             batches += phonemes.size
             CandidatePcm(ShortArray(50), 22_050)
         }
@@ -92,16 +105,21 @@ class OwnerVoiceEngineTest {
             sherpaJni = SherpaJni(arrayOf("arm64-v8a")) { },
             synthesizerFactory = { fake },
         )
-        val sentence = List(8) { "one two three four five" }.joinToString(", ")
-        val events = engine.speak(SpeechRequest("u", sentence)).toList()
+        val events = engine.speak(SpeechRequest("u", sentence)).onEach { event ->
+            if (event is SpeechEvent.Audio) audioBeforeNextGenerate.incrementAndGet()
+        }.toList()
         assertTrue(batches.size > 1, "expected one generate per clause, calls=$batches")
         assertTrue(batches.all { it == 1 }, "each generateWithConfig is one clause: $batches")
-        val audio = events.filterIsInstance<SpeechEvent.Audio>().single()
-        assertEquals(batches.size * 50, audio.samples.size)
+        val audio = events.filterIsInstance<SpeechEvent.Audio>()
+        assertEquals(batches.size, audio.size)
+        assertTrue(audio.all { it.samples.size == 50 })
+        assertEquals(batches.size * 50, audio.sumOf { it.samples.size })
         val words = events.filterIsInstance<SpeechEvent.WordRange>()
         assertEquals(0, words.first().range.start)
         assertTrue(words.any { (it.atFrame ?: 0L) >= 50L })
         assertTrue(words.all { it.range.end <= sentence.length })
+        assertTrue(events.first() is SpeechEvent.Started)
+        assertTrue(events.last() is SpeechEvent.Done)
         engine.close()
     }
 
@@ -123,11 +141,15 @@ class OwnerVoiceEngineTest {
         val text = "Hello world. Hello world."
         val events = engine.speak(SpeechRequest("u", text)).toList()
         assertEquals(2, calls.get())
+        val audio = events.filterIsInstance<SpeechEvent.Audio>()
+        assertEquals(2, audio.size)
+        assertTrue(audio.all { it.samples.size == 10 })
         val words = events.filterIsInstance<SpeechEvent.WordRange>()
         assertEquals(0, words.first().range.start)
         val secondHello = words.first { it.range.start > 0 && text.substring(it.range.start, it.range.end).startsWith("Hello") }
         assertTrue(secondHello.range.start > "Hello world.".length)
-        assertTrue((secondHello.atFrame ?: 0L) >= 10L)
+        // Frames restart on the next sentence. They are not shifted by the first sentence's PCM.
+        assertEquals(0L, secondHello.atFrame)
         engine.close()
     }
 

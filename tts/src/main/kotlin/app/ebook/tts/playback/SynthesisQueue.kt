@@ -36,6 +36,10 @@ data class SynthesizedSentence(
 )
 
 sealed interface SynthesisQueueEvent {
+    /** Clause PCM for a sentence that is still synthesising. Not a new seek unit. */
+    data class Chunk(val item: SynthesizedSentence) : SynthesisQueueEvent
+
+    /** The sentence's speak() has finished. [SynthesizedSentence.pcm] is everything produced. */
     data class Ready(val item: SynthesizedSentence) : SynthesisQueueEvent
     data class Failed(val index: Int, val utteranceId: String, val reason: String) : SynthesisQueueEvent
 }
@@ -64,9 +68,13 @@ interface SynthesisQueue {
 }
 
 /**
- * In-memory look-ahead queue. Collects each engine [SpeechEngine.speak] flow to completion
- * (or failure), builds a [WordTimingEstimator] map, and emits [SynthesisQueueEvent.Ready] in
- * sentence order. [cancelFrom] drops later sentences.
+ * In-memory look-ahead queue. Forwards each [SpeechEvent.Audio] as a
+ * [SynthesisQueueEvent.Chunk] as soon as the engine emits it, then emits
+ * [SynthesisQueueEvent.Ready] when that sentence's speak() completes. The chunk's
+ * PCM is the sentence audio so far, and its word map is stitched onto the sentence.
+ * [cancelFrom] drops later sentences. Look-ahead is still counted in sentences:
+ * the in-flight slot is held until Ready or Failed, so clause audio does not
+ * start an extra sentence.
  *
  * When [prefetchEnabled] is false (thermal MODERATE or hotter), nothing is synthesised
  * ahead of the sentence the collector is still holding. [notifyPrefetchChanged] wakes a
@@ -119,18 +127,15 @@ class LookaheadSynthesisQueue(
                                 inFlight.release()
                                 break
                             }
-                            when (val result = synthesize(sentence)) {
+                            when (synthesize(sentence) { event ->
+                                if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
+                                out.send(event)
+                            }) {
                                 is SynthesizeResult.Cancelled -> {
                                     inFlight.release()
                                     break
                                 }
-                                is SynthesizeResult.Event -> {
-                                    if (sentence.index >= cancelFromIndex.get()) {
-                                        inFlight.release()
-                                        break
-                                    }
-                                    out.send(result.event)
-                                }
+                                is SynthesizeResult.Sent -> Unit
                             }
                         }
                     } finally {
@@ -143,7 +148,11 @@ class LookaheadSynthesisQueue(
                         // drops already-prefetched work instead of delivering it.
                         if (eventIndex(event) >= cancelFromIndex.get()) break
                         emit(event)
-                        inFlight.release()
+                        // Release once per sentence. A clause chunk must not free a slot
+                        // or the next sentence would start before this one has finished.
+                        if (event is SynthesisQueueEvent.Ready || event is SynthesisQueueEvent.Failed) {
+                            inFlight.release()
+                        }
                     }
                 } finally {
                     producer.cancel()
@@ -155,69 +164,108 @@ class LookaheadSynthesisQueue(
         }
     }
 
-    private suspend fun synthesize(sentence: QueuedSentence): SynthesizeResult {
+    private suspend fun synthesize(
+        sentence: QueuedSentence,
+        emit: suspend (SynthesisQueueEvent) -> Unit,
+    ): SynthesizeResult {
         return try {
             val pcm = ShortArrayBuffer()
             var sampleRate = 0
             var failureReason: String? = null
             val wordRanges = ArrayList<SpeechEvent.WordRange>()
+            var sentenceBase = 0L
+            var lastRelative = Long.MIN_VALUE
             engine.speak(sentence.request).collect { event ->
                 if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
                 when (event) {
                     is SpeechEvent.Audio -> {
                         sampleRate = event.sampleRateHz
                         pcm.append(event.samples)
+                        emit(
+                            SynthesisQueueEvent.Chunk(
+                                sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = false),
+                            ),
+                        )
                     }
                     is SpeechEvent.Failed -> failureReason = event.reason
-                    is SpeechEvent.WordRange -> wordRanges.add(event)
+                    is SpeechEvent.WordRange -> {
+                        val relative = event.atFrame ?: 0L
+                        // A new sentence restarts clause frames at 0. One-word sentences
+                        // restart at the same 0 the previous sentence used, so a repeated
+                        // 0 after PCM already exists is also a new sentence. Later clauses
+                        // of the same sentence start above 0 and are left alone.
+                        val newSentence = lastRelative != Long.MIN_VALUE &&
+                            (relative < lastRelative || (relative == 0L && pcm.size > 0))
+                        if (newSentence) sentenceBase = pcm.size.toLong()
+                        lastRelative = relative
+                        wordRanges.add(event.copy(atFrame = sentenceBase + relative))
+                    }
                     is SpeechEvent.Started, is SpeechEvent.Done -> Unit
                 }
             }
             val reason = failureReason
             if (reason != null) {
-                return SynthesizeResult.Event(
-                    SynthesisQueueEvent.Failed(sentence.index, sentence.request.utteranceId, reason),
-                )
+                emit(SynthesisQueueEvent.Failed(sentence.index, sentence.request.utteranceId, reason))
+                return SynthesizeResult.Sent
             }
-            val frames = pcm.size.toLong() // mono 16-bit: one sample = one frame
-            val timing = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
-                // Clause synthesis already stitched proportional timings onto the sentence.
-                timingFromWordRanges(sentence, sampleRate, frames, wordRanges)
-            } else {
-                val phonemeCounts = sentence.phonemeCounts.ifEmpty {
-                    WordTimingEstimator.words(sentence.request.text).map { it.length + 1 }
-                }
-                WordTimingEstimator.timingMap(
-                    utteranceId = sentence.request.utteranceId,
-                    text = sentence.request.text,
-                    sampleRateHz = sampleRate,
-                    totalFrames = frames,
-                    phonemeCounts = phonemeCounts,
-                )
-            }
-            SynthesizeResult.Event(
+            emit(
                 SynthesisQueueEvent.Ready(
-                    SynthesizedSentence(
-                        sentence = sentence,
-                        pcm = pcm.toShortArray(),
-                        sampleRateHz = sampleRate,
-                        timing = timing,
-                    ),
+                    sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = true),
                 ),
             )
+            SynthesizeResult.Sent
         } catch (_: SeekCancelled) {
             SynthesizeResult.Cancelled
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            SynthesizeResult.Event(
+            emit(
                 SynthesisQueueEvent.Failed(
                     sentence.index,
                     sentence.request.utteranceId,
                     e.message ?: e::class.simpleName ?: "synthesis failed",
                 ),
             )
+            SynthesizeResult.Sent
         }
+    }
+
+    private fun sentenceSnapshot(
+        sentence: QueuedSentence,
+        pcm: ShortArrayBuffer,
+        sampleRate: Int,
+        wordRanges: List<SpeechEvent.WordRange>,
+        complete: Boolean,
+    ): SynthesizedSentence {
+        val frames = pcm.size.toLong()
+        val timing = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
+            timingFromWordRanges(sentence, sampleRate, frames, wordRanges)
+        } else if (!complete) {
+            WordTimingEstimator.TimingMap(
+                utteranceId = sentence.request.utteranceId,
+                text = sentence.request.text,
+                sampleRateHz = sampleRate,
+                totalFrames = frames,
+                words = emptyList(),
+            )
+        } else {
+            val phonemeCounts = sentence.phonemeCounts.ifEmpty {
+                WordTimingEstimator.words(sentence.request.text).map { it.length + 1 }
+            }
+            WordTimingEstimator.timingMap(
+                utteranceId = sentence.request.utteranceId,
+                text = sentence.request.text,
+                sampleRateHz = sampleRate,
+                totalFrames = frames,
+                phonemeCounts = phonemeCounts,
+            )
+        }
+        return SynthesizedSentence(
+            sentence = sentence,
+            pcm = pcm.toShortArray(),
+            sampleRateHz = sampleRate,
+            timing = timing,
+        )
     }
 }
 
@@ -284,13 +332,14 @@ private class PrefetchGate(private val limit: () -> Int) {
 }
 
 private fun eventIndex(event: SynthesisQueueEvent): Int = when (event) {
+    is SynthesisQueueEvent.Chunk -> event.item.sentence.index
     is SynthesisQueueEvent.Ready -> event.item.sentence.index
     is SynthesisQueueEvent.Failed -> event.index
 }
 
 private sealed interface SynthesizeResult {
     data object Cancelled : SynthesizeResult
-    data class Event(val event: SynthesisQueueEvent) : SynthesizeResult
+    data object Sent : SynthesizeResult
 }
 
 /** Growable mono PCM buffer; avoids boxing each sample in [ArrayList]. */

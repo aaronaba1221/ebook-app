@@ -34,14 +34,21 @@ import java.io.File
  * A sentence from [SentenceSplitter] stays one seek / highlight unit. When that
  * sentence is longer than about 120 characters or about 6 s of audio,
  * [ClauseSplitter] cuts it and each clause is one `generateWithConfig` call.
- * Clause PCM is stitched and word timings are shifted back onto the sentence.
+ * Each clause is emitted as soon as that call returns: word ranges for the
+ * clause, then that clause's PCM. Ranges use the parent sentence
+ * (`clause.start` plus the word's offset in the clause, plus the sentence's
+ * offset in the request so they stay offsets into [SpeechRequest.text]).
+ * `atFrame` is the sample count of earlier clauses in that sentence only.
+ * Later clauses do not rewrite frames already emitted. [ClauseAudioStitcher]
+ * is applied to the clause just generated.
  *
  * Inference threads follow [thermalPolicy]. A MODERATE-or-hotter listener
  * event throttles to 1 thread immediately; the native session is rebuilt on
  * the next clause, not from the callback. LIGHT or NONE only arms a restore.
  * Each clause re-reads the live thermal status and restores 2 threads only
- * when that read is still cool. The 15 s JNI timeout stays on
- * [TimedSpeechEngine]; this class only logs a generate that exceeds 5 s.
+ * when that read is still cool. Each `generateWithConfig` is one
+ * [ClauseNativeRunner] call so [TimedSpeechEngine] can bound it by 15 s.
+ * This class logs a generate that exceeds 5 s and does not raise that timeout.
  */
 class OwnerVoiceEngine(
     private val modelDir: File,
@@ -54,7 +61,7 @@ class OwnerVoiceEngine(
     private val thermalPolicy: ThermalInferencePolicy = ThermalInferencePolicy(),
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowGenerateLogger: SlowGenerateLogger = SlowGenerateLogger.androidLog(),
-) : OnDevicePcmEngine {
+) : OnDevicePcmEngine, ClauseNativeCalls {
     override val id = "owner-voice"
     override val displayName: String get() = config.displayName
     override val isSyntheticVoice = true
@@ -66,6 +73,12 @@ class OwnerVoiceEngine(
     private val lock = Any()
     private var synthesizer: CandidateSynthesizer? = null
     private var synthesizerThreads: Int = -1
+
+    @Volatile private var nativeCalls: ClauseNativeRunner = ClauseNativeRunner.Inline
+
+    override fun bindNativeCalls(runner: ClauseNativeRunner) {
+        nativeCalls = runner
+    }
 
     override suspend fun isAvailable(): Boolean {
         if (!sherpaJni.isAvailable()) return false
@@ -88,9 +101,7 @@ class OwnerVoiceEngine(
             emit(SpeechEvent.Failed(request.utteranceId, "No pronounceable text"))
             return@flow
         }
-        val pcm = ShortArrayBuffer()
-        val words = ArrayList<WordTimingEstimator.TimedWord>()
-        var sampleRate = config.sampleRateHz
+        var started = false
         var anyAudio = false
         for (span in spans) {
             val sentence = request.text.substring(span.start, span.end)
@@ -103,7 +114,7 @@ class OwnerVoiceEngine(
                 speed = request.speed,
                 phonemeCount = phonemeCount,
             )
-            val parts = ArrayList<ClauseAudioStitcher.Part>(clauses.size)
+            var sentenceFrames = 0L
             for (clause in clauses) {
                 val phones = if (clauses.size == 1 && clause.text == sentence) {
                     preview
@@ -112,39 +123,44 @@ class OwnerVoiceEngine(
                 }
                 if (phones.codepoints.isEmpty()) continue
                 val generated = generateClause(phones.codepoints, request.speed)
-                sampleRate = generated.sampleRateHz
+                if (generated.samples.isEmpty()) continue
                 val counts = phones.wordPhones.map { WordTimingEstimator.phonemeTokenCount(it) }
-                parts.add(ClauseAudioStitcher.Part(clause, generated.samples, counts))
-                anyAudio = true
-            }
-            if (parts.isEmpty()) continue
-            val stitched = ClauseAudioStitcher.stitch(
-                sentence = sentence,
-                parts = parts,
-                sampleRateHz = sampleRate,
-                utteranceId = request.utteranceId,
-            )
-            val frameBase = pcm.size.toLong()
-            pcm.append(stitched.samples)
-            for (word in stitched.timing.words) {
-                words.add(
-                    word.copy(
-                        range = TextRange(span.start + word.range.start, span.start + word.range.end),
-                        startFrame = frameBase + word.startFrame,
-                        endFrame = frameBase + word.endFrame,
+                // One clause only. Earlier clauses were already emitted; passing
+                // them again would recompute frames that listeners already have.
+                val stitched = ClauseAudioStitcher.stitch(
+                    sentence = sentence,
+                    parts = listOf(ClauseAudioStitcher.Part(clause, generated.samples, counts)),
+                    sampleRateHz = generated.sampleRateHz,
+                    utteranceId = request.utteranceId,
+                )
+                if (!started) {
+                    emit(SpeechEvent.Started(request.utteranceId))
+                    started = true
+                }
+                for (word in stitched.timing.words) {
+                    emit(
+                        SpeechEvent.WordRange(
+                            request.utteranceId,
+                            TextRange(span.start + word.range.start, span.start + word.range.end),
+                            sentenceFrames + word.startFrame,
+                        ),
+                    )
+                }
+                emit(
+                    SpeechEvent.Audio(
+                        request.utteranceId,
+                        generated.samples.copyOf(),
+                        generated.sampleRateHz,
                     ),
                 )
+                sentenceFrames += generated.samples.size.toLong()
+                anyAudio = true
             }
         }
         if (!anyAudio) {
             emit(SpeechEvent.Failed(request.utteranceId, "No pronounceable text"))
             return@flow
         }
-        emit(SpeechEvent.Started(request.utteranceId))
-        for (word in words) {
-            emit(SpeechEvent.WordRange(request.utteranceId, TextRange(word.range.start, word.range.end), word.startFrame))
-        }
-        emit(SpeechEvent.Audio(request.utteranceId, pcm.toShortArray(), sampleRate))
         emit(SpeechEvent.Done(request.utteranceId))
     }
 
@@ -154,19 +170,21 @@ class OwnerVoiceEngine(
      * session only when the applied thread count changed. The thermal callback
      * itself does not rebuild.
      */
-    private fun generateClause(codepoints: IntArray, speed: Float): CandidatePcm {
+    private suspend fun generateClause(codepoints: IntArray, speed: Float): CandidatePcm {
         var regimeChanged = false
-        val pcm = synchronized(lock) {
-            regimeChanged = thermalPolicy.sampleAtClause()
-            val snapshot = thermalPolicy.snapshot()
-            val synth = synthesizerFor(snapshot.numThreads)
-            val start = nanoTime()
-            val generated = synth.synthesize(arrayOf(codepoints), speed)
-            val elapsedMs = (nanoTime() - start) / 1_000_000L
-            if (elapsedMs > SLOW_JNI_GENERATE_MS) {
-                slowGenerateLogger.onSlow(elapsedMs, thermalPolicy.snapshot().thermalStatus)
+        val pcm = nativeCalls.call {
+            synchronized(lock) {
+                regimeChanged = thermalPolicy.sampleAtClause()
+                val snapshot = thermalPolicy.snapshot()
+                val synth = synthesizerFor(snapshot.numThreads)
+                val start = nanoTime()
+                val generated = synth.synthesize(arrayOf(codepoints), speed)
+                val elapsedMs = (nanoTime() - start) / 1_000_000L
+                if (elapsedMs > SLOW_JNI_GENERATE_MS) {
+                    slowGenerateLogger.onSlow(elapsedMs, thermalPolicy.snapshot().thermalStatus)
+                }
+                generated
             }
-            generated
         }
         if (regimeChanged) thermalPolicy.dispatchAppliedChange()
         return pcm
@@ -218,7 +236,7 @@ class OwnerVoiceEngine(
     companion object {
         private const val TAG = "OwnerVoiceEngine"
 
-        /** Log thermal status when one JNI generate exceeds this. The 15 s call timeout is unchanged. */
+        /** Log thermal status when one JNI generate exceeds this. The 15 s per-call timeout is unchanged. */
         const val SLOW_JNI_GENERATE_MS = 5_000L
 
         /**
@@ -283,23 +301,4 @@ class OwnerVoiceEngine(
         fun deleteInstalled(filesDir: File): Boolean =
             OwnerVoiceAssets.deleteInstalledModel(OwnerVoiceAssets.installRoot(filesDir))
     }
-}
-
-/** Growable mono PCM buffer used to stitch clause audio. */
-private class ShortArrayBuffer {
-    private var data = ShortArray(0)
-    var size: Int = 0
-        private set
-
-    fun append(samples: ShortArray) {
-        if (samples.isEmpty()) return
-        val need = size + samples.size
-        if (need > data.size) {
-            data = data.copyOf(maxOf(need, maxOf(16, data.size * 2)))
-        }
-        samples.copyInto(data, size)
-        size = need
-    }
-
-    fun toShortArray(): ShortArray = if (size == data.size) data else data.copyOf(size)
 }

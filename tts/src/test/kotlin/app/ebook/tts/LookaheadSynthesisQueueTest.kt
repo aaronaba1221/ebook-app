@@ -3,9 +3,13 @@
 package app.ebook.tts
 
 import app.ebook.core.model.TextRange
+import app.ebook.tts.engines.TimedSpeechEngine
+import app.ebook.tts.playback.BoundedNativeDispatcher
 import app.ebook.tts.playback.LookaheadSynthesisQueue
 import app.ebook.tts.playback.QueuedSentence
 import app.ebook.tts.playback.SynthesisQueueEvent
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
@@ -54,9 +58,10 @@ class LookaheadSynthesisQueueTest {
                 sentence(1, "b", "ok", listOf(1)),
             ),
         ).toList()
-        assertEquals(2, events.size)
-        val first = (events[0] as SynthesisQueueEvent.Ready).item
-        val second = (events[1] as SynthesisQueueEvent.Ready).item
+        val ready = events.filterIsInstance<SynthesisQueueEvent.Ready>()
+        assertEquals(2, ready.size)
+        val first = ready[0].item
+        val second = ready[1].item
         assertEquals(100, first.pcm.size)
         assertEquals(200, second.pcm.size)
         assertEquals(22_050, first.sampleRateHz)
@@ -71,7 +76,7 @@ class LookaheadSynthesisQueueTest {
         ).toList()
         assertTrue(events[0] is SynthesisQueueEvent.Failed)
         assertEquals("a", (events[0] as SynthesisQueueEvent.Failed).utteranceId)
-        assertTrue(events[1] is SynthesisQueueEvent.Ready)
+        assertTrue(events.filterIsInstance<SynthesisQueueEvent.Ready>().any { it.item.sentence.index == 1 })
     }
 
     @Test fun cancelFromDropsLaterSentences() = runTest {
@@ -84,8 +89,10 @@ class LookaheadSynthesisQueueTest {
             events += ev
             if (ev is SynthesisQueueEvent.Ready && ev.item.sentence.index == 0) q.cancelFrom(1)
         }
-        assertEquals(1, events.size)
-        assertEquals(0, (events[0] as SynthesisQueueEvent.Ready).item.sentence.index)
+        val ready = events.filterIsInstance<SynthesisQueueEvent.Ready>()
+        assertEquals(1, ready.size)
+        assertEquals(0, ready[0].item.sentence.index)
+        assertTrue(events.none { it is SynthesisQueueEvent.Chunk && it.item.sentence.index != 0 })
     }
 
     @Test fun lookaheadOfOneDoesNotSynthesizeASecondSentenceAhead() = runTest {
@@ -184,8 +191,8 @@ class LookaheadSynthesisQueueTest {
         q.cancelFrom(1)
         afterCancel.complete(Unit)
         job.join()
-        assertEquals(1, events.size)
-        assertEquals(0, (events[0] as SynthesisQueueEvent.Ready).item.sentence.index)
+        assertTrue(events.any { it is SynthesisQueueEvent.Ready && it.item.sentence.index == 0 })
+        assertTrue(events.none { eventIndex(it) >= 1 })
     }
 
     @Test fun mismatchedPhonemeCountsEmitFailedAndContinue() = runTest {
@@ -193,8 +200,9 @@ class LookaheadSynthesisQueueTest {
         val events = LookaheadSynthesisQueue(engine).enqueue(
             listOf(sentence(0, "a", "one two", listOf(1)), sentence(1, "b", "ok", listOf(1))),
         ).toList()
-        assertTrue(events[0] is SynthesisQueueEvent.Failed)
-        assertTrue(events[1] is SynthesisQueueEvent.Ready)
+        assertTrue(events.any { it is SynthesisQueueEvent.Failed && it.utteranceId == "a" })
+        assertTrue(events.none { it is SynthesisQueueEvent.Ready && it.item.sentence.index == 0 })
+        assertTrue(events.any { it is SynthesisQueueEvent.Ready && it.item.sentence.index == 1 })
     }
 
     @Test fun secondConcurrentCollectorFailsFast() = runTest {
@@ -226,9 +234,87 @@ class LookaheadSynthesisQueueTest {
     @Test fun aNewCollectionIsAllowedAfterThePreviousOneCompletes() = runTest {
         val q = LookaheadSynthesisQueue(FakeEngine(mapOf("a" to ShortArray(4), "b" to ShortArray(4))))
         val first = q.enqueue(listOf(sentence(0, "a", "one", listOf(1)))).toList()
-        assertTrue(first.single() is SynthesisQueueEvent.Ready)
+        assertEquals(1, first.filterIsInstance<SynthesisQueueEvent.Ready>().size)
         val second = q.enqueue(listOf(sentence(0, "b", "two", listOf(1)))).toList()
-        assertTrue(second.single() is SynthesisQueueEvent.Ready)
+        assertEquals(1, second.filterIsInstance<SynthesisQueueEvent.Ready>().size)
     }
 
+    @Test fun firstClauseIsEmittedBeforeTheRestOfTheSentenceExists() = runTest {
+        val releaseSecond = CompletableDeferred<Unit>()
+        val engine = object : SpeechEngine by FakeEngine(emptyMap()) {
+            override fun speak(request: SpeechRequest) = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                emit(SpeechEvent.WordRange(request.utteranceId, TextRange(0, 3), 0L))
+                emit(SpeechEvent.Audio(request.utteranceId, ShortArray(8) { 1 }, 22_050))
+                releaseSecond.await()
+                emit(SpeechEvent.WordRange(request.utteranceId, TextRange(4, 9), 8L))
+                emit(SpeechEvent.Audio(request.utteranceId, ShortArray(5) { 2 }, 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val q = LookaheadSynthesisQueue(engine)
+        val events = mutableListOf<SynthesisQueueEvent>()
+        val job = launch {
+            q.enqueue(listOf(sentence(0, "a", "one two", listOf(1, 1)))).collect { events += it }
+        }
+        testScheduler.runCurrent()
+        val chunk = events.filterIsInstance<SynthesisQueueEvent.Chunk>().single()
+        assertEquals(8, chunk.item.pcm.size)
+        assertEquals(0L, chunk.item.timing.words.first().startFrame)
+        assertTrue(events.none { it is SynthesisQueueEvent.Ready })
+        releaseSecond.complete(Unit)
+        job.join()
+        val ready = events.filterIsInstance<SynthesisQueueEvent.Ready>().single()
+        assertEquals(13, ready.item.pcm.size)
+        assertEquals(0L, ready.item.timing.words.first().startFrame)
+        assertEquals(8L, ready.item.timing.words[1].startFrame)
+        assertEquals("one two", ready.item.timing.text)
+    }
+
+    @Test fun cancelFromOnTheFirstChunkDoesNotRecreateTheEngineOrEmitFailed() = runTest {
+        val created = AtomicInteger(0)
+        val releaseSecond = CompletableDeferred<Unit>()
+        val factory = {
+            created.incrementAndGet()
+            object : SpeechEngine {
+                override val id = "fake"
+                override val displayName = "fake"
+                override val isSyntheticVoice = true
+                override val producesPcm = true
+                override suspend fun isAvailable() = true
+                override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4) { 1 }, 22_050))
+                    releaseSecond.await()
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4) { 2 }, 22_050))
+                    emit(SpeechEvent.Done(request.utteranceId))
+                }
+                override fun close() = Unit
+            }
+        }
+        BoundedNativeDispatcher().use { dispatcher ->
+            TimedSpeechEngine(factory, dispatcher, timeout = 2.seconds).use { engine ->
+                val queue = LookaheadSynthesisQueue(engine)
+                val events = mutableListOf<SynthesisQueueEvent>()
+                val job = launch {
+                    queue.enqueue(listOf(sentence(0, "a", "one two", listOf(1, 1)))).collect { ev ->
+                        events += ev
+                        if (ev is SynthesisQueueEvent.Chunk) queue.cancelFrom(0)
+                    }
+                }
+                testScheduler.runCurrent()
+                releaseSecond.complete(Unit)
+                job.join()
+                assertEquals(1, created.get(), "engine was recreated")
+                assertTrue(events.any { it is SynthesisQueueEvent.Chunk }, events.toString())
+                assertTrue(events.none { it is SynthesisQueueEvent.Failed }, events.toString())
+            }
+        }
+    }
+
+}
+
+private fun eventIndex(event: SynthesisQueueEvent): Int = when (event) {
+    is SynthesisQueueEvent.Chunk -> event.item.sentence.index
+    is SynthesisQueueEvent.Ready -> event.item.sentence.index
+    is SynthesisQueueEvent.Failed -> event.index
 }

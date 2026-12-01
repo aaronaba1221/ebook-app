@@ -98,6 +98,14 @@ class ClauseSplitterTest {
         assertTrue(words.all { it.range.end <= sentence.length })
         assertEquals(400L, words.last().endFrame)
         assertEquals(stitched.timing.totalFrames, words.last().endFrame)
+
+        val firstAlone = ClauseAudioStitcher.stitch(sentence, listOf(parts[0]), 22_050, "u")
+        val secondAlone = ClauseAudioStitcher.stitch(sentence, listOf(parts[1]), 22_050, "u")
+        assertEquals(words.first().startFrame, firstAlone.timing.words.first().startFrame)
+        assertEquals(words.first().range, firstAlone.timing.words.first().range)
+        val worldAlone = secondAlone.timing.words.first { it.range.start == 7 }
+        assertEquals(0L, worldAlone.startFrame)
+        assertEquals(world.startFrame, parts[0].samples.size + worldAlone.startFrame)
     }
 
     @Test fun splitClausesStitchOntoTheOriginalSentence() {

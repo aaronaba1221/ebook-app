@@ -6,13 +6,15 @@ import app.ebook.core.model.TextRange
 import app.ebook.tts.WordTimingEstimator
 
 /**
- * Concatenates per-clause PCM and shifts each clause's proportional word timings
- * onto the original sentence.
+ * Places per-clause PCM and proportional word timings onto the original sentence.
  *
- * [WordTimingEstimator] still weights words inside a clause. Frame 0 of clause N
- * becomes the sample count of clauses 0..N-1, and character ranges gain the
- * clause's start offset in the sentence. Highlighting and seek keep using the
- * sentence, not the clause.
+ * [WordTimingEstimator] still weights words inside a clause. Frame 0 of the first
+ * [Part] passed in is frame 0 of the result. Character ranges gain the clause's
+ * start offset in the sentence. Callers that already emitted an earlier clause
+ * pass only the new clause, then add the sample count of the earlier clauses
+ * themselves. Passing those earlier parts again would recompute frames that
+ * have already been emitted. Highlighting and seek keep using the sentence,
+ * not the clause.
  */
 object ClauseAudioStitcher {
     data class Part(

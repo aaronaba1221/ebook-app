@@ -16,6 +16,12 @@ interface PcmSink : AutoCloseable {
     /** Replaces the current buffer and sets the playhead to [startFrame]. */
     fun load(samples: ShortArray, startFrame: Long = 0L)
 
+    /**
+     * Writes [samples] after the PCM already queued for this sentence.
+     * Does not pause, flush, replace the buffer, or move the playhead.
+     */
+    fun append(samples: ShortArray)
+
     fun play()
     fun pause()
     fun flush()

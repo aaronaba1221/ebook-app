@@ -23,6 +23,7 @@ import app.ebook.tts.playback.ReadAloudPlaybackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -99,6 +100,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
             focus = focus,
             scope = serviceScope,
             prefetchEnabled = { thermalPolicy.snapshot().prefetchEnabled },
+            playbackDispatcher = Handler(thread.looper).asCoroutineDispatcher(),
         )
         controller = ctrl
         // Listener updates the policy only. The engine rebuilds threads on the next clause.

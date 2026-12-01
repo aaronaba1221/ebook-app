@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import app.ebook.tts.playback.PcmSink
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * [PcmSink] that writes 16-bit mono PCM to an [AudioTrack] configured with
@@ -14,6 +15,12 @@ import app.ebook.tts.playback.PcmSink
  *
  * Playhead is [AudioTrack.getPlaybackHeadPosition] plus the start frame of the current buffer.
  * Mid-sentence seek reloads the remaining samples from the retained copy.
+ * [append] writes the next clause while this one plays: it does not pause, flush,
+ * or replace the buffer. [load] remains the path that does.
+ *
+ * The state lock is not held across [AudioTrack.write]. Writes and release share
+ * [writeLock] so the track is not freed mid-write. A paused write that accepts
+ * only a prefix commits that prefix; the rest stays pending until a later drain.
  */
 class AudioTrackPcmSink(
     private val audioManager: AudioManager,
@@ -25,10 +32,12 @@ class AudioTrackPcmSink(
         private set
     private var reportedPlayhead: Long = 0L
     private var track: AudioTrack? = null
-    private var loaded: ShortArray = ShortArray(0)
+    private val buffer = PcmTrackBuffer()
     private var startFrame: Long = 0L
+    private var generation = 0
     private var listener: PcmSink.Listener? = null
     private val lock = Any()
+    private val writeLock = ReentrantLock()
 
     override val playheadFrame: Long
         get() {
@@ -45,27 +54,53 @@ class AudioTrackPcmSink(
     }
 
     override fun load(samples: ShortArray, startFrame: Long) {
-        synchronized(lock) {
-            if (track == null) track = buildTrack(sampleRateHz)
-            val t = track ?: return
-            t.pause()
-            t.flush()
-            loaded = samples.copyOf()
-            this.startFrame = startFrame
-            reportedPlayhead = startFrame
-            var offset = 0
-            while (offset < loaded.size) {
-                val written = t.write(loaded, offset, loaded.size - offset, AudioTrack.WRITE_BLOCKING)
-                if (written <= 0) break
-                offset += written
+        writeLock.lock()
+        try {
+            val snapshot = synchronized(lock) {
+                generation++
+                if (track == null) track = buildTrack(sampleRateHz)
+                val t = track ?: return
+                t.pause()
+                t.flush()
+                buffer.replace(samples)
+                this.startFrame = startFrame
+                reportedPlayhead = startFrame
+                t to generation
             }
+            drain(snapshot.first, snapshot.second)
+        } finally {
+            writeLock.unlock()
+        }
+    }
+
+    override fun append(samples: ShortArray) {
+        if (samples.isEmpty()) return
+        writeLock.lock()
+        try {
+            val snapshot = synchronized(lock) {
+                if (track == null) track = buildTrack(sampleRateHz)
+                val t = track ?: return
+                buffer.enqueue(samples)
+                t to generation
+            }
+            drain(snapshot.first, snapshot.second)
+        } finally {
+            writeLock.unlock()
         }
     }
 
     override fun play() {
-        synchronized(lock) {
-            track?.play()
+        val snapshot = synchronized(lock) {
+            val t = track ?: return
+            t.play()
             isPlaying = true
+            t to generation
+        }
+        writeLock.lock()
+        try {
+            drain(snapshot.first, snapshot.second)
+        } finally {
+            writeLock.unlock()
         }
     }
 
@@ -78,21 +113,33 @@ class AudioTrackPcmSink(
     }
 
     override fun flush() {
-        synchronized(lock) {
-            track?.pause()
-            track?.flush()
-            loaded = ShortArray(0)
-            startFrame = 0L
-            reportedPlayhead = 0L
-            isPlaying = false
+        writeLock.lock()
+        try {
+            synchronized(lock) {
+                generation++
+                track?.pause()
+                track?.flush()
+                buffer.clear()
+                startFrame = 0L
+                reportedPlayhead = 0L
+                isPlaying = false
+            }
+        } finally {
+            writeLock.unlock()
         }
     }
 
     override fun seekToFrame(frame: Long) {
+        val committed = synchronized(lock) { buffer.copyCommitted() }
         val relative = (frame - startFrame).toInt().coerceAtLeast(0)
-        val remaining = if (relative >= loaded.size) ShortArray(0) else loaded.copyOfRange(relative, loaded.size)
+        val remaining = if (relative >= committed.size) {
+            ShortArray(0)
+        } else {
+            committed.copyOfRange(relative, committed.size)
+        }
+        val wasPlaying = isPlaying
         load(remaining, startFrame = frame)
-        if (isPlaying) play()
+        if (wasPlaying) play()
     }
 
     override fun setListener(listener: PcmSink.Listener?) {
@@ -105,11 +152,42 @@ class AudioTrackPcmSink(
     }
 
     override fun close() {
-        synchronized(lock) {
-            releaseTrack()
-            loaded = ShortArray(0)
-            listener = null
-            isPlaying = false
+        writeLock.lock()
+        try {
+            synchronized(lock) {
+                generation++
+                releaseTrack()
+                buffer.clear()
+                listener = null
+                isPlaying = false
+            }
+        } finally {
+            writeLock.unlock()
+        }
+    }
+
+    /**
+     * Writes pending samples without holding [lock]. [gen] is the buffer generation
+     * captured when this write was staged; a flush or load bumps it and the commit is dropped.
+     */
+    private fun drain(t: AudioTrack, gen: Int) {
+        while (true) {
+            val chunk = synchronized(lock) {
+                if (generation != gen || track !== t || !buffer.hasUnwritten) return
+                buffer.copyPending()
+            }
+            val n = t.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+            if (n <= 0) return
+            val take = n.coerceAtMost(chunk.size)
+            synchronized(lock) {
+                if (generation != gen || track !== t) return
+                buffer.commitPrefix(take)
+            }
+            if (take < chunk.size) {
+                // A short write can be a paused track. Try once more; a non-positive
+                // result leaves the rest pending instead of pretending it was stored.
+                continue
+            }
         }
     }
 
@@ -120,15 +198,15 @@ class AudioTrackPcmSink(
         } else {
             reportedPlayhead
         }
-        val total = startFrame + loaded.size
+        val total = startFrame + buffer.committedFrames
         return head.coerceAtMost(total)
     }
 
     private fun refreshPlayhead(ended: Boolean) {
-        val total = startFrame + loaded.size
+        val total = startFrame + buffer.committedFrames
         val clamped = currentPlayheadLocked()
         reportedPlayhead = clamped
-        val atEnd = total > 0 && clamped >= total
+        val atEnd = !buffer.hasUnwritten && total > 0 && clamped >= total
         listener?.onPlayhead(clamped, total, ended || atEnd)
     }
 
