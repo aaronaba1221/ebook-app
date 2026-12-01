@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.player
 
+import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
 import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.ReadAloudVoiceKind
@@ -34,6 +36,7 @@ import kotlinx.coroutines.launch
  * launcher start destination), and the visible "AI voice" label (text, not art) stays on
  * the screen and on media controls.
  */
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     engine: SpeechEngine?,
