@@ -123,6 +123,41 @@ class LookaheadSynthesisQueueTest {
         assertEquals(listOf("a", "b", "c"), started)
     }
 
+    @Test fun prefetchDisabledDoesNotSynthesizeAheadWhileTheCurrentItemIsHeld() = runTest {
+        val started = mutableListOf<String>()
+        val holdFirst = CompletableDeferred<Unit>()
+        val engine = object : SpeechEngine by FakeEngine(
+            mapOf("a" to ShortArray(4), "b" to ShortArray(4), "c" to ShortArray(4)),
+        ) {
+            override fun speak(request: SpeechRequest) = flow {
+                started += request.utteranceId
+                emit(SpeechEvent.Started(request.utteranceId))
+                emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4), 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val q = LookaheadSynthesisQueue(engine, lookahead = 1, prefetchEnabled = { false })
+        val job = launch {
+            q.enqueue(
+                listOf(
+                    sentence(0, "a", "one", listOf(1)),
+                    sentence(1, "b", "two", listOf(1)),
+                    sentence(2, "c", "three", listOf(1)),
+                ),
+            ).collect { ev ->
+                if (ev is SynthesisQueueEvent.Ready && ev.item.sentence.index == 0) {
+                    holdFirst.await()
+                }
+            }
+        }
+        yield()
+        testScheduler.runCurrent()
+        assertEquals(listOf("a"), started)
+        holdFirst.complete(Unit)
+        job.join()
+        assertEquals(listOf("a", "b", "c"), started)
+    }
+
     @Test fun cancelFromDuringSynthesisDropsTheCurrentSentence() = runTest {
         val startedSecond = CompletableDeferred<Unit>()
         val afterCancel = CompletableDeferred<Unit>()

@@ -34,6 +34,13 @@ class LexiconG2pFrontend(
 
     fun phonemize(text: String): List<IntArray> = phonemizeDetailed(text).map { it.codepoints }
 
+    /**
+     * Phonemize one sentence or clause without running [SentenceSplitter].
+     * Clause synthesis calls this once per piece so a long sentence is not
+     * re-cut into extra seek units.
+     */
+    fun phonemizeSpan(text: String): SentencePhones = sentence(text)
+
     data class SentencePhones(
         val text: String,
         val codepoints: IntArray,

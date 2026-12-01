@@ -22,6 +22,15 @@ class ClonedVoiceTtsManifestTest {
         assertTrue(xml.contains("android.speech.tts.engine.GET_SAMPLE_TEXT"))
         assertTrue(xml.contains(".service.CheckVoiceDataActivity"))
         assertTrue(xml.contains(".service.GetSampleTextActivity"))
+        assertTrue(xml.contains("""android:label="@string/tts_engine_label""""))
+    }
+
+    @Test
+    fun engineLabelIsAaronVoiceAndSampleTextIsUnchanged() {
+        val xml = moduleFile("src/main/res/values/strings.xml").readText()
+        assertTrue(xml.contains("""<string name="tts_engine_label">Aaron voice</string>"""))
+        assertFalse(xml.contains("Owner voice (candidate)"))
+        assertTrue(xml.contains("""<string name="tts_sample_text">This is a sample of the owner voice.</string>"""))
     }
 
     @Test

@@ -13,9 +13,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 /** One sentence accepted by the look-ahead synthesis queue. */
@@ -66,11 +68,17 @@ interface SynthesisQueue {
  * (or failure), builds a [WordTimingEstimator] map, and emits [SynthesisQueueEvent.Ready] in
  * sentence order. [cancelFrom] drops later sentences.
  *
+ * When [prefetchEnabled] is false (thermal MODERATE or hotter), nothing is synthesised
+ * ahead of the sentence the collector is still holding. [notifyPrefetchChanged] wakes a
+ * producer parked on the previous cap. Word timings emitted by the engine (clause audio
+ * stitched back onto the sentence) are kept; otherwise timings fall back to phoneme weights.
+ *
  * Prep implementation: no JNI, unit-testable on the JVM with a fake [SpeechEngine].
  */
 class LookaheadSynthesisQueue(
     private val engine: SpeechEngine,
     override val lookahead: Int = 1,
+    private val prefetchEnabled: () -> Boolean = { true },
 ) : SynthesisQueue {
     init {
         require(lookahead >= 0) { "lookahead must be >= 0" }
@@ -78,6 +86,14 @@ class LookaheadSynthesisQueue(
 
     private val cancelFromIndex = AtomicInteger(Int.MAX_VALUE)
     private val collecting = AtomicBoolean(false)
+    private val activeGate = AtomicReference<PrefetchGate?>(null)
+
+    /** Wakes a producer waiting on the prefetch cap after a thermal change. */
+    fun notifyPrefetchChanged() {
+        activeGate.get()?.poke()
+    }
+
+    private fun inFlightLimit(): Int = (if (prefetchEnabled()) lookahead else 0) + 1
 
     override fun cancelFrom(index: Int) {
         cancelFromIndex.set(index)
@@ -89,8 +105,9 @@ class LookaheadSynthesisQueue(
         }
         try {
             cancelFromIndex.set(Int.MAX_VALUE)
-            // One slot for the item being collected, plus [lookahead] prepared ahead of it.
-            val inFlight = Semaphore(lookahead + 1)
+            // One slot for the item being collected, plus the current prefetch cap.
+            val inFlight = PrefetchGate(::inFlightLimit)
+            activeGate.set(inFlight)
             coroutineScope {
                 val out = Channel<SynthesisQueueEvent>(Channel.RENDEZVOUS)
                 val producer = launch {
@@ -133,6 +150,7 @@ class LookaheadSynthesisQueue(
                 }
             }
         } finally {
+            activeGate.set(null)
             collecting.set(false)
         }
     }
@@ -142,6 +160,7 @@ class LookaheadSynthesisQueue(
             val pcm = ShortArrayBuffer()
             var sampleRate = 0
             var failureReason: String? = null
+            val wordRanges = ArrayList<SpeechEvent.WordRange>()
             engine.speak(sentence.request).collect { event ->
                 if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
                 when (event) {
@@ -150,7 +169,8 @@ class LookaheadSynthesisQueue(
                         pcm.append(event.samples)
                     }
                     is SpeechEvent.Failed -> failureReason = event.reason
-                    is SpeechEvent.Started, is SpeechEvent.WordRange, is SpeechEvent.Done -> Unit
+                    is SpeechEvent.WordRange -> wordRanges.add(event)
+                    is SpeechEvent.Started, is SpeechEvent.Done -> Unit
                 }
             }
             val reason = failureReason
@@ -160,16 +180,21 @@ class LookaheadSynthesisQueue(
                 )
             }
             val frames = pcm.size.toLong() // mono 16-bit: one sample = one frame
-            val phonemeCounts = sentence.phonemeCounts.ifEmpty {
-                WordTimingEstimator.words(sentence.request.text).map { it.length + 1 }
+            val timing = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
+                // Clause synthesis already stitched proportional timings onto the sentence.
+                timingFromWordRanges(sentence, sampleRate, frames, wordRanges)
+            } else {
+                val phonemeCounts = sentence.phonemeCounts.ifEmpty {
+                    WordTimingEstimator.words(sentence.request.text).map { it.length + 1 }
+                }
+                WordTimingEstimator.timingMap(
+                    utteranceId = sentence.request.utteranceId,
+                    text = sentence.request.text,
+                    sampleRateHz = sampleRate,
+                    totalFrames = frames,
+                    phonemeCounts = phonemeCounts,
+                )
             }
-            val timing = WordTimingEstimator.timingMap(
-                utteranceId = sentence.request.utteranceId,
-                text = sentence.request.text,
-                sampleRateHz = sampleRate,
-                totalFrames = frames,
-                phonemeCounts = phonemeCounts,
-            )
             SynthesizeResult.Event(
                 SynthesisQueueEvent.Ready(
                     SynthesizedSentence(
@@ -193,6 +218,68 @@ class LookaheadSynthesisQueue(
                 ),
             )
         }
+    }
+}
+
+private fun timingFromWordRanges(
+    sentence: QueuedSentence,
+    sampleRateHz: Int,
+    frames: Long,
+    wordRanges: List<SpeechEvent.WordRange>,
+): WordTimingEstimator.TimingMap {
+    val words = wordRanges.mapIndexed { i, event ->
+        val start = event.atFrame ?: 0L
+        val next = wordRanges.getOrNull(i + 1)?.atFrame
+        val end = if (i == wordRanges.lastIndex) frames else (next ?: frames)
+        WordTimingEstimator.TimedWord(
+            range = event.range,
+            startFrame = start.coerceAtLeast(0L),
+            endFrame = end.coerceAtLeast(start),
+            phonemeCount = 1,
+        )
+    }
+    return WordTimingEstimator.TimingMap(
+        utteranceId = sentence.request.utteranceId,
+        text = sentence.request.text,
+        sampleRateHz = sampleRateHz,
+        totalFrames = frames,
+        words = words,
+    )
+}
+
+/**
+ * In-flight cap that re-reads its limit. Thermal prefetch changes call [poke]
+ * so a producer parked on the old cap does not wait for the next release.
+ */
+private class PrefetchGate(private val limit: () -> Int) {
+    private val lock = Mutex()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var held = 0
+
+    suspend fun acquire() {
+        while (true) {
+            val acquired = lock.withLock {
+                if (held < limit()) {
+                    held++
+                    true
+                } else {
+                    false
+                }
+            }
+            if (acquired) return
+            wake.receive()
+        }
+    }
+
+    suspend fun release() {
+        lock.withLock {
+            if (held > 0) held--
+        }
+        wake.trySend(Unit)
+    }
+
+    fun poke() {
+        wake.trySend(Unit)
     }
 }
 
