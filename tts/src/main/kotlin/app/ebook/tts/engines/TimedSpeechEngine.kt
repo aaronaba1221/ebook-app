@@ -100,10 +100,6 @@ class TimedSpeechEngine private constructor(
         } catch (e: NativeSynthesisException) {
             recreateInner()
             emit(SpeechEvent.Failed(request.utteranceId, e.reason))
-        } catch (t: Throwable) {
-            recreateInner()
-            val reason = t.message ?: t::class.simpleName ?: "native synthesis failed"
-            emit(SpeechEvent.Failed(request.utteranceId, reason))
         } finally {
             scoped?.bindNativeCalls(ClauseNativeRunner.Inline)
         }

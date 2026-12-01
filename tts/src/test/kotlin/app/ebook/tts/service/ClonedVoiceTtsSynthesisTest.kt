@@ -96,9 +96,22 @@ class ClonedVoiceTtsSynthesisTest {
             }
         }
         assertTrue(callback.hasStarted())
-        assertTrue(callback.calls.contains("error:${TextToSpeech.ERROR}"))
+        assertTrue(callback.producedAudio)
+        assertFalse(callback.calls.any { it.startsWith("error") }, callback.calls.toString())
         assertEquals("done", callback.calls.last())
         assertFalse(secondClauseRan)
+    }
+
+    @Test fun audioAvailableStoppedCallsDoneWithoutError() {
+        val callback = RecordingSynthesisCallback(audioResult = TextToSpeech.STOPPED)
+        val engine = engine { request ->
+            emit(SpeechEvent.Audio(request.utteranceId, shortArrayOf(1, 2, 3, 4), 22_050))
+            emit(SpeechEvent.Done(request.utteranceId))
+        }
+        ClonedVoiceTtsSynthesis.speak(engine, SpeechRequest("u", "Hello"), callback) { false }
+        assertTrue(callback.hasStarted())
+        assertFalse(callback.calls.any { it.startsWith("error") }, callback.calls.toString())
+        assertEquals("done", callback.calls.last())
     }
 
     private fun engine(block: suspend kotlinx.coroutines.flow.FlowCollector<SpeechEvent>.(SpeechRequest) -> Unit): SpeechEngine {

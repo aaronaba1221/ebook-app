@@ -20,9 +20,11 @@ import kotlinx.coroutines.runBlocking
  * [SynthesisCallback.start] runs on the first audio. Each later clause is
  * [SynthesisCallback.audioAvailable] as that clause's PCM arrives. [rangeStart]
  * markers use the same frame cursor as [ClonedVoiceTtsPcm]. [SynthesisCallback.done]
- * runs after [SpeechEvent.Done]. A failure, an exception, or [shouldStop] calls
+ * runs after [SpeechEvent.Done]. A failure or an exception calls
  * [SynthesisCallback.error] and then [done], including when some audio already
- * went out. The callback is not retained after this function returns.
+ * went out. Stop calls [done] only after [SynthesisCallback.start], and does
+ * not call [SynthesisCallback.error]. The callback is not retained after this
+ * function returns.
  */
 object ClonedVoiceTtsSynthesis {
     fun speak(
@@ -56,9 +58,9 @@ object ClonedVoiceTtsSynthesis {
                         }
                     }
                 } catch (_: SynthesisStopped) {
-                    if (!stream.isFinished) stream.fail(TextToSpeech.ERROR)
+                    if (!stream.isFinished) stream.stop()
                 } catch (_: CancellationException) {
-                    if (!stream.isFinished) stream.fail(TextToSpeech.ERROR)
+                    if (!stream.isFinished) stream.stop()
                 }
             }
         } catch (_: Throwable) {
@@ -109,7 +111,7 @@ internal class ClonedVoiceTtsStream(
         if (finished) return false
         if (started) return true
         if (shouldStop()) {
-            fail(TextToSpeech.ERROR)
+            stop()
             return false
         }
         val start = try {
@@ -138,7 +140,7 @@ internal class ClonedVoiceTtsStream(
         try {
             while (index < samples.size) {
                 if (shouldStop()) {
-                    fail(TextToSpeech.ERROR)
+                    stop()
                     return false
                 }
                 val absolute = writtenFrames + index
@@ -146,6 +148,10 @@ internal class ClonedVoiceTtsStream(
                 val length = minOf(maxSamples, samples.size - index)
                 val bytes = ClonedVoiceTtsPcm.shortsToLeBytes(samples, index, length)
                 val written = callback.audioAvailable(bytes, 0, bytes.size)
+                if (written == TextToSpeech.STOPPED) {
+                    stop()
+                    return false
+                }
                 if (written != TextToSpeech.SUCCESS) {
                     fail(TextToSpeech.ERROR_OUTPUT)
                     return false
@@ -168,7 +174,7 @@ internal class ClonedVoiceTtsStream(
         }
         try {
             if (shouldStop()) {
-                fail(TextToSpeech.ERROR)
+                stop()
                 return
             }
             emitRangesUpTo(Long.MAX_VALUE)
@@ -176,6 +182,18 @@ internal class ClonedVoiceTtsStream(
             finished = true
         } catch (_: Throwable) {
             fail(TextToSpeech.ERROR_SYNTHESIS)
+        }
+    }
+
+    /** Stop after [start]: [SynthesisCallback.done] only. Before start, no callback calls. */
+    fun stop() {
+        if (finished) return
+        finished = true
+        if (!started) return
+        try {
+            if (!callback.hasFinished()) callback.done()
+        } catch (_: Throwable) {
+            // The synthesis thread must still return.
         }
     }
 

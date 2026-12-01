@@ -3,9 +3,13 @@
 package app.ebook.tts
 
 import app.ebook.core.model.TextRange
+import app.ebook.tts.engines.TimedSpeechEngine
+import app.ebook.tts.playback.BoundedNativeDispatcher
 import app.ebook.tts.playback.LookaheadSynthesisQueue
 import app.ebook.tts.playback.QueuedSentence
 import app.ebook.tts.playback.SynthesisQueueEvent
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
@@ -265,6 +269,46 @@ class LookaheadSynthesisQueueTest {
         assertEquals(0L, ready.item.timing.words.first().startFrame)
         assertEquals(8L, ready.item.timing.words[1].startFrame)
         assertEquals("one two", ready.item.timing.text)
+    }
+
+    @Test fun cancelFromOnTheFirstChunkDoesNotRecreateTheEngineOrEmitFailed() = runTest {
+        val created = AtomicInteger(0)
+        val releaseSecond = CompletableDeferred<Unit>()
+        val factory = {
+            created.incrementAndGet()
+            object : SpeechEngine {
+                override val id = "fake"
+                override val displayName = "fake"
+                override val isSyntheticVoice = true
+                override val producesPcm = true
+                override suspend fun isAvailable() = true
+                override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4) { 1 }, 22_050))
+                    releaseSecond.await()
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4) { 2 }, 22_050))
+                    emit(SpeechEvent.Done(request.utteranceId))
+                }
+                override fun close() = Unit
+            }
+        }
+        BoundedNativeDispatcher().use { dispatcher ->
+            TimedSpeechEngine(factory, dispatcher, timeout = 2.seconds).use { engine ->
+                val queue = LookaheadSynthesisQueue(engine)
+                val events = mutableListOf<SynthesisQueueEvent>()
+                val job = launch {
+                    queue.enqueue(listOf(sentence(0, "a", "one two", listOf(1, 1)))).collect { ev ->
+                        events += ev
+                        if (ev is SynthesisQueueEvent.Chunk) queue.cancelFrom(0)
+                    }
+                }
+                testScheduler.runCurrent()
+                releaseSecond.complete(Unit)
+                job.join()
+                assertEquals(1, created.get(), "engine was recreated")
+                assertTrue(events.any { it is SynthesisQueueEvent.Chunk }, events.toString())
+                assertTrue(events.none { it is SynthesisQueueEvent.Failed }, events.toString())
+            }
+        }
     }
 
 }

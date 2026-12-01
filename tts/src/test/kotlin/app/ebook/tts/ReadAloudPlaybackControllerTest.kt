@@ -8,6 +8,10 @@ import app.ebook.tts.playback.PcmSink
 import app.ebook.tts.playback.QueuedSentence
 import app.ebook.tts.playback.ReadAloudPlaybackController
 import app.ebook.tts.playback.ReadAloudSession
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlin.coroutines.CoroutineContext
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
@@ -72,8 +76,10 @@ class ReadAloudPlaybackControllerTest {
             private set
         var flushCalls = 0
             private set
+        val appends = mutableListOf<ShortArray>()
         override fun append(samples: ShortArray) {
             if (samples.isEmpty()) return
+            appends += samples.copyOf()
             val grown = ShortArray(loaded.size + samples.size)
             loaded.copyInto(grown)
             samples.copyInto(grown, loaded.size)
@@ -334,6 +340,102 @@ class ReadAloudPlaybackControllerTest {
         }
     }
 
+    @Test fun chunkForSentenceNDoesNotAppendAfterTheIndexMovesOn() = runTest {
+        val releaseSecond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val playback = GateDispatcher()
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                if (request.utteranceId == "a") {
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(10) { 1 }, 22_050))
+                    releaseSecond.await()
+                    emit(SpeechEvent.Audio(request.utteranceId, ShortArray(6) { 2 }, 22_050))
+                } else {
+                    emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(0), 22_050))
+                }
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val sink = FakeSink()
+        ReadAloudPlaybackController(
+            engine,
+            sink,
+            FakeFocus(),
+            backgroundScope,
+            playbackDispatcher = playback,
+        ).use { player ->
+            player.load(session())
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            assertEquals(10, sink.loaded.size)
+            playback.open = false
+            releaseSecond.complete(Unit)
+            runCurrent()
+            val appendsBeforeSkip = sink.appends.size
+            player.skipToSentence(1)
+            runCurrent()
+            playback.open = true
+            playback.drain()
+            runCurrent()
+            assertEquals(1, player.currentSentenceIndex.value)
+            assertTrue(
+                sink.appends.drop(appendsBeforeSkip).none { appended ->
+                    appended.size == 6 && appended.all { it.toInt() == 2 }
+                },
+                "late clause was appended after the sentence index moved: ${sink.appends}",
+            )
+        }
+    }
+
+    @Test fun unfinishedPrefetchIsSynthesizedAgainInsteadOfStalling() = runTest {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val bSpeaks = AtomicInteger(0)
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                if (request.utteranceId == "b") {
+                    val n = bSpeaks.incrementAndGet()
+                    if (n == 1) {
+                        emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4) { 3 }, 22_050))
+                        release.await()
+                        emit(SpeechEvent.Audio(request.utteranceId, ShortArray(6) { 3 }, 22_050))
+                    } else {
+                        emit(SpeechEvent.Audio(request.utteranceId, ShortArray(10) { 4 }, 22_050))
+                    }
+                } else {
+                    emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(0), 22_050))
+                }
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        var prefetch = true
+        val sink = FakeSink()
+        ReadAloudPlaybackController(
+            engine,
+            sink,
+            FakeFocus(),
+            backgroundScope,
+            prefetchEnabled = { prefetch },
+        ).use { player ->
+            player.load(session())
+            runCurrent()
+            assertEquals(1, bSpeaks.get())
+            prefetch = false
+            player.onPrefetchPolicyChanged()
+            release.complete(Unit)
+            runCurrent()
+            prefetch = true
+            player.onPrefetchPolicyChanged()
+            runCurrent()
+            assertTrue(bSpeaks.get() >= 2, "speaks=${bSpeaks.get()}")
+            player.skipToSentence(1)
+            runCurrent()
+            assertEquals(10, sink.loaded.size)
+            assertEquals(1, player.currentSentenceIndex.value)
+        }
+    }
+
     @Test fun stopAbandonsFocus() = runTest {
         val sink = FakeSink(); val focus = FakeFocus()
         ReadAloudPlaybackController(FakeEngine(mapOf("a" to ShortArray(10))), sink, focus, backgroundScope).use { player ->
@@ -344,5 +446,19 @@ class ReadAloudPlaybackControllerTest {
             assertFalse(player.isPlaying.value)
             assertEquals("AI voice · Ch", player.mediaLabels.subtitle)
         }
+    }
+}
+
+/** Queues playback applies until [open] is set, so a skip can land before a clause. */
+private class GateDispatcher : CoroutineDispatcher() {
+    var open = true
+    private val waiting = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (open) block.run() else waiting.addLast(block)
+    }
+
+    fun drain() {
+        while (waiting.isNotEmpty()) waiting.removeFirst().run()
     }
 }

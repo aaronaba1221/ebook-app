@@ -12,12 +12,15 @@ import app.ebook.tts.SpeechEngine
 import app.ebook.tts.WordHighlight
 import app.ebook.tts.WordHighlightClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /** Book / chapter / voice identity applied to a list of sentences. */
@@ -45,6 +48,11 @@ enum class ReadAloudPauseReason {
  * index stays the seek and highlight unit. The playhead reaching the end of audio
  * written so far does not skip to the next sentence until that sentence's speak has
  * finished. Mid-sentence seek stays inside audio already produced.
+ *
+ * Queue events are applied on [playbackDispatcher], which the service sets to the
+ * playback looper. Player commands run on that same looper, so a clause cannot
+ * append after the current sentence has moved on. Tests pass an explicit
+ * dispatcher; the default runs the apply inline.
  */
 class ReadAloudPlaybackController(
     private val engine: SpeechEngine,
@@ -53,6 +61,7 @@ class ReadAloudPlaybackController(
     private val scope: CoroutineScope,
     private val lookahead: Int = 1,
     private val prefetchEnabled: () -> Boolean = { true },
+    private val playbackDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) : PlayheadSource, WordHighlightClock, AutoCloseable {
 
     private val queue = LookaheadSynthesisQueue(engine, lookahead, prefetchEnabled)
@@ -197,13 +206,17 @@ class ReadAloudPlaybackController(
         queue.cancelFrom(keepFrom)
         prepared.keys.filter { it >= keepFrom }.forEach { prepared.remove(it) }
         val item = prepared[clamped]
-        if (item != null) {
+        val stillArriving = item != null &&
+            !sentenceFinished.contains(clamped) &&
+            collectJob?.isActive == true
+        if (item != null && (sentenceFinished.contains(clamped) || stillArriving)) {
             if (playWhenReady) startCurrent(item) else {
                 sink.pause()
                 loadIntoSink(item, startFrame = 0L)
                 clock.refresh()
             }
         } else {
+            if (item != null) prepared.remove(clamped)
             sink.pause()
             sink.flush()
             _isPlaying.value = false
@@ -351,22 +364,27 @@ class ReadAloudPlaybackController(
 
     private fun startCollectionFrom(startIndex: Int) {
         val sentences = session?.sentences ?: return
+        // A cancelled prefetch can leave a partial buffer that is not finished.
+        // Keeping that key would skip the sentence forever and stall at its end.
+        val pending = sentences.filter { it.index >= startIndex && !sentenceFinished.contains(it.index) }
+        for (sentence in pending) prepared.remove(sentence.index)
         queue.cancelFrom(startIndex)
         val previous = collectJob
         collectJob = scope.launch {
             previous?.join()
-            val pending = sentences.filter { it.index >= startIndex && !prepared.containsKey(it.index) }
             val toEnqueue = if (prefetchEnabled()) pending else pending.take(1)
             if (toEnqueue.isEmpty()) return@launch
             try {
                 queue.enqueue(toEnqueue).collect { event ->
-                    when (event) {
-                        is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
-                        is SynthesisQueueEvent.Ready -> acceptSentenceAudio(event.item, complete = true)
-                        is SynthesisQueueEvent.Failed -> {
-                            sentenceFinished.add(event.index)
-                            if (event.index == _currentSentenceIndex.value && playWhenReady) {
-                                skipToSentence(event.index + 1)
+                    withContext(playbackDispatcher) {
+                        when (event) {
+                            is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
+                            is SynthesisQueueEvent.Ready -> acceptSentenceAudio(event.item, complete = true)
+                            is SynthesisQueueEvent.Failed -> {
+                                sentenceFinished.add(event.index)
+                                if (event.index == _currentSentenceIndex.value && playWhenReady) {
+                                    skipToSentence(event.index + 1)
+                                }
                             }
                         }
                     }
