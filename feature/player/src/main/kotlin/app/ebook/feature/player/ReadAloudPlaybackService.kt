@@ -248,6 +248,37 @@ class ReadAloudPlaybackService : MediaSessionService() {
  * Forwards to a replaceable [SpeechEngine]. The service starts with a silent placeholder
  * so the [MediaSession] can exist before the reader attaches a real engine.
  */
+/**
+ * App-facing entry. Callers outside `:feature:player` use this instead of
+ * [ReadAloudPlaybackService], whose Media3 supertype is not on the app classpath.
+ */
+object ReadAloudHost {
+    fun connected(): ReadAloudTransport? = ReadAloudPlaybackService.connected()?.transport()
+
+    suspend fun connect(context: android.content.Context): ReadAloudTransport {
+        val service = ReadAloudPlaybackService.connect(context)
+        return service.transport() ?: error("read-aloud service has no controller")
+    }
+
+    fun stop() {
+        ReadAloudPlaybackService.connected()?.stopBook()
+    }
+
+    suspend fun playBook(
+        context: android.content.Context,
+        title: String,
+        requests: List<app.ebook.tts.SpeechRequest>,
+        voiceKind: app.ebook.tts.ReadAloudVoiceKind,
+        chapterTitle: String? = null,
+        bookId: String? = null,
+        ranges: List<app.ebook.core.model.TextRange>? = null,
+    ): ReadAloudTransport {
+        val service = ReadAloudPlaybackService.connect(context)
+        service.playBook(title, requests, voiceKind, chapterTitle, bookId, ranges)
+        return service.transport() ?: error("read-aloud service has no controller")
+    }
+}
+
 /** UI-facing controls. State comes from the service controller, not a local playing flag. */
 class ReadAloudTransport(
     private val controller: app.ebook.tts.playback.ReadAloudPlaybackController,

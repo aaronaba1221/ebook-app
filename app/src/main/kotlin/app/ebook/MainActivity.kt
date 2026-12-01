@@ -32,7 +32,7 @@ import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.model.Book
 import app.ebook.feature.library.LibraryScreen
-import app.ebook.feature.player.ReadAloudPlaybackService
+import app.ebook.feature.player.ReadAloudHost
 import app.ebook.feature.player.ReadAloudTextRequests
 import app.ebook.feature.reader.ReaderChrome
 import app.ebook.tts.BundledVoiceState
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             var chapterPlain by remember { mutableStateOf("") }
             val chapterPlan = remember(chapterPlain) { ReadAloudTextRequests.plan(chapterPlain) }
             var resumed by remember { mutableStateOf(true) }
-            var transport by remember { mutableStateOf(ReadAloudPlaybackService.connected()?.transport()) }
+            var transport by remember { mutableStateOf(ReadAloudHost.connected()) }
             val idleHighlight = remember { kotlinx.coroutines.flow.MutableStateFlow<app.ebook.tts.WordHighlight?>(null) }
             val idlePlaying = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
             val spoken by (transport?.highlight ?: idleHighlight).collectAsState()
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
             fun deleteBook(book: Book) {
                 scope.launch {
                     if (openBookId == book.id) {
-                        ReadAloudPlaybackService.connected()?.stopBook()
+                        ReadAloudHost.stop()
                         openBookId = null
                         if (stack.last() != Routes.LIBRARY) stack = listOf(Routes.LIBRARY)
                     }
@@ -134,11 +134,9 @@ class MainActivity : ComponentActivity() {
                 if (plan.utterances.isEmpty()) return
                 val voice = if (bundled.useBundled) ReadAloudVoiceKind.CLONED else ReadAloudVoiceKind.SYSTEM
                 scope.launch {
-                    val service = ReadAloudPlaybackService.connect(context)
-                    val controls = service.transport()
+                    val controls = ReadAloudHost.connect(context)
                     val located = fromSource?.let { ReadAloudTextRequests.locate(plan, it) }
-                    val same = controls != null &&
-                        openBookId != null &&
+                    val same = openBookId != null &&
                         controls.session()?.bookId == openBookId &&
                         controls.session()?.chapterTitle == title &&
                         controls.sentenceCount() == plan.utterances.size
@@ -146,7 +144,8 @@ class MainActivity : ComponentActivity() {
                         controls.seekToWord(located.first, located.second)
                         if (!controls.isPlaying.value) controls.play()
                     } else {
-                        service.playBook(
+                        val started = ReadAloudHost.playBook(
+                            context = context,
                             title = reading?.title ?: openBook?.title ?: "Book",
                             requests = plan.utterances.map { it.request },
                             voiceKind = voice,
@@ -154,9 +153,9 @@ class MainActivity : ComponentActivity() {
                             bookId = openBookId,
                             ranges = plan.utterances.map { it.sourceRange },
                         )
-                        if (located != null) service.transport()?.seekToWord(located.first, located.second)
+                        if (located != null) started.seekToWord(located.first, located.second)
                     }
-                    transport = service.transport()
+                    transport = ReadAloudHost.connected()
                 }
             }
             fun go(r: String) { stack = stack + r }
