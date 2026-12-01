@@ -8,9 +8,11 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import app.ebook.tts.BundledVoiceState
+import app.ebook.tts.DeviceThermalMonitor
 import app.ebook.tts.OnDevicePcmEngine
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.SpeechEngine
+import app.ebook.tts.ThermalInferencePolicy
 import app.ebook.tts.SpeechEvent
 import app.ebook.tts.SpeechRequest
 import app.ebook.tts.WordTimingEstimator
@@ -62,9 +64,14 @@ class ClonedVoiceTtsService : TextToSpeechService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val engineLock = Any()
     private var cachedEngine: SpeechEngine? = null
+    private val thermalPolicy = ThermalInferencePolicy()
+    private var thermalMonitor: DeviceThermalMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
+        // Updates [thermalPolicy] only. [OwnerVoiceEngine] applies a thread change on the
+        // next clause and does not rebuild from this callback. No prefetch queue here.
+        thermalMonitor = DeviceThermalMonitor(this, thermalPolicy)
         scope.launch {
             try {
                 applicationContext.let { ctx ->
@@ -85,6 +92,8 @@ class ClonedVoiceTtsService : TextToSpeechService() {
     }
 
     override fun onDestroy() {
+        thermalMonitor?.close()
+        thermalMonitor = null
         scope.cancel()
         releaseEngine()
         super.onDestroy()
@@ -258,6 +267,7 @@ class ClonedVoiceTtsService : TextToSpeechService() {
                     OwnerVoiceEngine.fromContext(
                         context = this@ClonedVoiceTtsService,
                         copyModel = copyModel,
+                        thermalPolicy = thermalPolicy,
                     )
                 },
             )
