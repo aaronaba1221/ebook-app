@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -175,10 +174,10 @@ fun ReaderScreen(
 private fun TextPlate(page: Color, alpha: Float, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier) {
         if (alpha > 0f) {
-            BoxWithConstraints(Modifier.matchParentSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
                 val fade = if (maxWidth.value <= 0f) 0.08f else (12f / maxWidth.value).coerceIn(0.02f, 0.2f)
                 Box(
-                    Modifier.matchParentSize().background(
+                    Modifier.fillMaxSize().background(
                         Brush.horizontalGradient(
                             0f to page.copy(alpha = 0f),
                             fade to page.copy(alpha = alpha),
