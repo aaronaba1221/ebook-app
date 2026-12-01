@@ -239,15 +239,24 @@ class ReadAloudPlaybackController(
                 clock.refresh(force = true)
             }
         } else {
-            if (item != null) prepared.remove(clamped)
+            // A finished sentence whose audio was discarded (skip back) has to be
+            // synthesised again. Leaving it in sentenceFinished makes the collector
+            // skip it and the sink stay empty.
+            sentenceFinished.remove(clamped)
+            prepared.remove(clamped)
             prepared.keys.filter { it < clamped }.forEach { prepared.remove(it) }
             sink.pause()
             sink.flush()
             _isPlaying.value = false
             // Abort the in-flight producer. cancelFrom(target + lookahead) still
             // synthesises every sentence before the target, and the next collector
-            // waits on that job.
-            startCollectionFrom(clamped, abortInFlight = true)
+            // waits on that job. A natural end must not cancel the speak() that
+            // just finished, or awaitClose stops the next utterance.
+            if (fromPlayheadEnd) {
+                scope.launch { startCollectionFrom(clamped, abortInFlight = false) }
+            } else {
+                startCollectionFrom(clamped, abortInFlight = true)
+            }
             clock.refresh(force = true)
         }
     }

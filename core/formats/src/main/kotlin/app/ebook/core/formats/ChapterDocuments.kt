@@ -52,26 +52,54 @@ object ChapterDocuments {
         val noScript = script.replace(html, "")
         val noFrame = iframe.replace(noScript, "")
         val stripped = handler.replace(noFrame, "")
-        val doc = parse(stripped)
-        if (doc.words.isEmpty()) return stripped
-        val spans = wordHtmlSpans(stripped, doc.words.size)
-        if (spans.size != doc.words.size) return stripped
-        val out = StringBuilder(stripped.length + doc.words.size * 48)
-        var cursor = 0
-        for (n in spans.indices) {
-            val span = spans[n]
-            val word = doc.words[n]
-            out.append(stripped, cursor, span.first)
+        val out = StringBuilder(stripped.length + 64)
+        var i = 0
+        var plain = 0
+        var wordStart = -1
+        var inWord = false
+        fun openAnchor() {
             out.append("<a class=\"ebook-word\" href=\"ebook://word/")
-            out.append(word.start)
+            out.append(wordStart)
             out.append("\" data-s=\"")
-            out.append(word.start)
+            out.append(wordStart)
             out.append("\">")
-            out.append(stripped, span.first, span.last + 1)
-            out.append("</a>")
-            cursor = span.last + 1
         }
-        out.append(stripped, cursor, stripped.length)
+        fun closeAnchor() {
+            if (inWord) out.append("</a>")
+        }
+        while (i < stripped.length) {
+            if (stripped[i] == '<') {
+                val end = stripped.indexOf('>', i)
+                if (end < 0) break
+                if (inWord) closeAnchor()
+                out.append(stripped, i, end + 1)
+                if (inWord) openAnchor()
+                i = end + 1
+                continue
+            }
+            val next = if (stripped.startsWith("&", i)) {
+                val semi = stripped.indexOf(';', i)
+                if (semi > i && semi - i <= 8) semi + 1 else i + 1
+            } else {
+                i + 1
+            }
+            val ch = if (next == i + 1) stripped[i] else decodeEntity(stripped.substring(i, next))
+            if (ch.isWhitespace()) {
+                closeAnchor()
+                inWord = false
+                out.append(stripped, i, next)
+            } else {
+                if (!inWord) {
+                    wordStart = plain
+                    inWord = true
+                    openAnchor()
+                }
+                out.append(stripped, i, next)
+            }
+            plain++
+            i = next
+        }
+        closeAnchor()
         return out.toString()
     }
 
@@ -87,45 +115,6 @@ object ChapterDocuments {
             }
             "<a class=\"$classes${match.groupValues[2]}"
         }
-    }
-
-    private fun wordHtmlSpans(html: String, expected: Int): List<IntRange> {
-        val spans = ArrayList<IntRange>(expected)
-        var i = 0
-        var wordStart = -1
-        var inWord = false
-        while (i < html.length) {
-            if (html[i] == '<') {
-                if (inWord) {
-                    spans.add(wordStart until i)
-                    inWord = false
-                }
-                val close = html.indexOf('>', i)
-                if (close < 0) break
-                i = close + 1
-                continue
-            }
-            val entity = html.startsWith("&", i) && html.indexOf(';', i).let { it > i && it - i <= 8 }
-            val ch = if (entity) {
-                val semi = html.indexOf(';', i)
-                decodeEntity(html.substring(i, semi + 1))
-            } else {
-                html[i]
-            }
-            val next = if (entity) html.indexOf(';', i) + 1 else i + 1
-            if (ch.isWhitespace()) {
-                if (inWord) {
-                    spans.add(wordStart until i)
-                    inWord = false
-                }
-            } else if (!inWord) {
-                wordStart = i
-                inWord = true
-            }
-            i = next
-        }
-        if (inWord) spans.add(wordStart until html.length)
-        return spans
     }
 
     private fun decodeEntity(token: String): Char = when (token.lowercase()) {

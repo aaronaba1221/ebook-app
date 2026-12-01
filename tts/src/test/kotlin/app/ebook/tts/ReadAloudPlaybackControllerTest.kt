@@ -498,10 +498,13 @@ class ReadAloudPlaybackControllerTest {
             override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
                 inSpeak++
                 maxInSpeak = maxOf(maxInSpeak, inSpeak)
-                emit(SpeechEvent.Started(request.utteranceId))
-                emit(SpeechEvent.WordRange(request.utteranceId, TextRange(0, 3)))
-                emit(SpeechEvent.Done(request.utteranceId))
-                inSpeak--
+                try {
+                    emit(SpeechEvent.Started(request.utteranceId))
+                    emit(SpeechEvent.WordRange(request.utteranceId, TextRange(0, 3)))
+                    emit(SpeechEvent.Done(request.utteranceId))
+                } finally {
+                    inSpeak--
+                }
             }
             override fun close() = Unit
         }
