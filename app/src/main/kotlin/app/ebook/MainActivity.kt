@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import app.ebook.feature.player.PlayerScreen
 import app.ebook.feature.player.ReadAloudDisclosurePreferences
+import app.ebook.feature.player.readAloudDisclosurePreferences
 import app.ebook.feature.player.ReadAloudExplainerHost
 import app.ebook.feature.player.ReadAloudSettingsScreen
 import app.ebook.feature.reader.ReaderScreen
