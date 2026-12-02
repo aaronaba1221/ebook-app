@@ -18,6 +18,12 @@ internal class PcmTrackBuffer {
 
     fun copyPending(): ShortArray = pending.copyOf()
 
+    /** At most [limit] pending samples, the slice a blocking write should take. */
+    fun copyPending(limit: Int): ShortArray {
+        if (pending.isEmpty() || limit <= 0) return ShortArray(0)
+        return if (pending.size <= limit) pending.copyOf() else pending.copyOf(limit)
+    }
+
     /** Moves the first [count] pending samples into the committed buffer. */
     fun commitPrefix(count: Int) {
         if (count <= 0 || pending.isEmpty()) return

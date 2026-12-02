@@ -62,6 +62,7 @@ class OwnerVoiceEngine(
     private val thermalPolicy: ThermalInferencePolicy = ThermalInferencePolicy(),
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowGenerateLogger: SlowGenerateLogger = SlowGenerateLogger.androidLog(),
+    private val initialSynthesizer: CandidateSynthesizer? = null,
 ) : OnDevicePcmEngine, ClauseNativeCalls {
     override val id = "owner-voice"
     override val displayName: String get() = config.displayName
@@ -74,6 +75,14 @@ class OwnerVoiceEngine(
     private val lock = Any()
     private var synthesizer: CandidateSynthesizer? = null
     private var synthesizerThreads: Int = -1
+
+    init {
+        val ready = initialSynthesizer
+        if (ready != null) {
+            synthesizer = ready
+            synthesizerThreads = thermalPolicy.snapshot().numThreads
+        }
+    }
 
     @Volatile private var nativeCalls: ClauseNativeRunner = ClauseNativeRunner.Inline
 
@@ -223,7 +232,11 @@ class OwnerVoiceEngine(
     fun warm() {
         if (!modelReady()) return
         try {
-            synthesizerFor(thermalPolicy.snapshot().numThreads)
+            val synth = synthesizerFor(thermalPolicy.snapshot().numThreads)
+            val phones = frontend.phonemize("a").firstOrNull { it.isNotEmpty() } ?: return
+            val started = System.nanoTime()
+            synth.synthesize(arrayOf(phones), 1f)
+            readAloudLog("warm generate ${(System.nanoTime() - started) / 1_000_000}ms")
         } catch (_: Throwable) {
             // JNI or the model file is not ready. The first clause reports that.
         }
@@ -268,22 +281,52 @@ class OwnerVoiceEngine(
             thermalPolicy: ThermalInferencePolicy = ThermalInferencePolicy(),
         ): OwnerVoiceEngine {
             val config = CandidateVoiceConfig.load(modelDir)
-            val lexicon = TxtLexicon.load(lexiconFile.inputStream())
-            val g2p = if (g2pFile != null && g2pFile.isFile) G2pEn(g2pFile, config.clusters) else null
-            val frontend = LexiconG2pFrontend(lexicon, g2p, config.clusters, config.tokenCodepoints)
-            val factory: (Int) -> CandidateSynthesizer = if (synthesizerFactory != null) {
-                { _ -> synthesizerFactory() }
-            } else {
-                { threads -> SherpaCandidateSynthesizer(modelDir, config, numThreads = threads) }
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                // Lexicon parse overlaps the model session. A test factory is not
+                // called here: those tests require the synthesizer to stay unbuilt.
+                val lexiconFuture = pool.submit<TxtLexicon> {
+                    lexiconFile.inputStream().use { TxtLexicon.load(it) }
+                }
+                val synthFuture = if (
+                    synthesizerFactory == null &&
+                    CandidateVoiceConfig.modelPresent(modelDir, config)
+                ) {
+                    pool.submit<CandidateSynthesizer> {
+                        SherpaCandidateSynthesizer(
+                            modelDir,
+                            config,
+                            numThreads = thermalPolicy.snapshot().numThreads,
+                        )
+                    }
+                } else {
+                    null
+                }
+                val g2p = if (g2pFile != null && g2pFile.isFile) G2pEn(g2pFile, config.clusters) else null
+                val lexicon = lexiconFuture.get()
+                val prebuilt = try {
+                    synthFuture?.get()
+                } catch (_: Exception) {
+                    null
+                }
+                val frontend = LexiconG2pFrontend(lexicon, g2p, config.clusters, config.tokenCodepoints)
+                val factory: (Int) -> CandidateSynthesizer = if (synthesizerFactory != null) {
+                    { _ -> synthesizerFactory() }
+                } else {
+                    { threads -> SherpaCandidateSynthesizer(modelDir, config, numThreads = threads) }
+                }
+                return OwnerVoiceEngine(
+                    modelDir = modelDir,
+                    config = config,
+                    frontend = frontend,
+                    sherpaJni = sherpaJni,
+                    synthesizerFactory = factory,
+                    thermalPolicy = thermalPolicy,
+                    initialSynthesizer = prebuilt,
+                )
+            } finally {
+                pool.shutdown()
             }
-            return OwnerVoiceEngine(
-                modelDir = modelDir,
-                config = config,
-                frontend = frontend,
-                sherpaJni = sherpaJni,
-                synthesizerFactory = factory,
-                thermalPolicy = thermalPolicy,
-            )
         }
 
         fun defaultModelDir(filesDir: File): File = File(filesDir, "voice/candidate")

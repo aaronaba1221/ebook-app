@@ -69,32 +69,61 @@ object ReadAloudMarks {
      * passes numbers and booleans only.
      */
     const val SCRIPT: String = """
-function ebookHighlight(wordStart, sentenceStart, sentenceEnd, lineBand, follow) {
+var ebookWords = null;
+var ebookMark = null;
+var ebookSent = [];
+function ebookIndex() {
+  if (ebookWords) return;
+  ebookWords = {};
   var nodes = document.querySelectorAll("a.ebook-word");
-  var target = null;
-  var band = document.getElementById("ebook-line-band");
   var i;
-  for (i = 0; i < nodes.length; i++) {
-    var a = nodes[i];
-    var s = parseInt(a.getAttribute("data-s"), 10);
-    var e = parseInt(a.getAttribute("data-e"), 10);
-    if (sentenceStart >= 0 && s < sentenceEnd && e > sentenceStart) a.classList.add("sent");
-    else a.classList.remove("sent");
-    if (s === wordStart) { a.classList.add("mark"); target = a; }
-    else a.classList.remove("mark");
+  for (i = 0; i < nodes.length; i++) ebookWords[nodes[i].getAttribute("data-s")] = nodes[i];
+}
+function ebookClearSent() {
+  var i;
+  for (i = 0; i < ebookSent.length; i++) ebookSent[i].classList.remove("sent");
+  ebookSent = [];
+}
+function ebookHighlight(wordStart, sentenceStart, sentenceEnd, lineBand, follow) {
+  ebookIndex();
+  var next = ebookWords[String(wordStart)] || null;
+  if (ebookMark !== next) {
+    if (ebookMark) ebookMark.classList.remove("mark");
+    if (next) next.classList.add("mark");
+    ebookMark = next;
   }
-  if (band) {
-    if (lineBand && target && target.getClientRects) {
-      var rects = target.getClientRects();
-      if (rects.length) {
-        var box = rects[0];
-        band.style.display = "block";
-        band.style.top = (box.top + window.pageYOffset) + "px";
-        band.style.height = box.height + "px";
+  if (!ebookSent.length || ebookSent.start !== sentenceStart) {
+    ebookClearSent();
+    ebookSent.start = sentenceStart;
+    if (sentenceStart >= 0) {
+      var s = sentenceStart;
+      while (s < sentenceEnd) {
+        var node = ebookWords[String(s)];
+        if (!node) break;
+        node.classList.add("sent");
+        ebookSent.push(node);
+        var nextStart = parseInt(node.getAttribute("data-e"), 10);
+        s = nextStart > s ? nextStart : s + 1;
       }
+    }
+  }
+  var band = document.getElementById("ebook-line-band");
+  if (band) {
+    if (lineBand && next && next.getBoundingClientRect) {
+      var box = next.getBoundingClientRect();
+      band.style.display = "block";
+      band.style.top = (box.top + window.pageYOffset) + "px";
+      band.style.height = box.height + "px";
     } else band.style.display = "none";
   }
-  if (follow && target && target.scrollIntoView) target.scrollIntoView({block:"center", inline:"nearest"});
+  if (follow && next && next.getBoundingClientRect) {
+    var rect = next.getBoundingClientRect();
+    var viewH = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (rect.bottom < viewH * 0.25 || rect.top > viewH * 0.75) {
+      window.ebookProgrammaticScroll = 1;
+      if (next.scrollIntoView) next.scrollIntoView({block:"center", inline:"nearest"});
+    }
+  }
 }
 document.addEventListener("click", function(ev) {
   var node = ev.target;

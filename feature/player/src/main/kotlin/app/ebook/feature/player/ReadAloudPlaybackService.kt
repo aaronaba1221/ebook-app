@@ -234,6 +234,49 @@ class ReadAloudPlaybackService : MediaSessionService() {
         return started
     }
 
+    /** Builds the voice engine without speaking. Safe to call when the reader opens. */
+    suspend fun warmEngine() {
+        val started = System.nanoTime()
+        val state = applicationContext.bundledVoicePreferences().state.first()
+        scheduleEngine(state).await()
+        val rate = (engineHolder.delegate as? app.ebook.tts.OnDevicePcmEngine)?.sampleRateHz ?: 22_050
+        sink?.configure(rate)
+        Log.i("ReadAloud", "engine warm ${(System.nanoTime() - started) / 1_000_000}ms")
+    }
+
+    /**
+     * Synthesizes the current chapter into the paused sink so the first Play
+     * does not wait on the first clause. Does nothing while audio is already playing.
+     */
+    suspend fun prepareBook(
+        title: String,
+        requests: List<app.ebook.tts.SpeechRequest>,
+        voiceKind: app.ebook.tts.ReadAloudVoiceKind,
+        chapterTitle: String? = null,
+        bookId: String? = null,
+        ranges: List<app.ebook.core.model.TextRange>? = null,
+        startSentence: Int? = null,
+        startChar: Int = 0,
+    ) {
+        val state = applicationContext.bundledVoicePreferences().state.first()
+        scheduleEngine(state).await()
+        val ctrl = controller ?: return
+        if (ctrl.isPlaying.value) return
+        val existing = ctrl.session
+        if (existing != null &&
+            existing.bookId == bookId &&
+            existing.chapterTitle == chapterTitle &&
+            existing.sentences.size == requests.size &&
+            !ctrl.isEnded.value
+        ) {
+            return
+        }
+        if (startSentence != null) ctrl.armWord(startSentence, startChar)
+        val session = BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges)
+        ctrl.load(session)
+        Log.i("ReadAloud", "prefetch first clause book=$bookId sentences=${requests.size}")
+    }
+
     fun stopBook() {
         controller?.stop()
     }
@@ -306,6 +349,28 @@ object ReadAloudHost {
         val service = ReadAloudPlaybackService.connect(context)
         service.playBook(title, requests, voiceKind, chapterTitle, bookId, ranges, startSentence, startChar)
         return service.transport() ?: error("read-aloud service has no controller")
+    }
+
+    /** Loads the voice engine off the caller's thread. Does not start playback. */
+    suspend fun warm(context: android.content.Context) {
+        ReadAloudPlaybackService.connect(context).warmEngine()
+    }
+
+    /** Queues the first clause of [requests] while playback stays paused. */
+    suspend fun prepareBook(
+        context: android.content.Context,
+        title: String,
+        requests: List<app.ebook.tts.SpeechRequest>,
+        voiceKind: app.ebook.tts.ReadAloudVoiceKind,
+        chapterTitle: String? = null,
+        bookId: String? = null,
+        ranges: List<app.ebook.core.model.TextRange>? = null,
+        startSentence: Int? = null,
+        startChar: Int = 0,
+    ) {
+        ReadAloudPlaybackService.connect(context).prepareBook(
+            title, requests, voiceKind, chapterTitle, bookId, ranges, startSentence, startChar,
+        )
     }
 }
 

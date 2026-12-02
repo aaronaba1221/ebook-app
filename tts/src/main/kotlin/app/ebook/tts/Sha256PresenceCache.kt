@@ -46,6 +46,13 @@ class Sha256PresenceCache(
                 return hit.matches
             }
         }
+        val stamped = readStamp(file, size, lastModified, want)
+        if (stamped != null) {
+            synchronized(lock) {
+                entries[path] = Entry(path, size, lastModified, want, stamped)
+            }
+            return stamped
+        }
         val digest = hasher(file).lowercase()
         val ok = digest == want
         if (!file.isFile) {
@@ -58,6 +65,7 @@ class Sha256PresenceCache(
             synchronized(lock) {
                 entries[path] = Entry(path, sizeAfter, mtimeAfter, want, ok)
             }
+            writeStamp(file, sizeAfter, mtimeAfter, want, ok)
             return ok
         }
         // The file changed while we were hashing; do not cache a stale key.
@@ -66,5 +74,26 @@ class Sha256PresenceCache(
 
     fun clear() {
         synchronized(lock) { entries.clear() }
+    }
+
+    private fun stampFile(file: File): File = File(file.parentFile, file.name + ".sha256stamp")
+
+    /** Size + mtime + expected digest, so the next process can skip the 64 MiB hash. */
+    private fun readStamp(file: File, size: Long, mtime: Long, expectedSha: String): Boolean? {
+        val stamp = stampFile(file)
+        if (!stamp.isFile) return null
+        val parts = stamp.readText().trim().split(' ')
+        if (parts.size != 4) return null
+        val stampedSize = parts[0].toLongOrNull() ?: return null
+        val stampedMtime = parts[1].toLongOrNull() ?: return null
+        if (stampedSize != size || stampedMtime != mtime || parts[2] != expectedSha) return null
+        return parts[3] == "1"
+    }
+
+    private fun writeStamp(file: File, size: Long, mtime: Long, expectedSha: String, matches: Boolean) {
+        val stamp = stampFile(file)
+        runCatching {
+            stamp.writeText("$size $mtime $expectedSha ${if (matches) 1 else 0}")
+        }
     }
 }

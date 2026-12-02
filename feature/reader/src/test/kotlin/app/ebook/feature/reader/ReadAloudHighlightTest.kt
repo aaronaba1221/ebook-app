@@ -47,6 +47,9 @@ class ReadAloudHighlightTest {
             "ebookHighlight(4,0,8,true,true);",
             ReadAloudMarks.highlightCall(4, TextRange(0, 8), lineBand = true, follow = true),
         )
+        assertTrue(ReadAloudMarks.SCRIPT.contains("ebookWords"))
+        assertTrue(ReadAloudMarks.SCRIPT.contains("viewH * 0.25"))
+        assertTrue(ReadAloudMarks.SCRIPT.contains("ebookProgrammaticScroll"))
     }
 
     @Test fun annotateAddsWordSpanAndOptionalSentenceTint() {

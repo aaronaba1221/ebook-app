@@ -156,7 +156,14 @@ fun ReaderScreen(
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     var confirmDelete by remember { mutableStateOf(false) }
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(reading.title, style = MaterialTheme.typography.headlineMedium, color = Color(colors.text), modifier = Modifier.weight(1f))
+                        Text(
+                            reading.title,
+                            style = MaterialTheme.typography.headlineMedium.let { style ->
+                                style.copy(fontSize = style.fontSize * 0.4f)
+                            },
+                            color = Color(colors.text),
+                            modifier = Modifier.weight(1f),
+                        )
                         if (onDelete != null && book != null) {
                             TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
                         }
@@ -373,8 +380,7 @@ private fun ChapterPage(
     onActivity: () -> Unit,
     modifier: Modifier,
 ) {
-    val mark by marks.collectAsState(ReaderMark())
-    val call = ReadAloudMarks.highlightCall(mark.wordStart, mark.sentence, highlight.highlightLine, follow)
+    val holder = remember { ChapterWebHolder() }
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -391,24 +397,51 @@ private fun ChapterPage(
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
                 webViewClient = LocalChapterClient { offset -> onWord(chapterTitle, plain, offset) }
-                setOnScrollChangeListener { _, _, _, _, _ -> onActivity() }
+                setOnScrollChangeListener { _, _, _, _, _ ->
+                    if (android.os.SystemClock.uptimeMillis() < holder.ignoreScrollUntilMs) return@setOnScrollChangeListener
+                    onActivity()
+                }
+                holder.web = this
             }
         },
         update = { web ->
+            holder.web = web
             val client = web.webViewClient as? LocalChapterClient
             client?.onWord = { offset -> onWord(chapterTitle, plain, offset) }
-            client?.pendingJs = call
             if (web.tag != pageHtml) {
                 web.tag = pageHtml
                 client?.ready = false
                 web.loadDataWithBaseURL(null, pageHtml, "text/html", "utf-8", null)
-            } else if (client?.ready == true) {
-                web.evaluateJavascript(call, null)
             }
             web.setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
         },
         modifier = modifier,
     )
+    ChapterHighlight(marks, highlight, follow, holder)
+}
+
+/** Reads the playhead highlight so only this node recomposes while the voice is speaking. */
+@Composable
+private fun ChapterHighlight(
+    marks: Flow<ReaderMark>,
+    highlight: app.ebook.ui.theme.HighlightSettings,
+    follow: Boolean,
+    holder: ChapterWebHolder,
+) {
+    val mark by marks.collectAsState(ReaderMark())
+    val call = ReadAloudMarks.highlightCall(mark.wordStart, mark.sentence, highlight.highlightLine, follow)
+    LaunchedEffect(call, follow) {
+        val web = holder.web ?: return@LaunchedEffect
+        val client = web.webViewClient as? LocalChapterClient ?: return@LaunchedEffect
+        client.pendingJs = call
+        if (follow) holder.ignoreScrollUntilMs = android.os.SystemClock.uptimeMillis() + 400L
+        if (client.ready) web.evaluateJavascript(call, null)
+    }
+}
+
+private class ChapterWebHolder {
+    var web: WebView? = null
+    var ignoreScrollUntilMs: Long = 0L
 }
 
 private const val PREP_LOG = "ChapterPrep"

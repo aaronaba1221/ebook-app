@@ -37,6 +37,19 @@ class Sha256PresenceCacheTest {
         assertEquals(1, hashes.get())
     }
 
+    @Test fun aNewCacheTrustsTheSizeAndMtimeStamp() {
+        val (file, sha) = fileWith(byteArrayOf(1, 2, 3, 4))
+        val first = Sha256PresenceCache { f -> CandidateVoiceConfig.sha256File(f) }
+        assertTrue(first.matches(file, sha))
+        val hashes = AtomicInteger(0)
+        val second = Sha256PresenceCache { f ->
+            hashes.incrementAndGet()
+            CandidateVoiceConfig.sha256File(f)
+        }
+        assertTrue(second.matches(file, sha))
+        assertEquals(0, hashes.get())
+    }
+
     @Test fun sizeChangeRecomputes() {
         val (file, sha) = fileWith(byteArrayOf(1, 2, 3, 4))
         val hashes = AtomicInteger(0)

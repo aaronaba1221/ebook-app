@@ -13,7 +13,7 @@ object ChapterPrep {
     data class Prepared(val linkedHtml: String, val plain: String, val elapsedNs: Long)
 
     private val cache = object : LinkedHashMap<String, Prepared>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Prepared>?) = size > 4
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Prepared>?) = size > 32
     }
 
     fun prepare(
@@ -26,6 +26,10 @@ object ChapterPrep {
         val key = html.length.toString() + ":" + html.hashCode() + ":" + baseDir.path + ":" +
             sandbox.path + ":" + transparentPage + ":" + textColorHex
         synchronized(cache) { cache[key] }?.let { return it.copy(elapsedNs = 0L) }
+        readDisk(sandbox, key)?.let { hit ->
+            synchronized(cache) { cache[key] = hit }
+            return hit.copy(elapsedNs = 0L)
+        }
         val started = System.nanoTime()
         val linked = ChapterDocuments.withWordLinks(
             HtmlInliner.inline(html, baseDir, sandbox, transparentPage, textColorHex),
@@ -33,6 +37,31 @@ object ChapterPrep {
         val plain = ChapterDocuments.parse(linked).plain
         val prepared = Prepared(linked, plain, System.nanoTime() - started)
         synchronized(cache) { cache[key] = prepared }
+        writeDisk(sandbox, key, prepared)
         return prepared
+    }
+
+    private fun diskDir(sandbox: File): File = File(sandbox, ".prep")
+
+    private fun diskFile(sandbox: File, key: String, suffix: String): File =
+        File(diskDir(sandbox), key.hashCode().toUInt().toString(16) + suffix)
+
+    private fun readDisk(sandbox: File, key: String): Prepared? {
+        val htmlFile = diskFile(sandbox, key, ".html")
+        val plainFile = diskFile(sandbox, key, ".txt")
+        val keyFile = diskFile(sandbox, key, ".key")
+        if (!htmlFile.isFile || !plainFile.isFile || !keyFile.isFile) return null
+        if (runCatching { keyFile.readText() }.getOrNull() != key) return null
+        return runCatching { Prepared(htmlFile.readText(), plainFile.readText(), 0L) }.getOrNull()
+    }
+
+    private fun writeDisk(sandbox: File, key: String, prepared: Prepared) {
+        runCatching {
+            val dir = diskDir(sandbox)
+            dir.mkdirs()
+            diskFile(sandbox, key, ".key").writeText(key)
+            diskFile(sandbox, key, ".html").writeText(prepared.linkedHtml)
+            diskFile(sandbox, key, ".txt").writeText(prepared.plain)
+        }
     }
 }
