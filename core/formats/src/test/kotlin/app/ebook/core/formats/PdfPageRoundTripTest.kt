@@ -80,7 +80,7 @@ class PdfPageRoundTripTest {
             calls++
             throw OutOfMemoryError("pdf")
         }
-        assertFalse(library.repairFixedPdf(book, boom))
+        assertFalse(library.repairFixedPdf(book, render = boom))
         assertTrue(File(book.readingCopyPath!!, ".pdf-render-failed").isFile)
         assertFalse(library.repairEmptyFixedPages(boom) > 0)
         assertEquals(1, calls)

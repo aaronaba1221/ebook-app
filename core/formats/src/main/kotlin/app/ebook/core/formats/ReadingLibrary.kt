@@ -169,20 +169,20 @@ class ReadingLibrary(private val root: File) {
     fun repairEmptyFixedPages(render: (source: File, pageDir: File) -> List<File>): Int =
         books().count { book ->
             val hadPages = load(book)?.pages?.isNotEmpty() == true
-            repairFixedPdf(book, render) && !hadPages
+            repairFixedPdf(book, render = render) && !hadPages
         }
 
     /** Deletes the failure marker and tries once. */
     fun retryFixedPdf(book: Book, render: (source: File, pageDir: File) -> List<File>): Boolean {
         val dir = book.readingCopyPath?.let(::File) ?: return false
         File(dir, ".pdf-render-failed").delete()
-        return repairFixedPdf(book, render, force = true)
+        return repairFixedPdf(book, force = true, render = render)
     }
 
     fun repairFixedPdf(
         book: Book,
-        render: (source: File, pageDir: File) -> List<File>,
         force: Boolean = false,
+        render: (source: File, pageDir: File) -> List<File>,
     ): Boolean {
         if (book.importing || book.format != BookFormat.PDF) return false
         val dir = book.readingCopyPath?.let(::File) ?: return false
