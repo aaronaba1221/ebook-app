@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package app.ebook.feature.player
 
 import android.media.AudioManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
@@ -252,6 +255,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
  * App-facing entry. Callers outside `:feature:player` use this instead of
  * [ReadAloudPlaybackService], whose Media3 supertype is not on the app classpath.
  */
+@OptIn(UnstableApi::class)
 object ReadAloudHost {
     fun connected(): ReadAloudTransport? = ReadAloudPlaybackService.connected()?.transport()
 
