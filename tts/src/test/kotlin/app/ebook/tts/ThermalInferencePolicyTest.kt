@@ -22,28 +22,27 @@ class ThermalInferencePolicyTest {
         val policy = ThermalInferencePolicy()
         assertTrue(policy.onListenerStatus(ThermalInferencePolicy.STATUS_MODERATE))
         val snap = policy.snapshot()
-        assertEquals(1, snap.numThreads)
-        assertEquals(ThermalInferencePolicy.HOT_THREADS, snap.numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, snap.numThreads)
         assertFalse(snap.prefetchEnabled)
         assertTrue(snap.throttled)
         assertEquals(ThermalInferencePolicy.STATUS_MODERATE, snap.thermalStatus)
         // Sitting at MODERATE does not deliver another listener event, and a hotter
         // event must not look like a second confirmation was required.
         assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_SEVERE))
-        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, policy.snapshot().numThreads)
     }
 
     @Test fun listenerLightOrNoneDoesNotRestoreWithoutAClauseReread() {
         val light = hotPolicy()
         assertFalse(light.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
         assertFalse(light.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
-        assertEquals(1, light.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, light.snapshot().numThreads)
         assertFalse(light.snapshot().prefetchEnabled)
 
         val none = hotPolicy()
         assertFalse(none.onListenerStatus(ThermalInferencePolicy.STATUS_NONE))
         assertFalse(none.onListenerStatus(ThermalInferencePolicy.STATUS_NONE))
-        assertEquals(1, none.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, none.snapshot().numThreads)
         assertFalse(none.snapshot().prefetchEnabled)
         assertTrue(none.snapshot().throttled)
     }
@@ -53,7 +52,7 @@ class ThermalInferencePolicyTest {
         val lightNow = AtomicInteger(ThermalInferencePolicy.STATUS_LIGHT)
         light.currentStatus = { lightNow.get() }
         assertFalse(light.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
-        assertEquals(1, light.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, light.snapshot().numThreads)
         assertTrue(light.sampleAtClause())
         assertEquals(2, light.snapshot().numThreads)
         assertTrue(light.snapshot().prefetchEnabled)
@@ -74,13 +73,13 @@ class ThermalInferencePolicyTest {
         policy.currentStatus = { live.get() }
         assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
         assertFalse(policy.sampleAtClause())
-        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, policy.snapshot().numThreads)
         assertFalse(policy.snapshot().prefetchEnabled)
         // The hot re-read cancelled the pending restore. A cool re-read with no new
         // listener event is a single sample, not a confirmation.
         live.set(ThermalInferencePolicy.STATUS_LIGHT)
         assertFalse(policy.sampleAtClause())
-        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, policy.snapshot().numThreads)
     }
 
     @Test fun lightModerateListenerFlappingDoesNotRebuild() {
@@ -89,17 +88,17 @@ class ThermalInferencePolicyTest {
             assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_LIGHT))
             assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_MODERATE))
         }
-        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, policy.snapshot().numThreads)
         assertFalse(policy.snapshot().prefetchEnabled)
     }
 
     @Test fun initialModerateAppliesImmediately() {
         val policy = ThermalInferencePolicy()
         policy.applyInitial(ThermalInferencePolicy.STATUS_MODERATE)
-        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, policy.snapshot().numThreads)
         assertFalse(policy.snapshot().prefetchEnabled)
         assertFalse(policy.onListenerStatus(ThermalInferencePolicy.STATUS_MODERATE))
-        assertEquals(1, policy.snapshot().numThreads)
+        assertEquals(ThermalInferencePolicy.COOL_THREADS, policy.snapshot().numThreads)
     }
 
     @Test fun apiBelow29StaysAtTwoThreadsWithPrefetchOn() {
@@ -116,7 +115,8 @@ class ThermalInferencePolicyTest {
     private fun hotPolicy(): ThermalInferencePolicy {
         val policy = ThermalInferencePolicy()
         check(policy.onListenerStatus(ThermalInferencePolicy.STATUS_MODERATE))
-        check(policy.snapshot().numThreads == 1)
+        check(policy.snapshot().numThreads == ThermalInferencePolicy.COOL_THREADS)
+        check(!policy.snapshot().prefetchEnabled)
         return policy
     }
 }

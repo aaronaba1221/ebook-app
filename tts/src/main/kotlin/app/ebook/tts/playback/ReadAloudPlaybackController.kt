@@ -270,6 +270,12 @@ class ReadAloudPlaybackController(
                 loadIntoSink(item, startFrame = 0L)
                 clock.refresh(force = true)
             }
+        } else if (fromPlayheadEnd && collectJob?.isActive == true) {
+            // N+1 is already in the producer. Cancelling it here drops that work
+            // and the native call still holds the engine lock, so the replacement
+            // waits behind the call we just abandoned.
+            readAloudLog("natural end keep in-flight index=$clamped")
+            clock.refresh(force = true)
         } else {
             // A finished sentence whose audio was discarded (skip back) has to be
             // synthesised again. Leaving it in sentenceFinished makes the collector
@@ -285,6 +291,7 @@ class ReadAloudPlaybackController(
             // waits on that job. A natural end must not cancel the speak() that
             // just finished, or awaitClose stops the next utterance.
             if (fromPlayheadEnd) {
+                readAloudLog("natural end resynthesize index=$clamped")
                 scope.launch { startCollectionFrom(clamped, abortInFlight = false) }
             } else {
                 startCollectionFrom(clamped, abortInFlight = true)
@@ -600,7 +607,10 @@ class ReadAloudPlaybackController(
                     withContext(playbackDispatcher) {
                         when (event) {
                             is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
-                            is SynthesisQueueEvent.Ready -> acceptSentenceAudio(event.item, complete = true)
+                            is SynthesisQueueEvent.Ready -> {
+                                readAloudLog("Ready index=${event.item.sentence.index}")
+                                acceptSentenceAudio(event.item, complete = true)
+                            }
                             is SynthesisQueueEvent.Spoken -> acceptSpoken(event)
                             is SynthesisQueueEvent.Failed -> {
                                 sentenceFinished.add(event.index)
@@ -625,3 +635,11 @@ class ReadAloudPlaybackController(
 }
 
 private data class PendingWordSeek(val sentenceIndex: Int, val charOffset: Int)
+
+internal fun readAloudLog(message: String) {
+    try {
+        android.util.Log.i("ReadAloud", message)
+    } catch (_: Throwable) {
+        // android.util.Log is a stub on the JVM unit-test classpath.
+    }
+}

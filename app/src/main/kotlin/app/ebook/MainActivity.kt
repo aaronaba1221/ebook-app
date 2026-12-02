@@ -3,6 +3,7 @@
 package app.ebook
 
 import android.os.Bundle
+import android.os.StrictMode
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -81,6 +82,11 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
+            )
+        }
         enableEdgeToEdge()
         val repo = ThemeRepository(this)
         val themePrefs = themePreferences()
@@ -121,7 +127,11 @@ class MainActivity : ComponentActivity() {
             var stack by rememberSaveable { mutableStateOf(listOf(Routes.LIBRARY)) }
             var chapterTitle by remember { mutableStateOf<String?>(null) }
             var chapterPlain by remember { mutableStateOf("") }
-            val chapterPlan = remember(chapterPlain) { ReadAloudTextRequests.plan(chapterPlain) }
+            var chapterPlan by remember { mutableStateOf(ReadAloudTextRequests.plan("")) }
+            LaunchedEffect(chapterPlain) {
+                val text = chapterPlain
+                chapterPlan = withContext(Dispatchers.Default) { ReadAloudTextRequests.plan(text) }
+            }
             var resumed by remember { mutableStateOf(true) }
             var transport by remember { mutableStateOf(ReadAloudHost.connected()) }
             val idleHighlight = remember { kotlinx.coroutines.flow.MutableStateFlow<app.ebook.tts.WordHighlight?>(null) }
@@ -147,6 +157,9 @@ class MainActivity : ComponentActivity() {
             val idleEnded = remember { MutableStateFlow(false) }
             val ended by (transport?.ended ?: idleEnded).collectAsState()
             val disclosure = remember { context.readAloudDisclosurePreferences() }
+            val idleSpeed = remember { MutableStateFlow(PlaybackRate.TRACK) }
+            val liveSpeed by (transport?.speed ?: idleSpeed).collectAsState()
+            val savedSpeed by disclosure.playbackSpeed.collectAsState(initial = PlaybackRate.TRACK)
             val dismissed by produceState<Boolean?>(null, disclosure) {
                 disclosure.explainerDismissed.collect { value = it }
             }
@@ -170,8 +183,7 @@ class MainActivity : ComponentActivity() {
             val bundled by context.bundledVoicePreferences().state.collectAsState(initial = BundledVoiceState())
             val voiceKind = if (bundled.useBundled) ReadAloudVoiceKind.CLONED else ReadAloudVoiceKind.SYSTEM
             fun readAloud(text: String, title: String?, fromSource: Int?): Boolean {
-                val plan = ReadAloudTextRequests.plan(text)
-                if (plan.utterances.isEmpty()) return false
+                if (text.isBlank()) return false
                 val reason = ReadAloudDisclosurePreferences.playbackBlockReason(dismissed, voiceKind)
                 if (reason != null) {
                     playbackNotice = reason
@@ -182,6 +194,8 @@ class MainActivity : ComponentActivity() {
                 pendingRead = null
                 playbackChapter = chapterIndex
                 scope.launch {
+                    val plan = withContext(Dispatchers.Default) { ReadAloudTextRequests.plan(text) }
+                    if (plan.utterances.isEmpty()) return@launch
                     val controls = ReadAloudHost.connect(context)
                     val saved = disclosure.playbackSpeed.first()
                     val located = fromSource?.let { ReadAloudTextRequests.locate(plan, it) }
@@ -294,7 +308,6 @@ class MainActivity : ComponentActivity() {
                                     chapterTitle = title
                                     chapterPlain = plain
                                     readAloud(plain, title, null)
-                                    go(Routes.PLAYER)
                                 },
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
@@ -327,10 +340,35 @@ class MainActivity : ComponentActivity() {
                                 },
                                 marks = if (playbackChapter < 0 || playbackChapter == chapterIndex) marks else kotlinx.coroutines.flow.flowOf(ReaderMark()),
                                 notice = playbackNotice,
+                                playback = app.ebook.feature.reader.ReaderPlaybackBarState(
+                                    playing = speaking,
+                                    speed = if (transport == null) savedSpeed else liveSpeed,
+                                    enabled = transport != null,
+                                    onPlayPause = {
+                                        val controls = transport
+                                        if (speaking && controls != null) {
+                                            controls.pause()
+                                        } else {
+                                            val pageText = reading?.speakableText?.takeIf {
+                                                reading?.pages?.isNotEmpty() == true && reportedPlain.isBlank() && chapterPlain.isBlank()
+                                            }.orEmpty()
+                                            val text = reportedPlain.ifBlank { chapterPlain }.ifBlank { pageText }
+                                            val title = reportedTitle.ifBlank { chapterTitle }
+                                            readAloud(text, title, null)
+                                        }
+                                    },
+                                    onPrevious = { transport?.previous() },
+                                    onNext = { transport?.next() },
+                                    onSpeed = { value ->
+                                        transport?.setSpeed(value)
+                                        scope.launch { disclosure.setPlaybackSpeed(value) }
+                                    },
+                                    onOpenPlayer = { go(Routes.PLAYER) },
+                                ),
                             )
                             Routes.PLAYER -> PlayerScreen(
                                 onBack = ::back,
-                                bookText = chapterPlain.ifBlank { reading?.speakableText },
+                                bookText = chapterPlain.takeIf { it.isNotBlank() },
                                 bookTitle = reading?.title ?: openBook?.title,
                                 chapterTitle = chapterTitle,
                                 bookId = openBookId,

@@ -16,6 +16,8 @@ data class ImportedDocument(
     val mode: ReadMode,
     val speakableText: String,
     val epubBytes: ByteArray?,
+    /** When set, the library copies this file instead of holding [epubBytes] in memory. */
+    val epubSource: File? = null,
     val needsPlatformPdf: Boolean = false,
     val needsImageOcr: Boolean = false,
 )
@@ -201,7 +203,8 @@ object EbookImporter {
                         fixedLayout = parsed.fixedLayout,
                         mode = if (parsed.fixedLayout && text.isBlank()) ReadMode.PAGES else ReadMode.REFLOW,
                         speakableText = text,
-                        epubBytes = file.readBytes(),
+                        epubBytes = null,
+                        epubSource = file,
                     ),
                 )
             }

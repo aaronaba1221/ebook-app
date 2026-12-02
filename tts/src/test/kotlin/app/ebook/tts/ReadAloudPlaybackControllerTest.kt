@@ -558,6 +558,38 @@ class ReadAloudPlaybackControllerTest {
             assertEquals(listOf("Hello world", "world"), spoken)
         }
     }
+
+    @Test fun naturalEndDoesNotRestartThePrefetchedSentence() = runTest {
+        val started = mutableListOf<String>()
+        val holdNext = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = object : SpeechEngine {
+            override val id = "e"
+            override val displayName = "e"
+            override val isSyntheticVoice = true
+            override val producesPcm = true
+            override suspend fun isAvailable() = true
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                started += request.utteranceId
+                emit(SpeechEvent.Started(request.utteranceId))
+                emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4), 22_050))
+                if (request.utteranceId == "b") holdNext.await()
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+            override fun close() = Unit
+        }
+        val sink = FakeSink()
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session())
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            assertTrue(started.contains("b"), started.toString())
+            sink.advanceTo(4)
+            runCurrent()
+            assertEquals(1, started.count { it == "b" })
+            holdNext.complete(Unit)
+        }
+    }
 }
 
 /** Queues playback applies until [open] is set, so a skip can land before a clause. */

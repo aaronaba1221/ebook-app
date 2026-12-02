@@ -37,7 +37,9 @@ object ImportScheduler {
         status.value = ImportNotice(ids.incrementAndGet(), IMPORTING)
         scope.launch {
             val message = try {
-                DeviceBookImporter(app).importAll(uris)
+                DeviceBookImporter(app).importAll(uris) {
+                    status.value = ImportNotice(ids.incrementAndGet(), null)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

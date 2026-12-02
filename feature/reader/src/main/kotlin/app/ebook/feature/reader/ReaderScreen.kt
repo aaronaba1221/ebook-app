@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,6 +64,18 @@ import kotlinx.coroutines.withContext
 
 data class ReaderMark(val wordStart: Int? = null, val sentence: TextRange? = null)
 
+/** Persistent controls on the reader. Now playing stays optional. */
+data class ReaderPlaybackBarState(
+    val playing: Boolean = false,
+    val speed: Float = 1f,
+    val enabled: Boolean = false,
+    val onPlayPause: () -> Unit = {},
+    val onPrevious: () -> Unit = {},
+    val onNext: () -> Unit = {},
+    val onSpeed: (Float) -> Unit = {},
+    val onOpenPlayer: () -> Unit = {},
+)
+
 data class ReaderChrome(
     val wordStart: Int? = null,
     val sentence: TextRange? = null,
@@ -95,6 +108,7 @@ fun ReaderScreen(
     onChapterReady: (index: Int, title: String, plain: String) -> Unit = { _, _, _ -> },
     marks: Flow<ReaderMark> = flowOf(ReaderMark()),
     notice: String? = null,
+    playback: ReaderPlaybackBarState = ReaderPlaybackBarState(),
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -191,18 +205,40 @@ fun ReaderScreen(
                     } else {
                         Text("This book has no pages yet.", modifier = Modifier.weight(1f), color = Color(colors.text))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (pageMode) {
-                            Button(
-                                onClick = { onListen(reading.title, reading.speakableText) },
-                                enabled = reading.speakableText.isNotBlank(),
-                            ) { Text("Listen") }
-                        }
-                        Button(onClick = onBack) { Text("Back") }
-                    }
+                    ReaderPlaybackBar(playback, Color(colors.text))
+                    Button(onClick = onBack) { Text("Back") }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReaderPlaybackBar(state: ReaderPlaybackBarState, text: Color) {
+    var dragging by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var drag by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(state.speed) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = state.onPrevious, enabled = state.enabled, modifier = Modifier.weight(1f)) { Text("Previous") }
+            Button(onClick = state.onPlayPause, modifier = Modifier.weight(1f)) {
+                Text(if (state.playing) "Pause" else "Play")
+            }
+            Button(onClick = state.onNext, enabled = state.enabled, modifier = Modifier.weight(1f)) { Text("Next") }
+        }
+        Text("Speed ${"%.2f".format(if (dragging) drag else state.speed)}×", color = text, style = MaterialTheme.typography.bodyMedium)
+        Slider(
+            value = if (dragging) drag else state.speed,
+            onValueChange = {
+                dragging = true
+                drag = it
+            },
+            onValueChangeFinished = {
+                dragging = false
+                state.onSpeed(drag)
+            },
+            valueRange = 0.5f..2f,
+        )
+        TextButton(onClick = state.onOpenPlayer) { Text("Now playing") }
     }
 }
 

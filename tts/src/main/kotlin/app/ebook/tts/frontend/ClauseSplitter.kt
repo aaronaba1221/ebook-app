@@ -23,6 +23,9 @@ object ClauseSplitter {
     const val MAX_CHARS = 120
     const val MAX_AUDIO_MS = 6_000L
 
+    /** Words in the first clause after Play or seek, unless a comma comes first. */
+    const val LEAD_WORDS = 6
+
     /** English read-aloud rate at length_scale 1 and speed 1. 20 cps × 6 s = 120 characters. */
     const val CHARS_PER_SECOND = 20.0
 
@@ -50,6 +53,43 @@ object ClauseSplitter {
             return listOf(Clause(sentence, 0, sentence.length))
         }
         return pack(sentence, maxChars)
+    }
+
+    /**
+     * Same as [split], but the first clause ends at the first comma or after
+     * [LEAD_WORDS] words so playback can start in about a second and a half.
+     * Offsets stay indexes into [sentence].
+     */
+    fun splitLeading(
+        sentence: String,
+        lengthScale: Float = CandidateVoiceConfig.DEFAULT_LENGTH_SCALE,
+        speed: Float = 1f,
+        phonemeCount: Int? = null,
+    ): List<Clause> {
+        val cut = leadEnd(sentence)
+        if (cut <= 0 || cut >= sentence.length) return split(sentence, lengthScale, speed, phonemeCount)
+        val head = trimmed(sentence, 0, cut) ?: return split(sentence, lengthScale, speed, phonemeCount)
+        val rest = split(sentence.substring(cut), lengthScale, speed, phonemeCount = null).map { clause ->
+            Clause(clause.text, clause.start + cut, clause.end + cut)
+        }
+        return listOf(head) + rest
+    }
+
+    /** Exclusive end of the short lead, or [sentence] length when it is already short. */
+    fun leadEnd(sentence: String): Int {
+        var words = 0
+        var i = 0
+        while (i < sentence.length) {
+            val c = sentence[i]
+            if (c == ',' || c == ';' || c == ':') return i + 1
+            val wordStart = i == 0 || sentence[i - 1].isWhitespace()
+            if (wordStart && !c.isWhitespace()) {
+                words++
+                if (words > LEAD_WORDS) return i
+            }
+            i++
+        }
+        return sentence.length
     }
 
     /**

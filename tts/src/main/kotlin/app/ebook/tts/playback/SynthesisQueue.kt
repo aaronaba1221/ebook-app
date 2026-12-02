@@ -136,7 +136,11 @@ class LookaheadSynthesisQueue(
             val inFlight = PrefetchGate(::inFlightLimit)
             activeGate.set(inFlight)
             coroutineScope {
-                val out = Channel<SynthesisQueueEvent>(Channel.RENDEZVOUS)
+                // Buffered so a WRITE_BLOCKING drain on the playback looper cannot
+                // stall the producer. The in-flight gate still caps how many
+                // sentences are synthesised at once. A rendezvous channel made
+                // N+1 wait until N's audio had been written.
+                val out = Channel<SynthesisQueueEvent>(32)
                 val producer = launch {
                     try {
                         for (sentence in sentences) {

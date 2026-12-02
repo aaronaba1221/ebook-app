@@ -60,7 +60,7 @@ class EbookImporterTest {
         assertEquals(listOf("Ada"), result.document.authors)
         assertTrue(result.document.fixedLayout)
         assertTrue(result.document.speakableText.contains("Hello from the spine."))
-        val parsed = EpubPackage.read(file("round.epub", result.document.epubBytes!!))
+        val parsed = EpubPackage.read(result.document.epubSource!!)
         assertEquals("Hello from the spine.", parsed.chapters.single().text)
     }
 

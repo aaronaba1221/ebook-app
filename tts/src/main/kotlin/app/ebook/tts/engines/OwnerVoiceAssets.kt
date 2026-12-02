@@ -82,20 +82,33 @@ object OwnerVoiceAssets {
         } catch (_: Exception) {
             return
         }
+        if (skipIfUnchanged && copyIsCurrent(dest)) {
+            input.close()
+            return
+        }
         input.use { src ->
-            if (skipIfUnchanged && dest.isFile) {
-                val tmp = src.readBytes()
-                if (dest.length() == tmp.size.toLong() &&
-                    CandidateVoiceConfig.sha256(dest.readBytes()) == CandidateVoiceConfig.sha256(tmp)
-                ) {
-                    return
-                }
-                dest.parentFile?.mkdirs()
-                dest.writeBytes(tmp)
-                return
-            }
             dest.parentFile?.mkdirs()
             dest.outputStream().use { out -> src.copyTo(out) }
         }
+        rememberCopy(dest)
     }
+
+    /** True when a previous copy recorded this file's size and mtime. Skips the sha256 pass. */
+    internal fun copyIsCurrent(dest: File): Boolean {
+        if (!dest.isFile) return false
+        val stamp = stampFile(dest)
+        if (!stamp.isFile) return false
+        val parts = stamp.readText().trim().split(' ')
+        if (parts.size != 2) return false
+        val size = parts[0].toLongOrNull() ?: return false
+        val mtime = parts[1].toLongOrNull() ?: return false
+        return dest.length() == size && dest.lastModified() == mtime
+    }
+
+    internal fun rememberCopy(dest: File) {
+        if (!dest.isFile) return
+        stampFile(dest).writeText("${dest.length()} ${dest.lastModified()}")
+    }
+
+    private fun stampFile(dest: File): File = File(dest.parentFile, dest.name + ".stamp")
 }

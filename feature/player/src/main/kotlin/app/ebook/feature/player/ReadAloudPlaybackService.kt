@@ -27,10 +27,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
@@ -93,10 +93,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
         becomingNoisy = noisy
         serviceScope.launch {
             applicationContext.bundledVoicePreferences().state.collect { state ->
-                val next = speechEngineFor(state)
-                val previous = engineHolder.delegate
-                engineHolder.delegate = next
-                if (previous !== UnavailableSpeechEngine && previous !== next) previous.close()
+                scheduleEngine(state)
             }
         }
         val ctrl = ReadAloudPlaybackController(
@@ -155,6 +152,33 @@ class ReadAloudPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private val engineLock = Any()
+    private var engineKey: String? = null
+    private var engineBuild: kotlinx.coroutines.Deferred<SpeechEngine>? = null
+
+    /**
+     * One build per voice setting. The prefs collector and [playBook] share it,
+     * so a second Play does not hash the lexicon again or close the engine that
+     * is about to speak.
+     */
+    private fun scheduleEngine(state: BundledVoiceState): kotlinx.coroutines.Deferred<SpeechEngine> {
+        val key = "${state.useBundled}|${state.copyModel}"
+        synchronized(engineLock) {
+            val current = engineBuild
+            if (current != null && engineKey == key && !current.isCancelled) return current
+            val deferred = serviceScope.async(kotlinx.coroutines.Dispatchers.IO) {
+                val built = speechEngineFor(state)
+                val previous = engineHolder.delegate
+                engineHolder.delegate = built
+                if (previous !== UnavailableSpeechEngine && previous !== built) previous.close()
+                built
+            }
+            engineKey = key
+            engineBuild = deferred
+            return deferred
+        }
+    }
+
     private suspend fun speechEngineFor(state: BundledVoiceState): SpeechEngine {
         return ReadAloudEngineResolver.resolve(
             useBundledVoice = state.useBundled,
@@ -199,10 +223,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
         startChar: Int = 0,
     ): Boolean {
         val state = applicationContext.bundledVoicePreferences().state.first()
-        val engine = withContext(Dispatchers.IO) { speechEngineFor(state) }
-        val previous = engineHolder.delegate
-        engineHolder.delegate = engine
-        if (previous !== UnavailableSpeechEngine && previous !== engine) previous.close()
+        scheduleEngine(state).await()
         val ctrl = controller ?: return false
         if (startSentence != null) ctrl.armWord(startSentence, startChar)
         val started = BookPlayback.start(
