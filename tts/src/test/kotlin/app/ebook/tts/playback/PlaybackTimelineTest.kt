@@ -22,19 +22,19 @@ class PlaybackTimelineTest {
         timeline.append(sentence(0, 100, words(0, 40, 100)))
         tick(playing = true)
         assertEquals(0, followedSentence)
-        assertEquals(0, followed!!.range.start)
+        assertEquals(0L, followed!!.startFrame)
         playhead = 80
         tick(playing = false)
-        assertEquals(0, followed!!.range.start)
+        assertEquals(0L, followed!!.startFrame)
         tick(playing = true)
-        assertEquals(40, followed!!.range.start)
+        assertEquals(40L, followed!!.startFrame)
     }
 
     @Test fun seekResetsTheBaseAndTheHighlightFollowsTheNewRange() {
         timeline.append(sentence(0, 100, words(0, 50, 100)))
         playhead = 60
         tick(playing = true)
-        assertEquals(50, followed!!.range.start)
+        assertEquals(50L, followed!!.startFrame)
         val generation = timeline.generation
         timeline.reset(20)
         timeline.append(sentence(0, 80, words(0, 50, 100), origin = 20))
@@ -42,7 +42,7 @@ class PlaybackTimelineTest {
         tick(playing = false, force = true)
         assertEquals(generation + 1, timeline.generation)
         assertEquals(0, followedSentence)
-        assertEquals(0, followed!!.range.start)
+        assertEquals(0L, followed!!.startFrame)
     }
 
     @Test fun underrunStaysOnTheLastWord() {
@@ -50,8 +50,8 @@ class PlaybackTimelineTest {
         playhead = 10_000
         tick(playing = true)
         assertEquals(0, followedSentence)
-        assertEquals(10, followed!!.range.start)
-        assertEquals(30, timeline.locate(playhead)!!.localFrame)
+        assertEquals(10L, followed!!.startFrame)
+        assertEquals(30L, timeline.locate(playhead)!!.localFrame)
     }
 
     @Test fun multiClauseSentenceGrowsOneSegment() {
@@ -60,7 +60,7 @@ class PlaybackTimelineTest {
         playhead = 12
         tick(playing = true)
         assertEquals(0, followedSentence)
-        assertEquals(10, followed!!.range.start)
+        assertEquals(10L, followed!!.startFrame)
         assertEquals(0, timeline.generation)
     }
 
