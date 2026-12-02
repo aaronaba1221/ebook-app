@@ -2,8 +2,8 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.ui.theme
 
-import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.widget.ImageView
 import androidx.compose.foundation.Image
@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
@@ -21,6 +22,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
@@ -35,16 +38,22 @@ fun ReaderArtBackground(
     strength: Int,
     playLoop: Boolean,
     modifier: Modifier = Modifier,
+    leaseOwner: String = ArtLoopLease.READER,
 ) {
     if (strength <= 0) return
     val context = LocalContext.current
-    val repo = remember(context) { ThemeRepository(context) }
-    val still = remember(slug) { repo.art(slug, ArtThemes.Files.LIBRARY_STILL)?.asImageBitmap() } ?: return
+    val appContext = remember(context) { context.applicationContext }
+    val still by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, slug) {
+        value = withContext(Dispatchers.IO) {
+            ThemeArtCache.bitmap(appContext, slug, ArtThemes.Files.LIBRARY_STILL)?.asImageBitmap()
+        }
+    }
+    val image = still ?: return
     val layerAlpha = ReaderBackgroundMath.artAlpha(strength)
     val a11y = Modifier.clearAndSetSemantics { }
     Box(modifier.fillMaxSize().graphicsLayer { alpha = layerAlpha }.then(a11y)) {
         Image(
-            bitmap = still,
+            bitmap = image,
             contentDescription = null,
             filterQuality = FilterQuality.None,
             contentScale = ContentScale.Crop,
@@ -53,11 +62,14 @@ fun ReaderArtBackground(
         if (playLoop && Build.VERSION.SDK_INT >= MotionPolicy.MIN_LOOP_SDK) {
             val asset = ArtThemes.assetPath(slug, ArtThemes.Files.LIBRARY_LOOP)
             val holder by ArtLoopLease.holder.collectAsState()
-            DisposableEffect(asset) {
-                ArtLoopLease.claim(ArtLoopLease.READER)
-                onDispose { ArtLoopLease.release(ArtLoopLease.READER) }
+            DisposableEffect(asset, leaseOwner) {
+                ArtLoopLease.claim(leaseOwner)
+                onDispose { ArtLoopLease.release(leaseOwner) }
             }
-            if (holder == null || holder == ArtLoopLease.READER) {
+            if (holder == null || holder == leaseOwner) {
+                val loop by produceState<Drawable?>(null, asset) {
+                    value = withContext(Dispatchers.IO) { ThemeArtCache.loopDrawable(appContext, asset) }
+                }
                 AndroidView(
                     factory = { ctx ->
                         ImageView(ctx).apply {
@@ -66,12 +78,10 @@ fun ReaderArtBackground(
                         }
                     },
                     update = { view ->
-                        if (view.tag != asset) {
+                        val decoded = loop
+                        if (decoded != null && view.tag != asset) {
                             view.tag = asset
-                            val drawable = runCatching {
-                                ImageDecoder.decodeDrawable(ImageDecoder.createSource(view.context.assets, asset))
-                            }.getOrNull()
-                            view.setImageDrawable(drawable)
+                            view.setImageDrawable(decoded)
                         }
                         val drawable = view.drawable
                         if (drawable is AnimatedImageDrawable) {

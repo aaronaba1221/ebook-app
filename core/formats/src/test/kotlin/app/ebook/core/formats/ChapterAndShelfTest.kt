@@ -24,6 +24,30 @@ class ChapterAndShelfTest {
         assertTrue(marked.contains("class=\"ebook-word sent\""))
     }
 
+    @Test fun headTitleAndStyleAreNotSpokenOrLinked() {
+        val html = "<html><head><title>Chapter One</title><style>p{margin:0} .x{color:red}</style></head><body><p>Hello world.</p></body></html>"
+        val plain = ChapterDocuments.parse(html).plain
+        assertFalse(plain.contains("Chapter One"))
+        assertFalse(plain.contains("margin"))
+        assertTrue(plain.contains("Hello world."))
+        val linked = ChapterDocuments.withWordLinks(html)
+        val head = linked.substringBefore("<body>")
+        assertFalse(head.contains("ebook://word/"))
+        assertFalse(linked.substringAfter("<style>").substringBefore("</style>").contains("ebook-word"))
+        assertEquals(plain, ChapterDocuments.parse(linked).plain)
+    }
+
+    @Test fun shelfSeesABookAddedByAnotherLibraryInstance() {
+        val root = File(tmp, "shared")
+        val shelf = ReadingLibrary(root)
+        assertTrue(shelf.books().isEmpty())
+        val importer = ReadingLibrary(root)
+        importer.add("content://books/added", doc(1), "added", 1L)
+        val visible = shelf.books()
+        assertEquals(listOf("Book 1"), visible.map { it.title })
+        assertTrue(File(root, "library.json").isFile)
+    }
+
     @Test fun deleteStaysInsideTheLibraryAndDropsTheIndex() {
         val root = File(tmp, "shelf")
         val library = ReadingLibrary(root)
@@ -62,10 +86,27 @@ class ChapterAndShelfTest {
         repeat(200) { library.books() }
         val warm = System.nanoTime() - warmStart
         val coldStart = System.nanoTime()
-        repeat(200) { ReadingLibrary(root).books() }
+        repeat(200) { library.readIndexFile() }
         val cold = System.nanoTime() - coldStart
         println("BENCH library-index warmNs=$warm coldNs=$cold")
         assertTrue(warm < cold, "warm $warm cold $cold")
+    }
+
+    @Test fun chapterPrepCacheSkipsASecondScan() {
+        val dir = File(tmp, "prep")
+        dir.mkdirs()
+        val html = "<head><title>T</title><style>p{margin:0}</style></head><p>" + "word ".repeat(4000) + "</p>"
+        val coldStart = System.nanoTime()
+        val first = ChapterPrep.prepare(html, dir, dir)
+        val cold = System.nanoTime() - coldStart
+        val warmStart = System.nanoTime()
+        val second = ChapterPrep.prepare(html, dir, dir)
+        val warm = System.nanoTime() - warmStart
+        println("BENCH chapter-prep coldNs=$cold warmNs=$warm")
+        assertTrue(warm < cold, "warm $warm cold $cold")
+        assertEquals(first.plain, second.plain)
+        assertFalse(first.plain.contains("margin"))
+        assertTrue(first.plain.contains("word"))
     }
 
     @Test fun inlinerCacheSkipsRepeatReads() {

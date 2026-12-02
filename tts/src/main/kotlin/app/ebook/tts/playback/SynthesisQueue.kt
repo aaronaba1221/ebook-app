@@ -100,6 +100,12 @@ class LookaheadSynthesisQueue(
     private val prefetchEnabled: () -> Boolean = { true },
     /** UI rate applied to each [SpeechRequest] when synthesis of that sentence starts. */
     private val playbackSpeed: () -> Float = { 1f },
+    /**
+     * For a self-playing engine, character offset into the current sentence to speak from.
+     * TextToSpeech cannot resume an utterance; the remainder is a new speak().
+     * PCM engines ignore this.
+     */
+    private val speakFromChar: () -> Int = { 0 },
 ) : SynthesisQueue {
     init {
         require(lookahead >= 0) { "lookahead must be >= 0" }
@@ -253,13 +259,30 @@ class LookaheadSynthesisQueue(
         request: SpeechRequest,
         emit: suspend (SynthesisQueueEvent) -> Unit,
     ): SynthesizeResult {
+        val from = speakFromChar().coerceIn(0, request.text.length)
+        if (from >= request.text.length && request.text.isNotEmpty()) {
+            emit(SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, word = null, finished = true))
+            return SynthesizeResult.Sent
+        }
+        val spoken = if (from == 0) request else request.copy(text = request.text.substring(from))
         return try {
-            engine.speak(request).collect { event ->
+            engine.speak(spoken).collect { event ->
                 if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
                 when (event) {
-                    is SpeechEvent.WordRange -> emit(
-                        SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, event.range, finished = false),
-                    )
+                    is SpeechEvent.WordRange -> {
+                        val start = (event.range.start + from).coerceAtMost(request.text.length)
+                        val end = (event.range.end + from).coerceAtMost(request.text.length)
+                        if (end >= start) {
+                            emit(
+                                SynthesisQueueEvent.Spoken(
+                                    sentence.index,
+                                    request.utteranceId,
+                                    TextRange(start, end),
+                                    finished = false,
+                                ),
+                            )
+                        }
+                    }
                     is SpeechEvent.Done -> emit(
                         SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, word = null, finished = true),
                     )

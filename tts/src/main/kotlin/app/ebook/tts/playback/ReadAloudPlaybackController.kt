@@ -71,11 +71,17 @@ class ReadAloudPlaybackController(
     private val _playbackSpeed = MutableStateFlow(PlaybackRate.TRACK)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
 
+    /** Character offset a self-playing engine should speak from. 0 speaks the whole sentence. */
+    private var resumeCharOffset = 0
+    private var armedSentence: Int? = null
+    private var armedChar: Int = 0
+
     private val queue = LookaheadSynthesisQueue(
         engine,
         lookahead,
         prefetchEnabled,
         playbackSpeed = { speedFactor },
+        speakFromChar = { resumeCharOffset },
     )
 
     private val _isPlaying = MutableStateFlow(false)
@@ -130,12 +136,23 @@ class ReadAloudPlaybackController(
         }
     }
 
+    /**
+     * Next [load] starts at [sentenceIndex], and a self-playing engine speaks from [charOffset]
+     * instead of the start of that sentence. Call it on the same thread as [load].
+     */
+    fun armWord(sentenceIndex: Int, charOffset: Int) {
+        armedSentence = sentenceIndex
+        armedChar = charOffset.coerceAtLeast(0)
+    }
+
     fun load(session: ReadAloudSession) {
+        val armed = armedSentence
+        val armedAt = armedChar
+        armedSentence = null
         queue.cancelFrom(Int.MIN_VALUE)
         prepared.clear()
         sentenceFinished.clear()
         pendingSeekFrame = null
-        pendingWord = null
         sink.pause()
         sink.flush()
         this.session = session
@@ -144,10 +161,19 @@ class ReadAloudPlaybackController(
         pauseReason = null
         _isPlaying.value = false
         _isEnded.value = false
-        val start = session.sentences.minOfOrNull { it.index } ?: 0
-        _currentSentenceIndex.value = start
-        startCollectionFrom(start)
-        clock.refresh()
+        val startSentence = armed?.let { index -> session.sentences.firstOrNull { it.index == index } }
+            ?: session.sentences.minByOrNull { it.index }
+        val offset = if (armed != null && startSentence != null) {
+            WordTimingEstimator.wordStartAt(startSentence.request.text, armedAt)
+        } else {
+            0
+        }
+        resumeCharOffset = offset
+        pendingWord = if (armed != null && startSentence != null) PendingWordSeek(startSentence.index, offset) else null
+        _currentSentenceIndex.value = startSentence?.index ?: 0
+        if (startSentence != null && offset > 0) pinWord(startSentence, offset)
+        startCollectionFrom(startSentence?.index ?: 0)
+        clock.refresh(force = offset > 0)
     }
 
     /**
@@ -182,6 +208,11 @@ class ReadAloudPlaybackController(
         pauseReason = reason
         sink.pause()
         _isPlaying.value = false
+        // TextToSpeech has no pause. Cancelling speak() calls stop(), which cuts the
+        // utterance off now. [resumeCharOffset] keeps the last reported word so Resume
+        // speaks the remainder instead of the whole sentence. If the engine has not
+        // reported a range yet, the offset stays 0 and the sentence starts again.
+        if (!engine.producesPcm) stopCollection()
         clock.refresh()
     }
 
@@ -205,6 +236,7 @@ class ReadAloudPlaybackController(
     fun skipToPrevious() = skipToSentence(_currentSentenceIndex.value - 1)
 
     fun skipToSentence(index: Int, fromPlayheadEnd: Boolean = false) {
+        resumeCharOffset = 0
         val sentences = session?.sentences ?: return
         if (sentences.isEmpty()) return
         val min = sentences.minOf { it.index }
@@ -270,6 +302,10 @@ class ReadAloudPlaybackController(
         val sentences = session?.sentences ?: return
         val target = sentences.firstOrNull { it.index == sentenceIndex } ?: return
         val offset = WordTimingEstimator.wordStartAt(target.request.text, charOffset)
+        if (!engine.producesPcm) {
+            seekSelfPlaying(target, offset)
+            return
+        }
         pendingSeekFrame = null
         pendingWord = PendingWordSeek(sentenceIndex, offset)
         pinWord(target, offset)
@@ -455,15 +491,33 @@ class ReadAloudPlaybackController(
         }
     }
 
+    private fun seekSelfPlaying(target: QueuedSentence, offset: Int) {
+        resumeCharOffset = offset
+        pendingSeekFrame = null
+        pendingWord = PendingWordSeek(target.index, offset)
+        pinWord(target, offset)
+        _isEnded.value = false
+        _currentSentenceIndex.value = target.index
+        sentenceFinished.remove(target.index)
+        prepared.remove(target.index)
+        clock.refresh(force = true)
+        if (playWhenReady) startCollectionFrom(target.index, abortInFlight = true)
+        else stopCollection()
+    }
+
     private fun acceptSpoken(event: SynthesisQueueEvent.Spoken) {
         if (event.index != _currentSentenceIndex.value) return
         val sentence = session?.sentences?.firstOrNull { it.index == event.index } ?: return
         if (event.finished) {
+            resumeCharOffset = 0
             if (playWhenReady) skipToSentence(event.index + 1, fromPlayheadEnd = true)
             return
         }
         val word = event.word
-        if (word != null) pinWord(sentence, word.start)
+        if (word != null) {
+            resumeCharOffset = word.start
+            pinWord(sentence, word.start)
+        }
         _isPlaying.value = playWhenReady
         clock.refresh(force = true)
     }

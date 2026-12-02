@@ -26,8 +26,10 @@ object ReaderPalettes {
 /** Settings > Display > Highlight style. */
 enum class HighlightStyle(val label: String) { PILL("Pill"), UNDERLINE("Underline"), OFF("Off") }
 
-/** STUB settings holder (not persisted yet; DataStore later). Defaults: Pill, sentence tint off. */
+/** Defaults: Pill, sentence tint off, line band off. */
 data class HighlightSettings(
     val style: HighlightStyle = HighlightStyle.PILL,
     val tintCurrentSentence: Boolean = false,
+    /** Band behind the line that contains the current word. Independent of the word mark and the sentence tint. */
+    val highlightLine: Boolean = false,
 )

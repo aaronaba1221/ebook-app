@@ -27,6 +27,7 @@ class ThemePreferencesTest {
         assertEquals(70, settings.readerBackgroundStrength)
         assertEquals(HighlightStyle.PILL, settings.highlightStyle)
         assertFalse(settings.tintCurrentSentence)
+        assertFalse(settings.highlightLine)
     }
 
     @Test fun selectionAndAppearancePersist() = runBlocking {
@@ -39,6 +40,11 @@ class ThemePreferencesTest {
         assertEquals(AppearanceMode.DARK, settings.appearance)
         assertTrue(settings.animatedLibraryHeader)
         assertTrue(settings.appearance.isDark(systemInDarkTheme = false))
+        p.setHighlight(HighlightSettings(style = HighlightStyle.UNDERLINE, tintCurrentSentence = true, highlightLine = true))
+        val highlight = p.settings.first().highlight()
+        assertEquals(HighlightStyle.UNDERLINE, highlight.style)
+        assertTrue(highlight.tintCurrentSentence)
+        assertTrue(highlight.highlightLine)
     }
 
     @Test fun unknownSlugFallsBackToMidnightStacks() {

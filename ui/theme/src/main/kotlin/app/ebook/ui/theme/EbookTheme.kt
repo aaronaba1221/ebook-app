@@ -4,7 +4,6 @@ package app.ebook.ui.theme
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 
 /** Loads theme specs and art from assets. Art is only read when the feature flag is on. */
 class ThemeRepository(private val context: Context) {
-    private val artCache = HashMap<String, Bitmap?>()
     fun all(): List<ArtThemeSpec> = ArtThemes.SLUGS.map { load(it) }
 
     fun load(slug: String): ArtThemeSpec = context.assets.open(ArtThemes.assetPath(slug, ArtThemes.Files.SPEC))
@@ -26,15 +24,7 @@ class ThemeRepository(private val context: Context) {
         context.assets.open(ArtNeutralSchemes.ASSET).bufferedReader().use { ArtNeutralSchemes.parse(it.readText()) }
 
     /** Decodes pixel art without filtering; callers draw it with FilterQuality.None (nearest neighbour). */
-    fun art(slug: String, file: String): Bitmap? {
-        val key = "$slug/$file"
-        if (artCache.containsKey(key)) return artCache[key]
-        val decoded = runCatching {
-            context.assets.open(ArtThemes.assetPath(slug, file)).use { BitmapFactory.decodeStream(it) }
-        }.getOrNull()
-        artCache[key] = decoded
-        return decoded
-    }
+    fun art(slug: String, file: String): Bitmap? = ThemeArtCache.bitmap(context, slug, file)
 }
 
 /** Feature flags for the art layer. Packs ship in the APK; the default is on (bundling decision, PICKER_SPEC §9). */

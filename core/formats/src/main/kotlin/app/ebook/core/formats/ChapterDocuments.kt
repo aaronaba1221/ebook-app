@@ -17,12 +17,18 @@ object ChapterDocuments {
     private val script = Regex("(?is)<script\\b[^>]*>.*?</script>")
     private val iframe = Regex("(?is)<iframe\\b[^>]*>.*?</iframe>")
     private val handler = Regex("(?i)\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)")
+    private val skippedElements = setOf("head", "title", "style", "script", "noscript")
 
     fun parse(html: String): ChapterDocument {
         val plain = StringBuilder()
         var i = 0
         while (i < html.length) {
             if (html[i] == '<') {
+                val skip = skippedRegionEnd(html, i)
+                if (skip != null) {
+                    i = skip
+                    continue
+                }
                 val close = html.indexOf('>', i)
                 if (close < 0) break
                 i = close + 1
@@ -45,8 +51,10 @@ object ChapterDocuments {
     }
 
     /**
-     * Wraps each word in an anchor the WebView client intercepts.
-     * Book scripts and inline handlers are removed so the page cannot run code.
+     * Wraps each visible word in an anchor the WebView client intercepts.
+     * Book scripts and inline handlers are removed. Head, title, style, and
+     * script regions are copied through unchanged so they are not spoken and
+     * do not get word anchors inside the CSS.
      */
     fun withWordLinks(html: String): String {
         val noScript = script.replace(html, "")
@@ -57,23 +65,34 @@ object ChapterDocuments {
         var plain = 0
         var wordStart = -1
         var inWord = false
-        fun openAnchor() {
+        val piece = StringBuilder()
+        fun flushPiece() {
+            if (!inWord || piece.isEmpty()) return
             out.append("<a class=\"ebook-word\" href=\"ebook://word/")
             out.append(wordStart)
             out.append("\" data-s=\"")
             out.append(wordStart)
+            out.append("\" data-e=\"")
+            out.append(plain)
             out.append("\">")
-        }
-        fun closeAnchor() {
-            if (inWord) out.append("</a>")
+            out.append(piece)
+            out.append("</a>")
+            piece.setLength(0)
         }
         while (i < stripped.length) {
             if (stripped[i] == '<') {
+                val skip = skippedRegionEnd(stripped, i)
+                if (skip != null) {
+                    flushPiece()
+                    inWord = false
+                    out.append(stripped, i, skip)
+                    i = skip
+                    continue
+                }
                 val end = stripped.indexOf('>', i)
                 if (end < 0) break
-                if (inWord) closeAnchor()
+                flushPiece()
                 out.append(stripped, i, end + 1)
-                if (inWord) openAnchor()
                 i = end + 1
                 continue
             }
@@ -85,22 +104,67 @@ object ChapterDocuments {
             }
             val ch = if (next == i + 1) stripped[i] else decodeEntity(stripped.substring(i, next))
             if (ch.isWhitespace()) {
-                closeAnchor()
+                flushPiece()
                 inWord = false
                 out.append(stripped, i, next)
             } else {
                 if (!inWord) {
                     wordStart = plain
                     inWord = true
-                    openAnchor()
                 }
-                out.append(stripped, i, next)
+                piece.append(stripped, i, next)
             }
             plain++
             i = next
         }
-        closeAnchor()
+        flushPiece()
         return out.toString()
+    }
+
+    /**
+     * End index (exclusive) of a region that is not visible text, or null when [start]
+     * is an ordinary tag. Skips comments, head, title, style, script, and noscript.
+     */
+    internal fun skippedRegionEnd(html: String, start: Int): Int? {
+        if (start >= html.length || html[start] != '<') return null
+        if (html.startsWith("<!--", start)) {
+            val end = html.indexOf("-->", start + 4)
+            return if (end < 0) html.length else end + 3
+        }
+        val name = elementName(html, start) ?: return null
+        if (name !in skippedElements) return null
+        val close = "</$name"
+        var from = start + name.length + 1
+        while (from < html.length) {
+            val found = indexOfIgnoreCase(html, close, from)
+            if (found < 0) return html.length
+            val after = found + close.length
+            if (after >= html.length || !html[after].isLetterOrDigit()) {
+                val gt = html.indexOf('>', after)
+                return if (gt < 0) html.length else gt + 1
+            }
+            from = after
+        }
+        return html.length
+    }
+
+    private fun elementName(html: String, start: Int): String? {
+        var i = start + 1
+        if (i >= html.length || !html[i].isLetter()) return null
+        val begin = i
+        i++
+        while (i < html.length && (html[i].isLetterOrDigit() || html[i] == '-')) i++
+        return html.substring(begin, i).lowercase()
+    }
+
+    private fun indexOfIgnoreCase(html: String, needle: String, from: Int): Int {
+        var i = from
+        val last = html.length - needle.length
+        while (i <= last) {
+            if (html.regionMatches(i, needle, 0, needle.length, ignoreCase = true)) return i
+            i++
+        }
+        return -1
     }
 
     /** Apply highlight classes without re-inlining images. [wordStart] is a plain-text offset. */

@@ -7,8 +7,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.ebook.tts.ReadAloudVoiceKind
+import app.ebook.tts.playback.PlaybackRate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -31,6 +33,14 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
         prefs[KEY_EXPLAINER_GOT_IT] == true
     }
 
+    val playbackSpeed: Flow<Float> = dataStore.data.map { prefs ->
+        PlaybackRate.clamp(prefs[KEY_PLAYBACK_SPEED] ?: PlaybackRate.TRACK)
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) {
+        dataStore.edit { it[KEY_PLAYBACK_SPEED] = PlaybackRate.clamp(speed) }
+    }
+
     suspend fun markExplainerGotIt() {
         dataStore.edit { it[KEY_EXPLAINER_GOT_IT] = true }
     }
@@ -38,6 +48,7 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
     companion object {
         const val DATA_STORE_NAME = "read_aloud_disclosure"
         val KEY_EXPLAINER_GOT_IT = booleanPreferencesKey("cloned_voice_explainer_got_it")
+        val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
 
         fun shouldShowExplainer(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
             voiceKind == ReadAloudVoiceKind.CLONED && !explainerDismissed

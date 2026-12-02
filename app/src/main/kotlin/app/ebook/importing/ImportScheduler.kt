@@ -10,18 +10,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * One import notice. [id] changes on every update, including a successful import whose
+ * [message] is null, so the shelf cannot miss the refresh when StateFlow conflates.
+ * [message] is "Importing…", an error, or null when the book was added.
+ */
+data class ImportNotice(val id: Long, val message: String?)
 
 /**
  * Imports off the Activity coroutine so a long PDF or OCR job is not cancelled when the
  * user leaves the library screen, and the UI thread is not blocked.
+ * The importer here is a different [DeviceBookImporter] from the shelf. Both read the
+ * same filesDir library.json. [ReadingLibrary] shares its index across those instances.
  */
 object ImportScheduler {
+    const val IMPORTING = "Importing…"
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val status = MutableStateFlow<String?>(null)
+    private val ids = AtomicLong()
+    val status = MutableStateFlow<ImportNotice?>(null)
 
     fun enqueue(context: Context, uris: List<Uri>) {
         val app = context.applicationContext
-        status.value = "Importing…"
+        status.value = ImportNotice(ids.incrementAndGet(), IMPORTING)
         scope.launch {
             val message = try {
                 DeviceBookImporter(app).importAll(uris)
@@ -30,7 +43,7 @@ object ImportScheduler {
             } catch (error: Exception) {
                 error.message ?: "Couldn't import that file."
             }
-            status.value = message
+            status.value = ImportNotice(ids.incrementAndGet(), message)
         }
     }
 }

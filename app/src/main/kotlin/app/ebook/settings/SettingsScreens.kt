@@ -38,6 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.ebook.ui.theme.AppearanceMode
@@ -73,7 +77,8 @@ fun DisplayScreen(
 ) {
     val palette = ReaderPalettes.of(if (isSystemInDarkTheme()) PageTheme.DARK else PageTheme.LIGHT)
     val largeText = LocalDensity.current.fontScale >= 1.5f
-    val strengthLabel = if (readerBackgroundStrength <= 0) "Off" else "$readerBackgroundStrength%"
+    var strength by remember(readerBackgroundStrength) { mutableIntStateOf(readerBackgroundStrength) }
+    val strengthLabel = if (strength <= 0) "Off" else "$strength%"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
         Text("Display", style = MaterialTheme.typography.headlineSmall)
@@ -93,11 +98,12 @@ fun DisplayScreen(
         Text("Reader background", style = MaterialTheme.typography.titleMedium)
         Text(strengthLabel, style = MaterialTheme.typography.bodyLarge)
         Slider(
-            value = readerBackgroundStrength.toFloat(),
-            onValueChange = { onReaderBackgroundStrength(it.toInt()) },
+            value = strength.toFloat(),
+            onValueChange = { strength = it.toInt() },
+            onValueChangeFinished = { onReaderBackgroundStrength(strength) },
             valueRange = 0f..100f,
             enabled = !largeText,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (readerBackgroundStrength <= 0) "Off" else "$readerBackgroundStrength percent" },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (strength <= 0) "Off" else "$strength percent" },
         )
         Text("How visible the theme art is behind the page. Text stays readable.", style = MaterialTheme.typography.bodyMedium)
         if (largeText) {
@@ -125,6 +131,18 @@ fun DisplayScreen(
         ) {
             Text("Tint current sentence", modifier = Modifier.weight(1f))
             Switch(checked = highlight.tintCurrentSentence, onCheckedChange = null)
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(value = highlight.highlightLine, role = Role.Switch) { onHighlightChange(highlight.copy(highlightLine = it)) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Highlight line")
+                Text("A band behind the current line", style = MaterialTheme.typography.bodyMedium)
+            }
+            Switch(checked = highlight.highlightLine, onCheckedChange = null)
         }
         Box(Modifier.fillMaxWidth().background(Color(palette.page)).padding(12.dp)) {
             val sample = "The quick brown fox reads aloud. Then it stops."
