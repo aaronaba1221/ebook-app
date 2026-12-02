@@ -78,5 +78,6 @@ class ReaderPaletteTest {
     @Test fun highlightDefaultsArePillAndNoSentenceTint() {
         assertEquals(HighlightStyle.PILL, HighlightSettings().style)
         assertFalse(HighlightSettings().tintCurrentSentence)
+        assertFalse(HighlightSettings().highlightLine)
     }
 }

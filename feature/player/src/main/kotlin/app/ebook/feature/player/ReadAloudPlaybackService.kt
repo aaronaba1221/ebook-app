@@ -195,6 +195,8 @@ class ReadAloudPlaybackService : MediaSessionService() {
         chapterTitle: String? = null,
         bookId: String? = null,
         ranges: List<app.ebook.core.model.TextRange>? = null,
+        startSentence: Int? = null,
+        startChar: Int = 0,
     ): Boolean {
         val state = applicationContext.bundledVoicePreferences().state.first()
         val engine = withContext(Dispatchers.IO) { speechEngineFor(state) }
@@ -202,6 +204,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
         engineHolder.delegate = engine
         if (previous !== UnavailableSpeechEngine && previous !== engine) previous.close()
         val ctrl = controller ?: return false
+        if (startSentence != null) ctrl.armWord(startSentence, startChar)
         val started = BookPlayback.start(
             ctrl,
             BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges),
@@ -276,9 +279,11 @@ object ReadAloudHost {
         chapterTitle: String? = null,
         bookId: String? = null,
         ranges: List<app.ebook.core.model.TextRange>? = null,
+        startSentence: Int? = null,
+        startChar: Int = 0,
     ): ReadAloudTransport {
         val service = ReadAloudPlaybackService.connect(context)
-        service.playBook(title, requests, voiceKind, chapterTitle, bookId, ranges)
+        service.playBook(title, requests, voiceKind, chapterTitle, bookId, ranges, startSentence, startChar)
         return service.transport() ?: error("read-aloud service has no controller")
     }
 }

@@ -2,10 +2,14 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.reader
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.util.Log
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,8 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import app.ebook.core.formats.ChapterDocuments
-import app.ebook.core.formats.HtmlInliner
+import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.ReadMode
 import app.ebook.core.model.Book
@@ -52,7 +57,11 @@ import app.ebook.ui.theme.ReaderBackgroundMath
 import app.ebook.ui.theme.ReaderPalettes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
+
+data class ReaderMark(val wordStart: Int? = null, val sentence: TextRange? = null)
 
 data class ReaderChrome(
     val wordStart: Int? = null,
@@ -81,6 +90,11 @@ fun ReaderScreen(
     reading: LoadedReading? = null,
     chrome: ReaderChrome = ReaderChrome(),
     onDelete: (() -> Unit)? = null,
+    chapterIndex: Int = 0,
+    onChapterIndex: (Int) -> Unit = {},
+    onChapterReady: (index: Int, title: String, plain: String) -> Unit = { _, _, _ -> },
+    marks: Flow<ReaderMark> = flowOf(ReaderMark()),
+    notice: String? = null,
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -126,11 +140,29 @@ fun ReaderScreen(
                 Modifier.weight(1f),
             ) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    var confirmDelete by remember { mutableStateOf(false) }
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(reading.title, style = MaterialTheme.typography.headlineMedium, color = Color(colors.text), modifier = Modifier.weight(1f))
                         if (onDelete != null && book != null) {
-                            TextButton(onClick = onDelete) { Text("Delete") }
+                            TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
                         }
+                    }
+                    if (confirmDelete && book != null) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDelete = false },
+                            title = { Text("Delete “${book.title}”?") },
+                            text = { Text("This removes the book from your library and deletes the app’s copy. The original file on your phone is not deleted.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmDelete = false
+                                    onDelete?.invoke()
+                                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                            },
+                            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                        )
+                    }
+                    if (!notice.isNullOrBlank()) {
+                        Text(notice, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
                     }
                     if (reading.authors.isNotEmpty()) {
                         Text(reading.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = Color(colors.text))
@@ -148,6 +180,10 @@ fun ReaderScreen(
                             pageColor = colors.page,
                             transparent = showArt,
                             modifier = Modifier.weight(1f),
+                            index = chapterIndex.coerceIn(0, reading.chapters.lastIndex),
+                            onIndex = onChapterIndex,
+                            onChapterReady = onChapterReady,
+                            marks = marks,
                             onWord = onWord,
                             onListen = onListen,
                             onActivity = { idle = false },
@@ -200,31 +236,44 @@ private fun ChapterReader(
     pageColor: Int,
     transparent: Boolean,
     modifier: Modifier,
+    index: Int,
+    onIndex: (Int) -> Unit,
+    onChapterReady: (index: Int, title: String, plain: String) -> Unit,
+    marks: Flow<ReaderMark>,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onListen: (chapterTitle: String, plain: String) -> Unit,
     onActivity: () -> Unit,
 ) {
-    var index by remember(reading.chapters) { mutableIntStateOf(0) }
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
     val colorHex = "#%06X".format(textColor and 0xFFFFFF)
-    val linked = remember(chapter.html, chapter.baseDir, reading.contentRoot, transparent, colorHex) {
-        val inlined = HtmlInliner.inline(chapter.html, chapter.baseDir, reading.contentRoot, transparent, colorHex)
-        ChapterDocuments.withWordLinks(inlined)
+    val prepared by produceState<ChapterPrep.Prepared?>(
+        null,
+        chapter.html,
+        chapter.baseDir,
+        reading.contentRoot,
+        transparent,
+        colorHex,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val result = ChapterPrep.prepare(chapter.html, chapter.baseDir, reading.contentRoot, transparent, colorHex)
+            if (result.elapsedNs > 0L) {
+                Log.i(PREP_LOG, "chapter prep ${result.elapsedNs / 1_000_000}ms chars=${chapter.html.length}")
+            }
+            result
+        }
     }
-    val plain = remember(linked) { ChapterDocuments.parse(linked).plain }
+    val ready = prepared
+    LaunchedEffect(index, ready?.plain, chapter.title) {
+        val text = ready?.plain ?: return@LaunchedEffect
+        onChapterReady(index, chapter.title, text)
+    }
     val density = LocalDensity.current.density
     val css = remember(chrome.highlight, chrome.motionScale, density, textColor) {
         ReadAloudMarks.css(chrome.highlight, ReaderPalettes.of(chrome.pageTheme), density, MotionPolicy.highlightMoveMs(chrome.motionScale))
     }
-    val sentenceStarts = remember(linked, chrome.sentence) {
-        val sentence = chrome.sentence ?: return@remember emptySet()
-        ChapterDocuments.parse(linked).words
-            .filter { it.start < sentence.end && it.end > sentence.start }
-            .map { it.start }
-            .toSet()
-    }
-    val html = remember(linked, css, chrome.wordStart, sentenceStarts) {
-        "<style>$css</style>" + ChapterDocuments.mark(linked, chrome.wordStart, sentenceStarts)
+    val pageHtml = remember(ready?.linkedHtml, css) {
+        val linked = ready?.linkedHtml ?: return@remember null
+        ReadAloudMarks.page(linked, css)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -232,48 +281,101 @@ private fun ChapterReader(
             style = MaterialTheme.typography.titleMedium,
             color = Color(textColor),
         )
-        AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    settings.javaScriptEnabled = false
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.blockNetworkLoads = true
-                    setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
-                    webViewClient = LocalChapterClient { offset -> onWord(chapter.title, plain, offset) }
-                    setOnScrollChangeListener { _, _, _, _, _ -> onActivity() }
-                }
-            },
-            update = { web ->
-                val client = web.webViewClient as? LocalChapterClient
-                client?.onWord = { offset -> onWord(chapter.title, plain, offset) }
-                if (web.tag != html) {
-                    val y = web.scrollY
-                    web.tag = html
-                    client?.restoreY = y
-                    web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
-                }
-                web.setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
-            },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-        )
+        if (pageHtml == null) {
+            Text("Opening chapter…", modifier = Modifier.weight(1f), color = Color(textColor))
+        } else {
+            ChapterPage(
+                pageHtml = pageHtml,
+                plain = ready?.plain.orEmpty(),
+                chapterTitle = chapter.title,
+                pageColor = pageColor,
+                transparent = transparent,
+                highlight = chrome.highlight,
+                follow = chrome.speaking,
+                marks = marks,
+                onWord = onWord,
+                onActivity = onActivity,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = {
                 if (index > 0) {
-                    index--
+                    onIndex(index - 1)
                     onActivity()
                 }
             }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = { onListen(chapter.title, plain) }, enabled = plain.isNotBlank()) { Text("Listen") }
+            Button(onClick = { onListen(chapter.title, ready?.plain.orEmpty()) }, enabled = !ready?.plain.isNullOrBlank()) { Text("Listen") }
             Button(onClick = {
                 if (index < reading.chapters.lastIndex) {
-                    index++
+                    onIndex(index + 1)
                     onActivity()
                 }
             }, enabled = index < reading.chapters.lastIndex) { Text("Next") }
         }
     }
 }
+
+/**
+ * JavaScript is on only so a fixed function in the page can move the highlight
+ * and scroll the current word into view. The chapter is loaded once. Book scripts
+ * are stripped before that load. There is no JavascriptInterface, no network, and
+ * no file access, so the book cannot call into the app or fetch anything.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ChapterPage(
+    pageHtml: String,
+    plain: String,
+    chapterTitle: String,
+    pageColor: Int,
+    transparent: Boolean,
+    highlight: app.ebook.ui.theme.HighlightSettings,
+    follow: Boolean,
+    marks: Flow<ReaderMark>,
+    onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
+    onActivity: () -> Unit,
+    modifier: Modifier,
+) {
+    val mark by marks.collectAsState(ReaderMark())
+    val call = ReadAloudMarks.highlightCall(mark.wordStart, mark.sentence, highlight.highlightLine, follow)
+    AndroidView(
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.domStorageEnabled = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
+                settings.blockNetworkLoads = true
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
+                webViewClient = LocalChapterClient { offset -> onWord(chapterTitle, plain, offset) }
+                setOnScrollChangeListener { _, _, _, _, _ -> onActivity() }
+            }
+        },
+        update = { web ->
+            val client = web.webViewClient as? LocalChapterClient
+            client?.onWord = { offset -> onWord(chapterTitle, plain, offset) }
+            client?.pendingJs = call
+            if (web.tag != pageHtml) {
+                web.tag = pageHtml
+                client?.ready = false
+                web.loadDataWithBaseURL(null, pageHtml, "text/html", "utf-8", null)
+            } else if (client?.ready == true) {
+                web.evaluateJavascript(call, null)
+            }
+            web.setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
+        },
+        modifier = modifier,
+    )
+}
+
+private const val PREP_LOG = "ChapterPrep"
 
 @Composable
 private fun PageReader(reading: LoadedReading, modifier: Modifier, onTurn: () -> Unit) {
@@ -313,10 +415,20 @@ private fun decodeSampled(path: String, maxSide: Int): Bitmap? {
 }
 
 private class LocalChapterClient(var onWord: (Int) -> Unit) : WebViewClient() {
-    var restoreY: Int = 0
+    var ready: Boolean = false
+    var pendingJs: String? = null
 
     override fun onPageFinished(view: WebView?, url: String?) {
-        view?.scrollTo(0, restoreY)
+        ready = true
+        pendingJs?.let { script -> view?.evaluateJavascript(script, null) }
+    }
+
+    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
+        val scheme = request.url.scheme?.lowercase()
+        if (scheme == null || scheme == "data" || scheme == "about") {
+            return super.shouldInterceptRequest(view, request)
+        }
+        return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {

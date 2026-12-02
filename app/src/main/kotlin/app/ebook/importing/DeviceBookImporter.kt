@@ -49,6 +49,10 @@ import kotlin.math.min
 class DeviceBookImporter(private val context: Context) {
     private val library = ReadingLibrary(context.filesDir)
 
+    init {
+        installCodecs()
+    }
+
     fun books(): List<Book> = library.books()
 
     fun load(book: Book): LoadedReading? = library.load(book)

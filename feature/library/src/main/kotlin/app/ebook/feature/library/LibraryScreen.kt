@@ -50,9 +50,10 @@ fun LibraryScreen(
     accepted: AcceptedFileTypes.Catalog,
     modifier: Modifier = Modifier,
     statusMessage: String? = null,
+    loaded: Boolean = true,
     artHeader: @Composable () -> Unit = {},
 ) {
-    val content = LibraryContent(books)
+    val content = LibraryContent(books, loaded = loaded)
     var menuFor by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Book?>(null) }
     var showTypes by remember { mutableStateOf(false) }
@@ -99,7 +100,6 @@ fun LibraryScreen(
             }
             if (!statusMessage.isNullOrBlank()) {
                 item { Text(statusMessage, style = MaterialTheme.typography.bodyLarge) }
-                item { TextButton(onClick = { showTypes = true }) { Text("Accepted file types") } }
             }
             item { Button(onClick = onImport) { Text("Import a book") } }
             item { TextButton(onClick = { showTypes = true }) { Text("Accepted file types") } }

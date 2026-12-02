@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.ui.theme
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Drawable
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Process-wide theme art. Bitmap decodes are safe off the main thread.
+ * Animated WebP bytes are read off the main thread; the drawable is decoded once and reused.
+ */
+object ThemeArtCache {
+    private val bitmaps = ConcurrentHashMap<String, Bitmap>()
+    private val loopBytes = ConcurrentHashMap<String, ByteArray>()
+    private val loops = ConcurrentHashMap<String, Drawable>()
+
+    fun bitmap(context: Context, slug: String, file: String): Bitmap? {
+        val key = "$slug/$file"
+        bitmaps[key]?.let { return it }
+        synchronized(bitmaps) {
+            bitmaps[key]?.let { return it }
+            val decoded = runCatching {
+                context.assets.open(ArtThemes.assetPath(slug, file)).use { BitmapFactory.decodeStream(it) }
+            }.getOrNull() ?: return null
+            bitmaps[key] = decoded
+            return decoded
+        }
+    }
+
+    fun loopDrawable(context: Context, assetPath: String): Drawable? {
+        loops[assetPath]?.let { return it }
+        val bytes = loopBytes[assetPath] ?: runCatching {
+            context.assets.open(assetPath).use { it.readBytes() }
+        }.getOrNull()?.also { loopBytes[assetPath] = it } ?: return null
+        synchronized(loops) {
+            loops[assetPath]?.let { return it }
+            val drawable = runCatching {
+                ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
+            }.getOrNull() ?: return null
+            loops[assetPath] = drawable
+            return drawable
+        }
+    }
+}

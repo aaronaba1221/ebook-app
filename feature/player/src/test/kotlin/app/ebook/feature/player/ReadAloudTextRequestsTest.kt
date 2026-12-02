@@ -2,9 +2,14 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.player
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class ReadAloudTextRequestsTest {
     @Test fun splitsBookTextIntoUtterancesTheSpeechEngineCanSpeak() {
@@ -43,5 +48,20 @@ class ReadAloudTextRequestsTest {
         )
         assertEquals(null, ReadAloudDisclosurePreferences.playbackBlockReason(false, app.ebook.tts.ReadAloudVoiceKind.SYSTEM))
         assertEquals(null, ReadAloudDisclosurePreferences.playbackBlockReason(true, app.ebook.tts.ReadAloudVoiceKind.CLONED))
+    }
+
+    @Test fun listenResumesTheSameChapterAndReloadsANewOne() {
+        assertEquals(ListenStart.RESUME, ReadAloudStart.choose(sameLiveSession = true, sourceOffset = null))
+        assertEquals(ListenStart.SEEK, ReadAloudStart.choose(sameLiveSession = true, sourceOffset = 4))
+        assertEquals(ListenStart.RELOAD, ReadAloudStart.choose(sameLiveSession = false, sourceOffset = null))
+    }
+
+    @Test fun playbackSpeedPersists(@TempDir tmp: File) = runBlocking {
+        val prefs = ReadAloudDisclosurePreferences(
+            PreferenceDataStoreFactory.create(produceFile = { File(tmp, "read.preferences_pb") }),
+        )
+        assertEquals(1f, prefs.playbackSpeed.first())
+        prefs.setPlaybackSpeed(1.5f)
+        assertEquals(1.5f, prefs.playbackSpeed.first())
     }
 }

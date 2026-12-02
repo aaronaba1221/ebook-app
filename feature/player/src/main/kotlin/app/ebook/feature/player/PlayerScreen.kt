@@ -36,6 +36,7 @@ import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.tts.playback.PlaybackRate
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -76,6 +77,11 @@ fun PlayerScreen(
     var dragging by remember { mutableStateOf(false) }
     var dragSpeed by remember { mutableFloatStateOf(speed) }
     val appliedSpeed = if (transport == null) null else speed
+    LaunchedEffect(transport) {
+        val controls = transport ?: return@LaunchedEffect
+        val saved = disclosure.playbackSpeed.first()
+        if (controls.speed.value != saved) controls.setSpeed(saved)
+    }
 
     fun startPlayback() {
         val known = dismissed
@@ -177,6 +183,7 @@ fun PlayerScreen(
                     onValueChangeFinished = {
                         dragging = false
                         transport?.setSpeed(dragSpeed)
+                        scope.launch { disclosure.setPlaybackSpeed(dragSpeed) }
                     },
                     valueRange = PlaybackRate.MIN..PlaybackRate.MAX,
                 )

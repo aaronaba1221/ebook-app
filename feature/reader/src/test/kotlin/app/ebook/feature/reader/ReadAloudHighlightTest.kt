@@ -13,6 +13,14 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
+class ChapterAdvanceTest {
+    @Test fun playbackContinuesOnlyWhileAChapterRemains() {
+        assertEquals(1, ChapterAdvance.next(0, 3) as Int?)
+        assertEquals(null as Int?, ChapterAdvance.next(2, 3))
+        assertEquals(null as Int?, ChapterAdvance.next(-1, 3))
+    }
+}
+
 class ReadAloudHighlightTest {
     @Test fun pillSetsFillAndTextColourInOneSpan() {
         for (t in PageTheme.entries) {
@@ -33,6 +41,12 @@ class ReadAloudHighlightTest {
         assertTrue(css.contains("text-decoration-thickness:3"))
         assertTrue(css.contains("text-underline-offset:2"))
         assertNull(ReadAloudHighlight.wordSpan(HighlightStyle.OFF, c))
+        val line = ReadAloudMarks.css(HighlightSettings(highlightLine = true), c, density = 1f, motionMs = 80)
+        assertTrue(line.contains("#ebook-line-band"))
+        assertEquals(
+            "ebookHighlight(4,0,8,true,true);",
+            ReadAloudMarks.highlightCall(4, TextRange(0, 8), lineBand = true, follow = true),
+        )
     }
 
     @Test fun annotateAddsWordSpanAndOptionalSentenceTint() {

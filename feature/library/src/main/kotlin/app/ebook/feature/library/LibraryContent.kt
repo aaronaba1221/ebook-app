@@ -8,7 +8,7 @@ import app.ebook.core.model.Book
  * Shelf presentation derived from the imported [books] list (PICKER_SPEC_v3 section 7):
  * the empty state is text-only, and the art header is shown only when the library is populated.
  */
-data class LibraryContent(val books: List<Book>) {
-    val isEmpty: Boolean get() = books.isEmpty()
+data class LibraryContent(val books: List<Book>, val loaded: Boolean = true) {
+    val isEmpty: Boolean get() = loaded && books.isEmpty()
     val showArtHeader: Boolean get() = books.isNotEmpty()
 }

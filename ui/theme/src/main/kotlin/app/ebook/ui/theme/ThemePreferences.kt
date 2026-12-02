@@ -39,8 +39,9 @@ data class ThemeSettings(
     val readerBackgroundStrength: Int = ReaderBackgroundMath.DEFAULT_STRENGTH,
     val highlightStyle: HighlightStyle = HighlightStyle.PILL,
     val tintCurrentSentence: Boolean = false,
+    val highlightLine: Boolean = false,
 ) {
-    fun highlight(): HighlightSettings = HighlightSettings(highlightStyle, tintCurrentSentence)
+    fun highlight(): HighlightSettings = HighlightSettings(highlightStyle, tintCurrentSentence, highlightLine)
     fun resolvedArtThemeId(): String =
         if (artThemeId in ArtThemes.SLUGS) artThemeId else ArtThemes.DEFAULT_SLUG
 }
@@ -61,6 +62,7 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
             highlightStyle = HighlightStyle.entries.firstOrNull { it.name == prefs[KEY_HIGHLIGHT_STYLE] }
                 ?: HighlightStyle.PILL,
             tintCurrentSentence = prefs[KEY_TINT_SENTENCE] == true,
+            highlightLine = prefs[KEY_HIGHLIGHT_LINE] == true,
         )
     }
 
@@ -85,6 +87,7 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         dataStore.edit {
             it[KEY_HIGHLIGHT_STYLE] = settings.style.name
             it[KEY_TINT_SENTENCE] = settings.tintCurrentSentence
+            it[KEY_HIGHLIGHT_LINE] = settings.highlightLine
         }
     }
 
@@ -96,6 +99,7 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         val KEY_READER_BACKGROUND = intPreferencesKey("reader_background_strength")
         val KEY_HIGHLIGHT_STYLE = stringPreferencesKey("highlight_style")
         val KEY_TINT_SENTENCE = booleanPreferencesKey("tint_current_sentence")
+        val KEY_HIGHLIGHT_LINE = booleanPreferencesKey("highlight_line")
     }
 }
 

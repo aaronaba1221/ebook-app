@@ -520,6 +520,44 @@ class ReadAloudPlaybackControllerTest {
             assertTrue(player.current.value?.word != null || player.currentSentenceIndex.value >= 0)
         }
     }
+
+    @Test fun deviceVoicePauseStopsAndResumeSpeaksTheRemainder() = runTest {
+        val spoken = mutableListOf<String>()
+        val engine = object : SpeechEngine {
+            override val id = "system"
+            override val displayName = "Device voice"
+            override val isSyntheticVoice = false
+            override val producesPcm = false
+            override suspend fun isAvailable() = true
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                spoken += request.text
+                emit(SpeechEvent.Started(request.utteranceId))
+                val start = if (request.text.startsWith("Hello")) 6 else 0
+                val end = (start + 5).coerceAtMost(request.text.length)
+                emit(SpeechEvent.WordRange(request.utteranceId, TextRange(start, end)))
+                kotlinx.coroutines.suspendCancellableCoroutine<Unit> { }
+            }
+            override fun close() = Unit
+        }
+        val session = ReadAloudSession(
+            bookTitle = "Test Book",
+            voiceKind = ReadAloudVoiceKind.SYSTEM,
+            sentences = listOf(sentence(0, "a", "Hello world")),
+        )
+        ReadAloudPlaybackController(engine, FakeSink(), FakeFocus(), backgroundScope).use { player ->
+            player.load(session)
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            assertEquals(listOf("Hello world"), spoken)
+            player.pause()
+            runCurrent()
+            assertFalse(player.isPlaying.value)
+            assertTrue(player.play())
+            runCurrent()
+            assertEquals(listOf("Hello world", "world"), spoken)
+        }
+    }
 }
 
 /** Queues playback applies until [open] is set, so a skip can land before a clause. */

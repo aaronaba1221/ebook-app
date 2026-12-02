@@ -2,8 +2,8 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.ui.theme
 
-import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.widget.ImageView
 import androidx.compose.foundation.Image
@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
@@ -20,6 +21,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -40,13 +43,18 @@ fun LibraryArtHeader(
     val fontScale = LocalDensity.current.fontScale
     if (!MotionPolicy.showHeaderArt(fontScale, libraryIsPopulated)) return
     val context = LocalContext.current
-    val repo = remember(context) { ThemeRepository(context) }
+    val appContext = remember(context) { context.applicationContext }
     val playLoop = MotionPolicy.shouldPlayLibraryLoop(
         animatedOptIn = animatedOptIn,
         animatorDurationScale = animatorDurationScale,
         isIdle = isIdle,
     )
-    val still = remember(slug) { repo.art(slug, ArtThemes.Files.LIBRARY_BAND)?.asImageBitmap() } ?: return
+    val still by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, slug) {
+        value = withContext(Dispatchers.IO) {
+            ThemeArtCache.bitmap(appContext, slug, ArtThemes.Files.LIBRARY_BAND)?.asImageBitmap()
+        }
+    }
+    val image = still ?: return
     val a11y = Modifier.clearAndSetSemantics { }
     val holder by ArtLoopLease.holder.collectAsState()
     val loopHere = playLoop && Build.VERSION.SDK_INT >= MotionPolicy.MIN_LOOP_SDK &&
@@ -57,6 +65,9 @@ fun LibraryArtHeader(
             ArtLoopLease.claim(ArtLoopLease.LIBRARY)
             onDispose { ArtLoopLease.release(ArtLoopLease.LIBRARY) }
         }
+        val loop by produceState<Drawable?>(null, asset) {
+            value = withContext(Dispatchers.IO) { ThemeArtCache.loopDrawable(appContext, asset) }
+        }
         AndroidView(
             factory = { ctx ->
                 ImageView(ctx).apply {
@@ -66,20 +77,20 @@ fun LibraryArtHeader(
                 }
             },
             update = { view ->
-                if (view.tag != asset) {
+                val decoded = loop
+                if (decoded != null && view.tag != asset) {
                     view.tag = asset
-                    val drawable = runCatching {
-                        ImageDecoder.decodeDrawable(ImageDecoder.createSource(view.context.assets, asset))
-                    }.getOrNull()
-                    view.setImageDrawable(drawable)
-                    if (drawable is AnimatedImageDrawable) drawable.start()
+                    view.setImageDrawable(decoded)
+                }
+                if (view.drawable is AnimatedImageDrawable) {
+                    (view.drawable as AnimatedImageDrawable).start()
                 }
             },
             modifier = modifier.fillMaxWidth().aspectRatio(270f / 162f).then(a11y),
         )
     } else {
         Image(
-            bitmap = still,
+            bitmap = image,
             contentDescription = null,
             filterQuality = FilterQuality.None,
             contentScale = ContentScale.Crop,

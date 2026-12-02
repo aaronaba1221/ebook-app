@@ -5,6 +5,7 @@ package app.ebook.core.formats
 import app.ebook.core.model.Book
 import app.ebook.core.model.BookFormat
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 data class LoadedChapter(val title: String, val html: String, val baseDir: File)
 
@@ -23,14 +24,36 @@ data class LoadedReading(
 /** App-private shelf. [Book.sourceUri] stays the SAF URI; the reading copy lives under [root]. */
 class ReadingLibrary(private val root: File) {
     private val indexFile: File get() = File(root, "library.json")
-    private var cachedBooks: List<Book>? = null
 
     fun books(): List<Book> {
-        cachedBooks?.let { return it }
-        if (!indexFile.isFile) {
-            cachedBooks = emptyList()
-            return emptyList()
+        val key = rootKey()
+        val modified = stampModified()
+        val length = stampLength()
+        synchronized(lockFor(key)) {
+            snapshots[key]?.let { cached ->
+                if (cached.modified == modified && cached.length == length) return cached.books
+            }
         }
+        val parsed = readIndexFile()
+        val modifiedAfter = stampModified()
+        val lengthAfter = stampLength()
+        if (modifiedAfter == modified && lengthAfter == length) {
+            synchronized(lockFor(key)) {
+                val current = snapshots[key]
+                if (current == null || (current.modified == modified && current.length == length)) {
+                    snapshots[key] = IndexSnapshot(modified, length, parsed)
+                }
+            }
+        }
+        return synchronized(lockFor(key)) {
+            snapshots[key]?.takeIf { it.modified == stampModified() && it.length == stampLength() }?.books
+                ?: parsed
+        }
+    }
+
+    /** Always parses library.json. The shelf benchmark uses this as the uncached path. */
+    internal fun readIndexFile(): List<Book> {
+        if (!indexFile.isFile) return emptyList()
         val parsed = try {
             MiniJson.parse(indexFile.readText())
         } catch (_: Exception) {
@@ -51,7 +74,7 @@ class ReadingLibrary(private val root: File) {
                     readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
                 )
             }.getOrNull()
-        }.also { cachedBooks = it }
+        }
     }
 
     fun remove(book: Book) {
@@ -194,7 +217,25 @@ class ReadingLibrary(private val root: File) {
             )
         }
         writeAtomic(indexFile, MiniJson.encode(payload))
-        cachedBooks = books
+        val key = rootKey()
+        synchronized(lockFor(key)) {
+            snapshots[key] = IndexSnapshot(stampModified(), stampLength(), books)
+        }
+    }
+
+    private fun rootKey(): String = runCatching { root.canonicalFile.path }.getOrDefault(root.absolutePath)
+
+    private fun stampModified(): Long = if (indexFile.isFile) indexFile.lastModified() else 0L
+
+    private fun stampLength(): Long = if (indexFile.isFile) indexFile.length() else 0L
+
+    companion object {
+        private data class IndexSnapshot(val modified: Long, val length: Long, val books: List<Book>)
+
+        private val snapshots = ConcurrentHashMap<String, IndexSnapshot>()
+        private val locks = ConcurrentHashMap<String, Any>()
+
+        private fun lockFor(key: String): Any = locks.getOrPut(key) { Any() }
     }
 
     private fun writeAtomic(file: File, text: String) {
