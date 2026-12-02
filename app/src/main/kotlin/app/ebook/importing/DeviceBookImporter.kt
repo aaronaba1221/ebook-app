@@ -33,6 +33,7 @@ import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.NativeBook
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -175,7 +176,8 @@ class DeviceBookImporter(private val context: Context) {
                         temp.copyTo(source, overwrite = true)
                         syncFile(source)
                         logImport("copied source bytes=${source.length()} name=$name")
-                        val blocked = publishForReading(book, outcome.document, source) { coroutineContext.isActive }
+                        val job = coroutineContext[Job]
+                        val blocked = publishForReading(book, outcome.document, source) { job?.isActive != false }
                         if (blocked != null) {
                             library.remove(book)
                             placeholder = null
