@@ -67,13 +67,13 @@ class DeviceBookImporter(private val context: Context) {
         }
     }
 
-    suspend fun importAll(uris: List<Uri>): String? = withContext(Dispatchers.IO) {
+    suspend fun importAll(uris: List<Uri>, onBookVisible: () -> Unit = {}): String? = withContext(Dispatchers.IO) {
         installCodecs()
         val messages = mutableListOf<String>()
         var engines: List<OcrEngine>? = null
         try {
             for (uri in uris) {
-                val message = importOne(uri) { page, index ->
+                val message = importOne(uri, onBookVisible) { page, index ->
                     val router = FlavorOcr.router(engines ?: FlavorPdfOcr.engines(context).also { engines = it })
                     recognize(router, page, index)
                 }
@@ -85,7 +85,11 @@ class DeviceBookImporter(private val context: Context) {
         messages.joinToString("\n").ifBlank { null }
     }
 
-    private suspend fun importOne(uri: Uri, recognize: suspend (File, Int) -> String): String? {
+    private suspend fun importOne(
+        uri: Uri,
+        onBookVisible: () -> Unit,
+        recognize: suspend (File, Int) -> String,
+    ): String? {
         val name = displayName(uri)
         val temp = File.createTempFile("import-", ".bin", context.cacheDir)
         try {
@@ -114,6 +118,7 @@ class DeviceBookImporter(private val context: Context) {
                 }
                 is ImportResult.Ok -> {
                     val book = library.add(uri.toString(), outcome.document, UUID.randomUUID().toString(), System.currentTimeMillis())
+                    onBookVisible()
                     val dir = File(book.readingCopyPath!!)
                     val source = File(dir, "source.bin")
                     return try {

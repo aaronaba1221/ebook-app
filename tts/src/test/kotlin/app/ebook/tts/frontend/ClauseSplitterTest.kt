@@ -130,4 +130,16 @@ class ClauseSplitterTest {
         }
         assertEquals(stitched.samples.size.toLong(), frame)
     }
+
+    @Test fun firstClauseStopsAtACommaOrSixWords() {
+        val comma = ClauseSplitter.splitLeading("Hello there, this sentence keeps going for a while after the comma.")
+        assertTrue(comma.first().text.endsWith(","))
+        assertTrue(comma.size >= 2)
+        assertEquals(0, comma.first().start)
+        val words = "one two three four five six seven eight nine"
+        val lead = ClauseSplitter.splitLeading(words)
+        assertEquals("one two three four five six", lead.first().text)
+        assertTrue(lead[1].text.startsWith("seven"))
+        assertTrue(lead.first().end <= lead[1].start)
+    }
 }

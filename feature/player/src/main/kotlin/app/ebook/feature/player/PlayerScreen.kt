@@ -65,7 +65,12 @@ fun PlayerScreen(
     var transport by remember { mutableStateOf(ReadAloudPlaybackService.connected()?.transport()) }
     var status by remember { mutableStateOf<String?>(null) }
     var pendingPlay by remember { mutableStateOf(false) }
-    val requests = remember(bookText) { bookText?.let { ReadAloudTextRequests.plan(it) } }
+    val requests by androidx.compose.runtime.produceState<app.ebook.feature.player.ReadAloudPlan?>(null, bookText) {
+        val text = bookText
+        value = if (text.isNullOrBlank()) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ReadAloudTextRequests.plan(text)
+        }
+    }
     val idlePlaying = remember { MutableStateFlow(false) }
     val idleSpeed = remember { MutableStateFlow(PlaybackRate.TRACK) }
     val idleIndex = remember { MutableStateFlow(0) }
@@ -151,8 +156,9 @@ fun PlayerScreen(
                 label = { Text(stringResource(R.string.read_aloud_disclosure_ai_voice)) },
             )
         }
-        if (requests != null && requests.utterances.isNotEmpty()) {
-            val count = transport?.sentenceCount()?.takeIf { it > 0 } ?: requests.utterances.size
+        val planned = requests
+        if (planned != null && planned.utterances.isNotEmpty()) {
+            val count = transport?.sentenceCount()?.takeIf { it > 0 } ?: planned.utterances.size
             Text("Sentence ${sentenceIndex + 1} of $count", style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = { transport?.previous() }, modifier = Modifier.weight(1f), enabled = transport != null) {

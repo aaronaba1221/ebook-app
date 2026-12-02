@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import app.ebook.tts.playback.PcmSink
+import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -38,6 +39,10 @@ class AudioTrackPcmSink(
     private var listener: PcmSink.Listener? = null
     private val lock = Any()
     private val writeLock = ReentrantLock()
+    /** Writes PCM off the playback looper so WRITE_BLOCKING cannot stall poll, pause, or the next sentence. */
+    private val writer = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "pcm-writer").apply { isDaemon = true }
+    }
 
     override val playheadFrame: Long
         get() {
@@ -75,7 +80,7 @@ class AudioTrackPcmSink(
                 reportedPlayhead = startFrame
                 t to generation
             }
-            drain(snapshot.first, snapshot.second)
+            stage(snapshot.first, snapshot.second)
         } finally {
             writeLock.unlock()
         }
@@ -83,18 +88,13 @@ class AudioTrackPcmSink(
 
     override fun append(samples: ShortArray) {
         if (samples.isEmpty()) return
-        writeLock.lock()
-        try {
-            val snapshot = synchronized(lock) {
-                if (track == null) track = buildTrack(sampleRateHz)
-                val t = track ?: return
-                buffer.enqueue(samples)
-                t to generation
-            }
-            drain(snapshot.first, snapshot.second)
-        } finally {
-            writeLock.unlock()
+        val snapshot = synchronized(lock) {
+            if (track == null) track = buildTrack(sampleRateHz)
+            val t = track ?: return
+            buffer.enqueue(samples)
+            t to generation
         }
+        stage(snapshot.first, snapshot.second)
     }
 
     override fun play() {
@@ -104,12 +104,7 @@ class AudioTrackPcmSink(
             isPlaying = true
             t to generation
         }
-        writeLock.lock()
-        try {
-            drain(snapshot.first, snapshot.second)
-        } finally {
-            writeLock.unlock()
-        }
+        stage(snapshot.first, snapshot.second)
     }
 
     override fun pause() {
@@ -177,12 +172,24 @@ class AudioTrackPcmSink(
         } finally {
             writeLock.unlock()
         }
+        writer.shutdownNow()
     }
 
     /**
      * Writes pending samples without holding [lock]. [gen] is the buffer generation
      * captured when this write was staged; a flush or load bumps it and the commit is dropped.
      */
+    private fun stage(track: AudioTrack, gen: Int) {
+        writer.execute {
+            writeLock.lock()
+            try {
+                drain(track, gen)
+            } finally {
+                writeLock.unlock()
+            }
+        }
+    }
+
     private fun drain(t: AudioTrack, gen: Int) {
         while (true) {
             val chunk = synchronized(lock) {
@@ -256,7 +263,7 @@ class AudioTrackPcmSink(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
-        val bufferSize = (minBuf * 2).coerceAtLeast(minBuf)
+        val bufferSize = (minBuf * 4).coerceAtLeast(minBuf)
         val builder = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)

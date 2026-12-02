@@ -17,6 +17,7 @@ import app.ebook.tts.frontend.G2pEn
 import app.ebook.tts.frontend.LexiconG2pFrontend
 import app.ebook.tts.frontend.SentenceSplitter
 import app.ebook.tts.frontend.TxtLexicon
+import app.ebook.tts.playback.readAloudLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import android.content.Context
@@ -108,7 +109,7 @@ class OwnerVoiceEngine(
             val preview = frontend.phonemizeSpan(sentence)
             if (preview.codepoints.isEmpty()) continue
             val phonemeCount = preview.wordPhones.sumOf { WordTimingEstimator.phonemeTokenCount(it) }
-            val clauses = ClauseSplitter.split(
+            val clauses = ClauseSplitter.splitLeading(
                 sentence = sentence,
                 lengthScale = config.lengthScale,
                 speed = request.speed,
@@ -177,6 +178,7 @@ class OwnerVoiceEngine(
                 regimeChanged = thermalPolicy.sampleAtClause()
                 val snapshot = thermalPolicy.snapshot()
                 val synth = synthesizerFor(snapshot.numThreads)
+                readAloudLog("generateClause threads=${snapshot.numThreads} chars=${codepoints.size}")
                 val start = nanoTime()
                 val generated = synth.synthesize(arrayOf(codepoints), speed)
                 val elapsedMs = (nanoTime() - start) / 1_000_000L
@@ -211,6 +213,19 @@ class OwnerVoiceEngine(
             synthesizer?.close()
             synthesizer = null
             synthesizerThreads = -1
+        }
+    }
+
+    /**
+     * Builds the native session before the first timed clause. Model load is
+     * not counted against the 15 s generate budget.
+     */
+    fun warm() {
+        if (!modelReady()) return
+        try {
+            synthesizerFor(thermalPolicy.snapshot().numThreads)
+        } catch (_: Throwable) {
+            // JNI or the model file is not ready. The first clause reports that.
         }
     }
 
@@ -288,14 +303,21 @@ class OwnerVoiceEngine(
             thermalPolicy: ThermalInferencePolicy = ThermalInferencePolicy(),
         ): OwnerVoiceEngine {
             val root = OwnerVoiceAssets.installRoot(context.filesDir)
+            val started = System.nanoTime()
             OwnerVoiceAssets.install(context.assets, root, copyModel = copyModel)
-            return load(
+            val engine = load(
                 modelDir = File(root, "candidate"),
                 lexiconFile = File(root, "lexicon/lexicon.txt"),
                 g2pFile = File(root, "g2p/checkpoint20.npz"),
                 sherpaJni = sherpaJni,
                 thermalPolicy = thermalPolicy,
             )
+            engine.warm()
+            try {
+                android.util.Log.i(TAG, "engine build ${(System.nanoTime() - started) / 1_000_000}ms")
+            } catch (_: Throwable) {
+            }
+            return engine
         }
 
         fun deleteInstalled(filesDir: File): Boolean =

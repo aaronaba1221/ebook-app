@@ -6,9 +6,9 @@ package app.ebook.tts
  * Thermal throttle for on-device TTS.
  *
  * Status codes match [android.os.PowerManager] (`THERMAL_STATUS_*`). MODERATE (2)
- * or hotter drops inference from [COOL_THREADS] (2) to [HOT_THREADS] (1) and
- * turns N+1 prefetch off. LIGHT (1) and NONE (0) restore both. Four threads is
- * never the default.
+ * or hotter turns N+1 prefetch off. The native session stays at [COOL_THREADS]
+ * (2). Rebuilding it mid-book reloads the 64 MiB model. LIGHT (1) and NONE (0)
+ * restore prefetch only. Four threads is never the default.
  *
  * [android.os.PowerManager.OnThermalStatusChangedListener] runs when the status
  * changes, not while it stays put. A second listener event of the same regime
@@ -54,6 +54,10 @@ class ThermalInferencePolicy(
      * not call back into synthesis on this stack.
      */
     @Volatile var onAppliedChange: (() -> Unit)? = null
+
+    init {
+        require(hotThreads >= 1)
+    }
 
     private val lock = Any()
     private var appliedThrottled = false
@@ -143,7 +147,9 @@ class ThermalInferencePolicy(
     private fun currentLocked(): Snapshot {
         val throttled = appliedThrottled
         return Snapshot(
-            numThreads = if (throttled) hotThreads else coolThreads,
+            // Thread count stays at the cool value so the OfflineTts session is not
+            // closed and reopened when the phone warms up. Only prefetch changes.
+            numThreads = coolThreads,
             prefetchEnabled = !throttled,
             throttled = throttled,
             thermalStatus = thermalStatus,

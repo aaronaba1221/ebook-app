@@ -153,10 +153,15 @@ class ReadingLibrary(private val root: File) {
         File(dir, "speakable.txt").writeText(document.speakableText)
         val chapterMeta = mutableListOf<Map<String, String>>()
         val pageMeta = mutableListOf<String>()
-        val epub = document.epubBytes
-        if (epub != null) {
-            val epubFile = File(dir, "book.epub")
-            epubFile.writeBytes(epub)
+        val epubFile = File(dir, "book.epub")
+        val epubBytes = document.epubBytes
+        val epubSource = document.epubSource
+        if (epubBytes != null) {
+            epubFile.writeBytes(epubBytes)
+        } else if (epubSource != null && epubSource.isFile) {
+            epubSource.inputStream().use { input -> epubFile.outputStream().use { input.copyTo(it) } }
+        }
+        if (epubFile.isFile && (epubBytes != null || epubSource != null)) {
             val publication = File(dir, "publication")
             unzipSafely(epubFile, publication)
             val parsed = runCatching { EpubPackage.read(epubFile) }.getOrNull()

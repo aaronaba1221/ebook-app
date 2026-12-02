@@ -65,7 +65,10 @@ class SherpaCandidateSynthesizer(
     override fun synthesize(phonemeCodepoints: Array<IntArray>, speed: Float): CandidatePcm {
         val g = GenerationConfig()
         g.sid = 0
-        g.speed = speed
+        // sherpa 2.0.3 sets length_scale = 1/speed when speed != 1, which would
+        // replace the model's 1.08. Map the UI rate so 1.0 keeps 1.08 and other
+        // rates land on 1.08/rate.
+        g.speed = SherpaSpeed.engineSpeed(speed, config.lengthScale)
         g.silenceScale = 0.2f
         g.phonemeCodepoints = phonemeCodepoints
         val audio = tts.generateWithConfig("", g)
