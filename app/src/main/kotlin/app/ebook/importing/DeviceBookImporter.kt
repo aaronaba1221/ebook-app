@@ -4,10 +4,6 @@ package app.ebook.importing
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.pdf.PdfRenderer
-import androidx.core.graphics.createBitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -42,11 +38,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
+import app.ebook.CrashLog
+import app.ebook.core.formats.ImportMessages
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.UUID
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Copies a SAF URI into app storage, persists the read grant when the provider allows it,
@@ -63,7 +59,52 @@ class DeviceBookImporter(private val context: Context) {
 
     fun dropUnfinished() = library.removeUnfinished()
 
-    fun load(book: Book): LoadedReading? = library.load(book)
+    fun load(book: Book): LoadedReading? {
+        if (book.format == BookFormat.PDF) repairIfNeeded(book)
+        return library.load(book)
+    }
+
+    /** Re-render fixed-layout PDFs that older builds saved with an empty page list. */
+    fun repairLegacyFixedLayout() {
+        library.repairEmptyFixedPages { source, pageDir ->
+            renderPages(source, pageDir, "startup")
+        }
+    }
+
+    fun retryPdf(book: Book): Boolean {
+        val dir = book.readingCopyPath?.let(::File) ?: return false
+        File(dir, ".pdf-render-failed").delete()
+        return repairIfNeeded(book)
+    }
+
+    private fun repairIfNeeded(book: Book): Boolean {
+        val dir = book.readingCopyPath?.let(::File) ?: return false
+        if (File(dir, ".pdf-render-failed").isFile) return false
+        val loaded = library.load(book) ?: return false
+        if (loaded.pages.isNotEmpty()) return true
+        if (!loaded.fixedLayout) return false
+        val source = File(dir, "source.bin")
+        if (!source.isFile || source.length() <= 0L) {
+            logImport("pdf retry missing source id=${book.id}")
+            return false
+        }
+        val rendered = try {
+            renderPages(source, File(dir, "pages"), "retry")
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            logImport("pdf retry failed id=${book.id} bytes=${source.length()}", error)
+            File(dir, ".pdf-render-failed").writeText(failureText(error))
+            return false
+        }
+        if (rendered.isEmpty()) {
+            logImport("pdf retry zero pages id=${book.id} bytes=${source.length()} ${PdfRenderTrace.last}")
+            File(dir, ".pdf-render-failed").writeText(ImportMessages.PDF_NO_PAGES)
+            return false
+        }
+        library.updateText(book, loaded.speakableText, rendered.map { "pages/${it.name}" })
+        File(dir, ".pdf-render-failed").delete()
+        return true
+    }
 
     /** Removes the app's copy and releases a persisted content URI. Does not delete the user's file. */
     fun removeBook(book: Book) {
@@ -152,24 +193,50 @@ class DeviceBookImporter(private val context: Context) {
                     }
                     val book = library.replace(placeholderBook, outcome.document)
                     placeholder = book
-                    onBookVisible()
                     val path = book.readingCopyPath ?: return "The imported copy is missing."
                     val dir = File(path)
                     val source = File(dir, "source.bin")
                     return try {
                         temp.copyTo(source, overwrite = true)
-                        val message = enrich(book, outcome.document, source, recognize)
+                        syncFile(source)
+                        logImport("copied source bytes=${source.length()} name=$name")
+                        val blocked = publishForReading(book, outcome.document, source)
+                        if (blocked != null) {
+                            library.remove(book)
+                            placeholder = null
+                            onBookVisible()
+                            if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
+                                runCatching {
+                                    context.contentResolver.releasePersistableUriPermission(
+                                        uri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                    )
+                                }
+                            }
+                            return blocked
+                        }
                         val ready = library.markReady(book)
                         placeholder = ready
+                        onBookVisible()
+                        val message = try {
+                            enrich(ready, outcome.document, source, recognize)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            logImport("pdf text pass failed id=${ready.id}", error)
+                            failureText(error)
+                        }
                         onBookVisible()
                         message
                     } catch (cancelled: CancellationException) {
                         library.remove(book)
                         placeholder = null
                         throw cancelled
-                    } catch (error: Exception) {
+                    } catch (error: Throwable) {
+                        logImport("import failed after parse name=$name", error)
                         library.remove(book)
                         placeholder = null
+                        onBookVisible()
                         if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
                             runCatching {
                                 context.contentResolver.releasePersistableUriPermission(
@@ -178,19 +245,20 @@ class DeviceBookImporter(private val context: Context) {
                                 )
                             }
                         }
-                        error.message ?: "Couldn't import that file."
+                        failureText(error)
                     }
                 }
             }
         } catch (cancelled: CancellationException) {
             placeholder?.let { library.remove(it) }
             throw cancelled
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            logImport("import failed name=$name", error)
             placeholder?.let {
                 library.remove(it)
                 onBookVisible()
             }
-            return error.message ?: "Couldn't import that file."
+            return failureText(error)
         } finally {
             temp.delete()
         }
@@ -231,6 +299,55 @@ class DeviceBookImporter(private val context: Context) {
         }
     }
 
+    /**
+     * Page files are written into meta before the row can be opened and before OCR.
+     * A renderer that throws or reports zero pages fails the import. The shelf must
+     * not keep a fixed-layout book with an empty page list.
+     */
+    private fun publishForReading(book: Book, document: ImportedDocument, source: File): String? {
+        if (!document.needsPlatformPdf) return null
+        val path = book.readingCopyPath ?: return "The imported copy is missing."
+        if (!source.isFile || source.length() <= 0L) {
+            logImport("pdf source missing before render bytes=${source.length()}")
+            return "The imported copy is missing."
+        }
+        val rendered = renderPages(source, File(path, "pages"), "import")
+        if (rendered.isEmpty()) {
+            logImport("pdf render produced no pages bytes=${source.length()} ${PdfRenderTrace.last}")
+            return ImportMessages.PDF_NO_PAGES
+        }
+        library.updateText(book, document.speakableText, rendered.map { "pages/${it.name}" })
+        logImport("pdf saved ${rendered.size} pages bytes=${source.length()} ${PdfRenderTrace.last}")
+        return null
+    }
+
+    private fun renderPages(source: File, pageDir: File, reason: String): List<File> {
+        logImport("pdf render begin reason=$reason bytes=${source.length()}")
+        return try {
+            val pages = FlavorPdfPages.render(source, pageDir)
+            logImport("pdf render end reason=$reason pages=${pages.size} ${PdfRenderTrace.last}")
+            pages
+        } catch (error: Throwable) {
+            logImport("pdf render threw reason=$reason ${PdfRenderTrace.last}", error)
+            throw error
+        }
+    }
+
+    private fun logImport(message: String, error: Throwable? = null) {
+        val file = File(context.filesDir, "crash.log")
+        if (error != null) CrashLog.record(file, Thread.currentThread(), error)
+        CrashLog.note(file, message)
+    }
+
+    private fun failureText(error: Throwable): String = when (error) {
+        is OutOfMemoryError -> "That file is too large to import."
+        else -> error.message?.takeIf { it.isNotBlank() } ?: "Couldn't import that file."
+    }
+
+    private fun syncFile(file: File) {
+        runCatching { RandomAccessFile(file, "r").use { it.fd.sync() } }
+    }
+
     private suspend fun enrich(
         book: Book,
         document: ImportedDocument,
@@ -239,9 +356,8 @@ class DeviceBookImporter(private val context: Context) {
     ): String? {
         val problems = mutableListOf<String>()
         if (document.needsPlatformPdf) {
-            val path = book.readingCopyPath ?: return "The imported copy is missing."
-            val pageDir = File(path, "pages")
-            val rendered = renderPdf(source, pageDir)
+            val loaded = library.load(book)
+            val rendered = loaded?.pages.orEmpty()
             val plan = probePdf(source, rendered.size)
             val ocrIndexes = plan.sources.indices.filter { index ->
                 plan.sources[index] == PdfTextLayerGate.PageSource.OCR && index in rendered.indices
@@ -271,7 +387,11 @@ class DeviceBookImporter(private val context: Context) {
                 if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
                 else ocr[index] = text
             }
-            library.updateText(book, PdfTextPlanBuilder.speakable(plan, ocr), rendered.map { "pages/${it.name}" })
+            val spoken = PdfTextPlanBuilder.speakable(plan, ocr).ifBlank { document.speakableText }
+            val paths = rendered.map { "pages/${it.name}" }
+            if (spoken.isNotBlank() || paths.isNotEmpty()) {
+                library.updateText(book, spoken, paths.ifEmpty { null })
+            }
             return problems.distinct().joinToString("\n").ifBlank { null }
         }
         if (document.needsImageOcr) {
@@ -326,32 +446,6 @@ class DeviceBookImporter(private val context: Context) {
                 PdfTextLayerGate.ocrAll(renderedCount),
                 emptyMap(),
             )
-        }
-    }
-
-    private fun renderPdf(pdf: File, pageDir: File): List<File> {
-        pageDir.mkdirs()
-        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
-        return try {
-            PdfRenderer(fd).use { renderer ->
-                List(renderer.pageCount) { index ->
-                    renderer.openPage(index).use { page ->
-                        val longSide = max(page.width, page.height).coerceAtLeast(1)
-                        val scale = min(2f, 2000f / longSide)
-                        val width = max(1, (page.width * scale).toInt())
-                        val height = max(1, (page.height * scale).toInt())
-                        val bitmap = createBitmap(width, height)
-                        bitmap.eraseColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        val out = File(pageDir, "page-%04d.png".format(index + 1))
-                        FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
-                        bitmap.recycle()
-                        out
-                    }
-                }
-            }
-        } finally {
-            runCatching { fd.close() }
         }
     }
 

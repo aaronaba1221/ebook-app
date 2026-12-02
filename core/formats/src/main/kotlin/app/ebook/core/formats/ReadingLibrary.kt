@@ -5,7 +5,9 @@ package app.ebook.core.formats
 import app.ebook.core.model.Book
 import app.ebook.core.model.BookFormat
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 data class LoadedChapter(val title: String, val html: String, val baseDir: File)
 
@@ -155,6 +157,34 @@ class ReadingLibrary(private val root: File) {
             meta["pages"] = pageRelativePaths
             writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
         }
+        bumpContent()
+    }
+
+    /**
+     * Older imports saved a fixed-layout PDF with an empty page list and no importing
+     * marker, so [removeUnfinished] left them on the shelf. [render] reads source.bin.
+     * Returns how many books gained pages.
+     */
+    fun repairEmptyFixedPages(render: (source: File, pageDir: File) -> List<File>): Int {
+        var repaired = 0
+        for (book in books()) {
+            if (book.importing || book.format != BookFormat.PDF) continue
+            val dir = book.readingCopyPath?.let(::File) ?: continue
+            if (File(dir, ".importing").isFile) continue
+            val loaded = load(book) ?: continue
+            if (!loaded.fixedLayout || loaded.pages.isNotEmpty()) continue
+            val source = File(dir, "source.bin")
+            if (!source.isFile || source.length() <= 0L) continue
+            val rendered = try {
+                render(source, File(dir, "pages"))
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (rendered.isEmpty()) continue
+            updateText(book, loaded.speakableText, rendered.map { "pages/${it.name}" })
+            repaired++
+        }
+        return repaired
     }
 
     fun load(book: Book): LoadedReading? {
@@ -279,6 +309,22 @@ class ReadingLibrary(private val root: File) {
         private val locks = ConcurrentHashMap<String, Any>()
 
         private fun lockFor(key: String): Any = locks.getOrPut(key) { Any() }
+
+        private val generation = AtomicInteger(0)
+        private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+        fun contentGeneration(): Int = generation.get()
+
+        /** Fires after page metadata is written, including from the import thread. */
+        fun addContentListener(listener: () -> Unit): () -> Unit {
+            listeners += listener
+            return { listeners -= listener }
+        }
+
+        internal fun bumpContent() {
+            generation.incrementAndGet()
+            listeners.forEach { runCatching { it() } }
+        }
     }
 
     private fun writeAtomic(file: File, text: String) {

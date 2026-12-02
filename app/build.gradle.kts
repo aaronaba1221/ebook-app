@@ -276,6 +276,8 @@ dependencies {
     implementation(project(":tts"))
     implementation(project(":ui:theme"))
     implementation(project(":ocr")) // flavor-aware: play -> ML Kit + Tesseract, free -> Tesseract only
+    // Play draws PDF pages with Pdfium. The free flavor keeps framework PdfRenderer and must not see this artifact.
+    "playImplementation"(libs.ocr.pdfiumandroid)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

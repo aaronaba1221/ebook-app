@@ -111,6 +111,7 @@ fun ReaderScreen(
     playback: ReaderPlaybackBarState = ReaderPlaybackBarState(),
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
+    onReimport: (() -> Unit)? = null,
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -213,7 +214,15 @@ fun ReaderScreen(
                             onScroll = onScroll,
                         )
                     } else {
-                        Text("This book has no pages yet.", modifier = Modifier.weight(1f), color = Color(colors.text))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("This book has no pages yet.", color = Color(colors.text))
+                            if (onReimport != null) {
+                                Button(onClick = onReimport) { Text("Re-import") }
+                            }
+                            if (onDelete != null) {
+                                TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                            }
+                        }
                     }
                     ReaderPlaybackBar(playback, Color(colors.text))
                     Button(onClick = onBack) { Text("Back") }

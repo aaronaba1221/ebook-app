@@ -215,6 +215,34 @@ class EbookImporterTest {
         assertEquals(BookFormat.AZW3, azw3.document.format)
         assertTrue(azw3.document.speakableText.contains("KF8 chapter"))
 
+        val previous = KindleCodecs.huff
+        try {
+            KindleCodecs.huff = { NativeBook.Text("Restored", listOf("Ada"), "<p>From libmobi.</p>") }
+            val kf8 = EbookImporter.read(
+                file("kf8.azw3", mobiBytes("KF8 Title", "GARBLED STREAM".toByteArray(), mobiType = 248)),
+                "kf8.azw3",
+            ) as ImportResult.Ok
+            assertTrue(kf8.document.speakableText.contains("From libmobi."))
+            assertFalse(kf8.document.speakableText.contains("GARBLED"))
+        } finally {
+            KindleCodecs.huff = previous
+        }
+
+        val withImage = EbookImporter.read(
+            file(
+                "pictured.mobi",
+                mobiBytes(
+                    "Harbor",
+                    "<p>Hello Kindle.</p><img recindex=\"00001\"/>".toByteArray(),
+                    extraRecords = listOf(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())),
+                ),
+            ),
+            "pictured.mobi",
+        ) as ImportResult.Ok
+        assertTrue(withImage.document.speakableText.contains("Hello Kindle."))
+        val pictured = EpubPackage.read(file("pictured-out.epub", withImage.document.epubBytes!!))
+        assertTrue(pictured.chapters.single().xhtml.contains("images/image-1.jpg"))
+
         val locked = EbookImporter.read(
             file("locked.mobi", mobiBytes("Secret", "DRM_SECRET_SENTINEL".toByteArray(), encryption = 2)),
             "locked.azw",

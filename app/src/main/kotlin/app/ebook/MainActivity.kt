@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import app.ebook.core.formats.AcceptedFileTypes
 import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.LoadedReading
+import app.ebook.core.formats.ReadingLibrary
 import app.ebook.core.model.Book
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.ListenStart
@@ -109,21 +111,22 @@ class MainActivity : ComponentActivity() {
             val importNotice by ImportScheduler.status.collectAsState()
             LaunchedEffect(importNotice?.id) {
                 val notice = importNotice
-                if (notice == null) {
-                    books = withContext(Dispatchers.IO) { importer.books() }
-                    return@LaunchedEffect
-                }
-                importMessage = notice.message
-                if (notice.message != ImportScheduler.IMPORTING) {
-                    books = withContext(Dispatchers.IO) { importer.books() }
-                }
+                importMessage = notice?.message
+                books = withContext(Dispatchers.IO) { importer.books() }
             }
             var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
             val shelf = books.orEmpty()
             val openBook = shelf.firstOrNull { it.id == openBookId }
             var reading by remember(openBookId) { mutableStateOf<LoadedReading?>(null) }
             var missingCopy by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(openBook?.readingCopyPath) {
+            var pageRevision by remember { mutableIntStateOf(ReadingLibrary.contentGeneration()) }
+            DisposableEffect(Unit) {
+                val remove = ReadingLibrary.addContentListener {
+                    scope.launch { pageRevision = ReadingLibrary.contentGeneration() }
+                }
+                onDispose(remove)
+            }
+            LaunchedEffect(openBook?.readingCopyPath, importNotice?.id, pageRevision) {
                 val book = openBook
                 val loaded = withContext(Dispatchers.IO) { book?.let { importer.load(it) } }
                 reading = loaded
@@ -134,7 +137,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) {
-                withContext(Dispatchers.IO) { importer.dropUnfinished() }
+                withContext(Dispatchers.IO) {
+                    importer.dropUnfinished()
+                    importer.repairLegacyFixedLayout()
+                }
                 books = withContext(Dispatchers.IO) { importer.books() }
             }
             val importLauncher = rememberLauncherForActivityResult(ImportDocumentsContract()) { uris ->
@@ -475,6 +481,16 @@ class MainActivity : ComponentActivity() {
                                     resumed = resumed,
                                 ),
                                 onDelete = openBook?.let { book -> { deleteBook(book) } },
+                                onReimport = openBook?.let { book ->
+                                    {
+                                        scope.launch {
+                                            val repaired = withContext(Dispatchers.IO) { importer.retryPdf(book) }
+                                            if (!repaired && book.sourceUri.startsWith("content:")) {
+                                                ImportScheduler.enqueue(context, listOf(android.net.Uri.parse(book.sourceUri)))
+                                            }
+                                        }
+                                    }
+                                },
                                 chapterIndex = chapterIndex,
                                 onChapterIndex = { next ->
                                     chapterIndex = next

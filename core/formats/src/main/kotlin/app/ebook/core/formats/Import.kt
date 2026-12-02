@@ -8,6 +8,11 @@ import java.util.zip.ZipFile
 
 enum class ReadMode { REFLOW, PAGES }
 
+/** User-visible import failures the app shows when the core importer is not the one rejecting the file. */
+object ImportMessages {
+    const val PDF_NO_PAGES = "Couldn't open the pages in that PDF."
+}
+
 data class ImportedDocument(
     val format: BookFormat,
     val title: String,
@@ -34,6 +39,7 @@ internal object Messages {
     const val kindleDrm = "This Kindle book is protected with Kindle DRM. This app does not remove DRM."
     const val huff = "This Kindle book is DRM-free but uses HUFF/CDIC compression, and the Kindle reader is not loaded. Nothing was decrypted."
     const val pdfEncrypted = "This PDF is encrypted. This app does not remove passwords or DRM."
+    const val pdfNoPages = ImportMessages.PDF_NO_PAGES
     const val officeEncrypted = "This document is encrypted. This app does not remove passwords or DRM."
     const val rarPassword = "This CBR archive is password-protected. This app does not bypass archive passwords."
     const val djvuUnavailable = "This is a DjVu file, and the DjVu reader is not loaded."
@@ -224,10 +230,27 @@ object EbookImporter {
 
     private fun readPdf(file: File, name: String): ImportResult {
         if (pdfEncrypted(file)) return ImportResult.Rejected(Messages.pdfEncrypted, drm = true)
+        val title = name.substringBeforeLast('.').ifBlank { "PDF" }
+        val sketch = PdfSketch.read(file)
+        if (sketch.text.isNotBlank()) {
+            val chapter = EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(sketch.text)), sketch.text)
+            return ImportResult.Ok(
+                document(
+                    BookFormat.PDF,
+                    title,
+                    emptyList(),
+                    sketch.text,
+                    listOf(chapter),
+                    fixedLayout = true,
+                    mode = ReadMode.PAGES,
+                    needsPlatformPdf = true,
+                ),
+            )
+        }
         return ImportResult.Ok(
             ImportedDocument(
                 format = BookFormat.PDF,
-                title = name.substringBeforeLast('.').ifBlank { "PDF" },
+                title = title,
                 authors = emptyList(),
                 fixedLayout = true,
                 mode = ReadMode.PAGES,

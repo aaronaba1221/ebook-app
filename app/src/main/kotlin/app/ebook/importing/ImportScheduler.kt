@@ -4,6 +4,7 @@ package app.ebook.importing
 
 import android.content.Context
 import android.net.Uri
+import app.ebook.CrashLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -50,8 +52,12 @@ object ImportScheduler {
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (error: Exception) {
-                    error.message ?: "Couldn't import that file."
+                } catch (error: Throwable) {
+                    CrashLog.record(File(app.filesDir, "crash.log"), Thread.currentThread(), error)
+                    when (error) {
+                        is OutOfMemoryError -> "That file is too large to import."
+                        else -> error.message ?: "Couldn't import that file."
+                    }
                 }
                 status.value = ImportNotice(ids.incrementAndGet(), message)
             }

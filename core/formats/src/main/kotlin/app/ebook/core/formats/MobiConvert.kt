@@ -27,6 +27,9 @@ internal object MobiConvert {
         if (header.compression == 17480) {
             return decodeHuff(file)
         }
+        if (header.kf8Record != null || header.mobiType == 248) {
+            fromLibmobi(file)?.let { return it }
+        }
         if (header.compression != 1 && header.compression != 2) {
             return ImportResult.Rejected("That Kindle book uses an unsupported compression (${header.compression}).", drm = false)
         }
@@ -40,11 +43,12 @@ internal object MobiConvert {
         }
         val (used, recordIndex) = section
         val text = decodeText(records, used, if (recordIndex == 0) 1 else recordIndex + 1)
-        val (html, plain) = markupChapter(text)
+        val images = imageBinaries(records, firstImage = if (recordIndex == 0) 1 + used.textRecords else recordIndex + 1 + used.textRecords)
+        val (html, plain) = chapterHtml(text, images)
         val title = used.fullName.ifBlank { palmName(bytes) }.ifBlank { file.nameWithoutExtension }
         val format = if (used.mobiType == 248 || header.kf8Record != null) BookFormat.AZW3 else BookFormat.MOBI
         val authors = used.authors
-        val chapter = EpubChapter(title, xhtmlDocument(title, html), plain)
+        val chapter = EpubChapter(title, xhtmlDocument(title, html), plain, images)
         val epub = EpubPackage.write(EpubSpec(title, authors, listOf(chapter)))
         return ImportResult.Ok(
             ImportedDocument(
@@ -57,6 +61,55 @@ internal object MobiConvert {
                 epubBytes = epub,
             ),
         )
+    }
+
+    /** libmobi reconstructs KF8. A missing native library falls through to the PalmDOC text records. */
+    private fun fromLibmobi(file: File): ImportResult? {
+        val decoder = KindleCodecs.huff ?: return null
+        return when (val decoded = decoder(file)) {
+            NativeBook.Encrypted -> ImportResult.Rejected(Messages.kindleDrm, drm = true)
+            is NativeBook.Failed ->
+                if (decoded.message.contains("not loaded", ignoreCase = true)) null
+                else ImportResult.Rejected(decoded.message, drm = false)
+            is NativeBook.Text -> {
+                val records = palmRecords(file.readBytes()).orEmpty()
+                val images = imageBinaries(records, 0)
+                val (html, plain) = chapterHtml(decoded.body, images)
+                val title = decoded.title.ifBlank { file.nameWithoutExtension }
+                val chapter = EpubChapter(title, xhtmlDocument(title, html), plain, images)
+                ImportResult.Ok(document(BookFormat.AZW3, title, decoded.authors, plain, listOf(chapter)))
+            }
+        }
+    }
+
+    private fun imageBinaries(records: List<ByteArray>, firstImage: Int): List<EpubBinary> {
+        if (firstImage > records.lastIndex) return emptyList()
+        val out = mutableListOf<EpubBinary>()
+        for (index in firstImage..records.lastIndex) {
+            val rec = records[index]
+            val kind = when {
+                rec.size >= 3 && rec[0] == 0xFF.toByte() && rec[1] == 0xD8.toByte() && rec[2] == 0xFF.toByte() -> "jpg" to "image/jpeg"
+                rec.size >= 8 && rec[0] == 0x89.toByte() && rec[1] == 'P'.code.toByte() -> "png" to "image/png"
+                rec.size >= 6 && rec[0] == 'G'.code.toByte() && rec[1] == 'I'.code.toByte() && rec[2] == 'F'.code.toByte() -> "gif" to "image/gif"
+                else -> null
+            } ?: continue
+            val n = out.size + 1
+            out += EpubBinary("images/image-$n.${kind.first}", kind.second, rec)
+        }
+        return out
+    }
+
+    private fun chapterHtml(raw: String, images: List<EpubBinary>): Pair<String, String> {
+        val plain = if (raw.contains('<')) htmlToText(raw) else raw.trim()
+        var html = if (raw.contains('<')) raw else paragraphsToHtml(raw)
+        images.forEachIndexed { index, image ->
+            val rec = (index + 1).toString()
+            html = html.replace(Regex("(?i)recindex\\s*=\\s*\"0*$rec\""), "src=\"${image.href}\"")
+        }
+        if (images.isNotEmpty() && !html.contains("<img", ignoreCase = true)) {
+            html += images.joinToString("") { "<p><img src=\"${it.href}\" alt=\"\"/></p>" }
+        }
+        return html to plain
     }
 
     private fun decodeHuff(file: File): ImportResult {
