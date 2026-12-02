@@ -37,6 +37,10 @@ import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.NativeBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -111,7 +115,7 @@ class DeviceBookImporter(private val context: Context) {
             val addedAt = System.currentTimeMillis()
             val stub = ImportedDocument(
                 format = BookFormat.TXT,
-                title = name.substringBeforeLast('.').ifBlank { name },
+                title = (name ?: "Book").substringBeforeLast('.').ifBlank { name ?: "Book" },
                 authors = emptyList(),
                 fixedLayout = false,
                 mode = ReadMode.REFLOW,
@@ -234,10 +238,10 @@ class DeviceBookImporter(private val context: Context) {
             val ocrIndexes = plan.sources.indices.filter { index ->
                 plan.sources[index] == PdfTextLayerGate.PageSource.OCR && index in rendered.indices
             }
-            val recognized = kotlinx.coroutines.coroutineScope {
-                val gate = kotlinx.coroutines.sync.Semaphore(2)
+            val recognized = coroutineScope {
+                val gate = Semaphore(2)
                 ocrIndexes.map { index ->
-                    kotlinx.coroutines.async(Dispatchers.IO) {
+                    this.async(Dispatchers.IO) {
                         gate.acquire()
                         try {
                             val text = try {
@@ -252,7 +256,7 @@ class DeviceBookImporter(private val context: Context) {
                             gate.release()
                         }
                     }
-                }.map { it.await() }
+                }.awaitAll()
             }
             val ocr = linkedMapOf<Int, String>()
             for ((index, text) in recognized) {
@@ -264,10 +268,10 @@ class DeviceBookImporter(private val context: Context) {
         }
         if (document.needsImageOcr) {
             val pages = library.load(book)?.pages.orEmpty()
-            val recognized = kotlinx.coroutines.coroutineScope {
-                val gate = kotlinx.coroutines.sync.Semaphore(2)
+            val recognized = coroutineScope {
+                val gate = Semaphore(2)
                 pages.mapIndexed { index, page ->
-                    kotlinx.coroutines.async(Dispatchers.IO) {
+                    this.async(Dispatchers.IO) {
                         gate.acquire()
                         try {
                             val text = try {
@@ -282,7 +286,7 @@ class DeviceBookImporter(private val context: Context) {
                             gate.release()
                         }
                     }
-                }.map { it.await() }
+                }.awaitAll()
             }
             val parts = mutableListOf<String>()
             for ((index, text) in recognized.sortedBy { it.first }) {
