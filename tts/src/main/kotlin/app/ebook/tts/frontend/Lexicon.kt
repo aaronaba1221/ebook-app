@@ -26,9 +26,14 @@ class TxtLexicon(private val map: Map<String, IntArray>) : PronunciationLexicon 
     override fun lookup(key: String): IntArray? = map[key]
 
     companion object {
-        fun load(stream: InputStream): TxtLexicon = load(stream.bufferedReader(StandardCharsets.UTF_8).readLines())
+        fun load(stream: InputStream): TxtLexicon =
+            stream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                build(generateSequence { reader.readLine() })
+            }
 
-        fun load(lines: Iterable<String>): TxtLexicon {
+        fun load(lines: Iterable<String>): TxtLexicon = build(lines.asSequence())
+
+        private fun build(lines: Sequence<String>): TxtLexicon {
             val map = HashMap<String, IntArray>(1 shl 18)
             for (line0 in lines) {
                 if (line0.isEmpty() || line0[0] == '#') continue

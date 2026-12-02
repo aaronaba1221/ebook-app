@@ -32,7 +32,7 @@ fun interface PlayheadSource {
 }
 
 /**
- * Polls [PlayheadSource] every [pollInterval] (default 50 ms, DESIGN.md §9 / Q12) and emits a
+ * Polls [PlayheadSource] every [pollInterval] (default 33 ms) and emits a
  * [WordHighlight] only when the current word (utterance, sentence index, and range) changes.
  * The first sample is taken on construction so the opening word is not delayed by a tick. [refresh] also samples immediately so a seek does not wait for the next tick. While paused, the last
  * highlight is held and playhead movement is ignored. A null snapshot (stopped) clears [current].
@@ -118,6 +118,6 @@ class PollingWordHighlightClock(
     )
 
     companion object {
-        val DEFAULT_POLL_INTERVAL: Duration = 50.milliseconds
+        val DEFAULT_POLL_INTERVAL: Duration = 33.milliseconds
     }
 }

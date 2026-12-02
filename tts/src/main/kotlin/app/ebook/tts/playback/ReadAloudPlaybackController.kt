@@ -95,6 +95,10 @@ class ReadAloudPlaybackController(
     private var pendingSeekFrame: Long? = null
     private var pendingWord: PendingWordSeek? = null
     private var pinned: PlayheadSnapshot? = null
+    private val timeline = PlaybackTimeline()
+    private var held: PlayheadSnapshot? = null
+    private var sinkLoading = false
+    private var stopped = false
 
     // After the StateFlows and [prepared]: the clock samples immediately and calls [snapshot].
     private val clock = PollingWordHighlightClock(this, scope)
@@ -126,7 +130,14 @@ class ReadAloudPlaybackController(
     private var pauseReason: ReadAloudPauseReason? = null
 
     init {
-        sink.setListener { _, _, ended ->
+        sink.setListener { frame, _, ended ->
+            val heard = timeline.locate(frame)
+            if (heard != null && pendingSeekFrame == null &&
+                heard.segment.sentenceIndex != _currentSentenceIndex.value
+            ) {
+                _currentSentenceIndex.value = heard.segment.sentenceIndex
+                appendIfNextPrepared()
+            }
             val index = _currentSentenceIndex.value
             if (ended && playWhenReady && sentenceFinished.contains(index)) {
                 skipToSentence(index + 1, fromPlayheadEnd = true)
@@ -151,6 +162,9 @@ class ReadAloudPlaybackController(
         armedSentence = null
         queue.cancelFrom(Int.MIN_VALUE)
         prepared.clear()
+        timeline.reset(0L)
+        held = null
+        stopped = false
         sentenceFinished.clear()
         pendingSeekFrame = null
         sink.pause()
@@ -182,6 +196,7 @@ class ReadAloudPlaybackController(
      */
     fun play(): Boolean {
         if (session == null) return false
+        stopped = false
         _isEnded.value = false
         if (!_hasAudioFocus.value) {
             if (!focus.request()) return false
@@ -197,7 +212,11 @@ class ReadAloudPlaybackController(
             return true
         }
         val preparedCurrent = prepared[_currentSentenceIndex.value]
-        if (preparedCurrent != null) {
+        if (preparedCurrent != null && timeline.contains(preparedCurrent.sentence.index)) {
+            if (!sink.isPlaying) sink.play()
+            _isPlaying.value = true
+            clock.refresh(force = true)
+        } else if (preparedCurrent != null) {
             startCurrent(preparedCurrent)
         }
         return true
@@ -221,6 +240,9 @@ class ReadAloudPlaybackController(
         pausedForTransientFocus = false
         pauseReason = null
         stopCollection()
+        stopped = true
+        held = null
+        timeline.reset(0L)
         sink.pause()
         sink.flush()
         _isPlaying.value = false
@@ -256,7 +278,6 @@ class ReadAloudPlaybackController(
         if (!fromPlayheadEnd && clamped == _currentSentenceIndex.value && prepared[clamped] != null) {
             return
         }
-        _currentSentenceIndex.value = clamped
         val item = prepared[clamped]
         val stillArriving = item != null &&
             !sentenceFinished.contains(clamped) &&
@@ -265,24 +286,43 @@ class ReadAloudPlaybackController(
             // Drop sentences the old producer would still synthesise before [clamped].
             queue.cancelFrom(clamped + lookahead + 1)
             prepared.keys.filter { it < clamped }.forEach { prepared.remove(it) }
-            if (playWhenReady) startCurrent(item) else {
+            val tail = timeline.lastSentenceIndex
+            if (fromPlayheadEnd && tail != null && tail + 1 == clamped && !timeline.contains(clamped)) {
+                appendSentence(item)
+                _currentSentenceIndex.value = clamped
+                if (playWhenReady && !sink.isPlaying) {
+                    sink.play()
+                    _isPlaying.value = true
+                }
+                clock.refresh(force = true)
+            } else if (fromPlayheadEnd && timeline.contains(clamped)) {
+                _currentSentenceIndex.value = clamped
+                clock.refresh(force = true)
+            } else if (playWhenReady) {
+                startCurrent(item)
+            } else {
                 sink.pause()
                 loadIntoSink(item, startFrame = 0L)
+                _currentSentenceIndex.value = clamped
                 clock.refresh(force = true)
             }
         } else if (fromPlayheadEnd && collectJob?.isActive == true) {
-            // N+1 is already in the producer. Cancelling it here drops that work
-            // and the native call still holds the engine lock, so the replacement
-            // waits behind the call we just abandoned.
+            // N+1 is already in the producer. Leave the audible sentence in the
+            // timeline so a poll does not clear the highlight or pair this index
+            // with the previous playhead.
             readAloudLog("natural end keep in-flight index=$clamped")
             clock.refresh(force = true)
         } else {
+            _currentSentenceIndex.value = clamped
             // A finished sentence whose audio was discarded (skip back) has to be
             // synthesised again. Leaving it in sentenceFinished makes the collector
             // skip it and the sink stay empty.
             sentenceFinished.remove(clamped)
             prepared.remove(clamped)
             prepared.keys.filter { it < clamped }.forEach { prepared.remove(it) }
+            // Drop the old timeline before the new audio arrives, but keep [held]
+            // so a poll does not clear the highlight or read a stale playhead.
+            timeline.reset(0L)
             sink.pause()
             sink.flush()
             _isPlaying.value = false
@@ -346,6 +386,8 @@ class ReadAloudPlaybackController(
         pendingSeekFrame = null
         pendingWord = word?.let { PendingWordSeek(index, it) }
         prepared.clear()
+        timeline.reset(0L)
+        held = null
         sentenceFinished.clear()
         sink.pause()
         sink.flush()
@@ -375,6 +417,7 @@ class ReadAloudPlaybackController(
         pendingSeekFrame = null
         val clamped = frame.coerceIn(0L, known)
         loadIntoSink(item, startFrame = clamped)
+        appendIfNextPrepared()
         if (playWhenReady) {
             sink.play()
             _isPlaying.value = true
@@ -432,18 +475,27 @@ class ReadAloudPlaybackController(
     }
 
     override fun snapshot(): PlayheadSnapshot? {
-        val item = prepared[_currentSentenceIndex.value]
-        if (item == null) return pinned
-        pinned = null
-        return PlayheadSnapshot(
-            isPlaying = _isPlaying.value,
-            atFrame = sink.playheadFrame.coerceAtMost(item.pcm.size.toLong()),
-            sentenceIndex = item.sentence.index,
-            utteranceId = item.sentence.request.utteranceId,
-            sampleRateHz = item.sampleRateHz,
-            sentence = item.sentence.sourceRange,
-            timing = item.timing,
-        )
+        if (stopped) return null
+        // A poll during load would pair the new sentence with the old playhead.
+        if (sinkLoading) return held
+        val hit = timeline.locate(sink.playheadFrame)
+        if (hit != null) {
+            val item = prepared[hit.segment.sentenceIndex]
+            val timing = item?.timing ?: pinned?.timing ?: return held
+            val snap = PlayheadSnapshot(
+                isPlaying = _isPlaying.value,
+                atFrame = hit.localFrame,
+                sentenceIndex = hit.segment.sentenceIndex,
+                utteranceId = hit.segment.utteranceId,
+                sampleRateHz = hit.segment.sampleRateHz,
+                sentence = hit.segment.sentence,
+                timing = timing,
+            )
+            held = snap
+            pinned = null
+            return snap
+        }
+        return held ?: pinned
     }
 
     override fun close() {
@@ -451,6 +503,8 @@ class ReadAloudPlaybackController(
         clock.close()
         sink.close()
         prepared.clear()
+        timeline.reset(0L)
+        held = null
         pinned = null
         session = null
     }
@@ -465,17 +519,41 @@ class ReadAloudPlaybackController(
         val previous = prepared[index]
         prepared[index] = item
         if (complete) sentenceFinished.add(index)
-        if (index != _currentSentenceIndex.value) return
+        if (index != _currentSentenceIndex.value) {
+            if (previous != null && timeline.lastSentenceIndex == index && item.pcm.size > previous.pcm.size) {
+                val added = item.pcm.size - previous.pcm.size
+                sink.append(item.pcm.copyOfRange(previous.pcm.size, item.pcm.size))
+                timeline.extendTail(added.toLong(), item.timing.words)
+                return
+            }
+            val tail = timeline.lastSentenceIndex
+            if (previous == null && tail != null &&
+                index == _currentSentenceIndex.value + 1 &&
+                tail == _currentSentenceIndex.value &&
+                pendingSeekFrame == null && pendingWord == null && !timeline.contains(index)
+            ) {
+                appendSentence(item)
+                if (playWhenReady && !sink.isPlaying) {
+                    sink.play()
+                    _isPlaying.value = true
+                }
+            }
+            return
+        }
         if (previous == null) {
             if (playWhenReady) {
                 startCurrent(item)
             } else {
                 sink.pause()
                 loadIntoSink(item, startFrame = 0L)
+                _currentSentenceIndex.value = index
+                appendIfNextPrepared()
                 clock.refresh()
             }
-        } else if (item.pcm.size > previous.pcm.size) {
+        } else if (item.pcm.size > previous.pcm.size && timeline.lastSentenceIndex == index) {
+            val added = item.pcm.size - previous.pcm.size
             sink.append(item.pcm.copyOfRange(previous.pcm.size, item.pcm.size))
+            timeline.extendTail(added.toLong(), item.timing.words)
             if (playWhenReady && !sink.isPlaying) {
                 sink.play()
                 _isPlaying.value = true
@@ -566,8 +644,10 @@ class ReadAloudPlaybackController(
 
     private fun startCurrent(item: SynthesizedSentence) {
         loadIntoSink(item, startFrame = 0L)
+        _currentSentenceIndex.value = item.sentence.index
         sink.play()
         _isPlaying.value = true
+        appendIfNextPrepared()
         clock.refresh()
     }
 
@@ -575,7 +655,44 @@ class ReadAloudPlaybackController(
         sink.configure(item.sampleRateHz)
         val start = startFrame.coerceIn(0L, item.pcm.size.toLong()).toInt()
         val remaining = if (start >= item.pcm.size) ShortArray(0) else item.pcm.copyOfRange(start, item.pcm.size)
-        sink.load(remaining, startFrame = start.toLong())
+        sinkLoading = true
+        try {
+            sink.load(remaining, startFrame = start.toLong())
+            timeline.reset(start.toLong())
+            timeline.append(
+                sentenceIndex = item.sentence.index,
+                utteranceId = item.sentence.request.utteranceId,
+                sentence = item.sentence.sourceRange,
+                frameCount = remaining.size.toLong(),
+                timingOrigin = start.toLong(),
+                sampleRateHz = item.sampleRateHz,
+                words = item.timing.words,
+            )
+        } finally {
+            sinkLoading = false
+        }
+    }
+
+    /** Hands the next sentence to the live track. Does not flush. */
+    private fun appendSentence(item: SynthesizedSentence) {
+        if (item.pcm.isEmpty() || timeline.contains(item.sentence.index)) return
+        sink.append(item.pcm)
+        timeline.append(
+            sentenceIndex = item.sentence.index,
+            utteranceId = item.sentence.request.utteranceId,
+            sentence = item.sentence.sourceRange,
+            frameCount = item.pcm.size.toLong(),
+            timingOrigin = 0L,
+            sampleRateHz = item.sampleRateHz,
+            words = item.timing.words,
+        )
+    }
+
+    private fun appendIfNextPrepared() {
+        val current = _currentSentenceIndex.value
+        if (timeline.lastSentenceIndex != current || timeline.contains(current + 1)) return
+        val next = prepared[current + 1] ?: return
+        appendSentence(next)
     }
 
     private fun startCollectionFrom(startIndex: Int, abortInFlight: Boolean = false) {

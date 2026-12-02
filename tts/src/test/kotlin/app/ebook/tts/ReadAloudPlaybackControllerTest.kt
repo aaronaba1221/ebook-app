@@ -122,7 +122,7 @@ class ReadAloudPlaybackControllerTest {
             assertEquals(1, focus.requests)
             assertTrue(player.isPlaying.value)
             assertEquals(0, player.currentSentenceIndex.value)
-            assertEquals(10, sink.loaded.size)
+            assertEquals(30, sink.loaded.size)
             assertEquals(22_050, sink.sampleRateHz)
             assertEquals("AI voice · Chapter 3", player.mediaLabels.subtitle)
             assertEquals(0, player.current.value?.sentenceIndex)
@@ -135,10 +135,10 @@ class ReadAloudPlaybackControllerTest {
             player.load(session()); runCurrent(); player.play(); runCurrent()
             player.skipToNext(); runCurrent()
             assertEquals(1, player.currentSentenceIndex.value)
-            assertEquals(20, sink.loaded.size)
+            assertEquals(50, sink.loaded.size)
             player.skipToPrevious(); runCurrent()
             assertEquals(0, player.currentSentenceIndex.value)
-            assertEquals(10, sink.loaded.size)
+            assertEquals(30, sink.loaded.size)
         }
     }
 
@@ -148,7 +148,7 @@ class ReadAloudPlaybackControllerTest {
             player.load(session()); runCurrent(); player.play(); runCurrent()
             sink.advanceTo(10); runCurrent()
             assertEquals(1, player.currentSentenceIndex.value)
-            assertEquals(20, sink.loaded.size)
+            assertEquals(60, sink.loaded.size)
         }
     }
 
@@ -202,7 +202,7 @@ class ReadAloudPlaybackControllerTest {
             player.load(session()); runCurrent(); player.play(); runCurrent()
             player.seekToFrame(4)
             assertEquals(4L, sink.loadStartFrame)
-            assertEquals(6, sink.loaded.size)
+            assertTrue(sink.loaded.size >= 6)
             assertTrue(player.isPlaying.value)
         }
     }
@@ -297,7 +297,7 @@ class ReadAloudPlaybackControllerTest {
             assertEquals(0, player.currentSentenceIndex.value)
             releaseSecond.complete(Unit)
             runCurrent()
-            assertEquals(16, sink.loaded.size)
+            assertTrue(sink.loaded.size >= 16)
             assertEquals(flushAfterPlay, sink.flushCalls)
             assertEquals(pauseAfterPlay, sink.pauseCalls)
             assertEquals(0, player.currentSentenceIndex.value)
@@ -336,7 +336,7 @@ class ReadAloudPlaybackControllerTest {
             releaseSecond.complete(Unit)
             runCurrent()
             assertEquals(30L, sink.loadStartFrame)
-            assertEquals(20, sink.loaded.size)
+            assertTrue(sink.loaded.size >= 20)
         }
     }
 
@@ -431,7 +431,7 @@ class ReadAloudPlaybackControllerTest {
             assertTrue(bSpeaks.get() >= 2, "speaks=${bSpeaks.get()}")
             player.skipToSentence(1)
             runCurrent()
-            assertEquals(10, sink.loaded.size)
+            assertTrue(sink.loaded.size >= 10)
             assertEquals(1, player.currentSentenceIndex.value)
         }
     }

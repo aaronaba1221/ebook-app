@@ -10,9 +10,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,10 +30,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.ebook.core.formats.AcceptedFileTypes
+import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.model.Book
@@ -66,9 +71,11 @@ import app.ebook.notices.NoticesScreen
 import app.ebook.settings.DisplayScreen
 import app.ebook.settings.SettingsScreen
 import app.ebook.settings.ThemeScreen
+import app.ebook.ui.theme.ArtLoopLease
 import app.ebook.ui.theme.EbookTheme
-import app.ebook.ui.theme.LibraryArtHeader
 import app.ebook.ui.theme.MotionPolicy
+import app.ebook.ui.theme.ReaderArtBackground
+import app.ebook.ui.theme.ReaderBackgroundMath
 import app.ebook.ui.theme.ThemeFlags
 import app.ebook.ui.theme.ThemeRepository
 import app.ebook.ui.theme.ThemeSettings
@@ -193,14 +200,22 @@ class MainActivity : ComponentActivity() {
                 playbackNotice = null
                 pendingRead = null
                 playbackChapter = chapterIndex
-                scope.launch {
-                    val plan = withContext(Dispatchers.Default) { ReadAloudTextRequests.plan(text) }
+                val bookTitle = reading?.title ?: openBook?.title ?: "Book"
+                val bookId = openBookId
+                val cachedPlan = chapterPlan
+                val cachedPlain = chapterPlain
+                scope.launch(Dispatchers.Default) {
+                    val plan = if (text == cachedPlain && cachedPlan.utterances.isNotEmpty()) {
+                        cachedPlan
+                    } else {
+                        ReadAloudTextRequests.plan(text)
+                    }
                     if (plan.utterances.isEmpty()) return@launch
                     val controls = ReadAloudHost.connect(context)
                     val saved = disclosure.playbackSpeed.first()
                     val located = fromSource?.let { ReadAloudTextRequests.locate(plan, it) }
-                    val same = openBookId != null &&
-                        controls.session()?.bookId == openBookId &&
+                    val same = bookId != null &&
+                        controls.session()?.bookId == bookId &&
                         controls.session()?.chapterTitle == title &&
                         controls.sentenceCount() == plan.utterances.size &&
                         controls.ended.value == false
@@ -214,20 +229,51 @@ class MainActivity : ComponentActivity() {
                             if (controls.speed.value != saved) controls.setSpeed(saved)
                             ReadAloudHost.playBook(
                                 context = context,
-                                title = reading?.title ?: openBook?.title ?: "Book",
+                                title = bookTitle,
                                 requests = plan.utterances.map { it.request },
                                 voiceKind = voiceKind,
                                 chapterTitle = title,
-                                bookId = openBookId,
+                                bookId = bookId,
                                 ranges = plan.utterances.map { it.sourceRange },
                                 startSentence = located?.first,
                                 startChar = located?.second ?: 0,
                             )
                         }
                     }
-                    transport = ReadAloudHost.connected()
+                    withContext(Dispatchers.Main) {
+                        transport = ReadAloudHost.connected()
+                    }
                 }
                 return true
+            }
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    runCatching { ReadAloudHost.warm(context) }
+                }
+            }
+            LaunchedEffect(stack.last(), openBookId, reportedPlain, reportedTitle, voiceKind, dismissed, speaking) {
+                if (stack.last() != Routes.READER || speaking) return@LaunchedEffect
+                val text = reportedPlain
+                val bookId = openBookId
+                if (text.isBlank() || bookId == null) return@LaunchedEffect
+                val known = dismissed ?: return@LaunchedEffect
+                if (ReadAloudDisclosurePreferences.playbackBlockReason(known, voiceKind) != null) return@LaunchedEffect
+                val title = reportedTitle
+                val bookTitle = reading?.title ?: openBook?.title ?: "Book"
+                withContext(Dispatchers.Default) {
+                    val plan = ReadAloudTextRequests.plan(text)
+                    if (plan.utterances.isEmpty()) return@withContext
+                    ReadAloudHost.prepareBook(
+                        context = context,
+                        title = bookTitle,
+                        requests = plan.utterances.map { it.request },
+                        voiceKind = voiceKind,
+                        chapterTitle = title,
+                        bookId = bookId,
+                        ranges = plan.utterances.map { it.sourceRange },
+                    )
+                }
+                transport = ReadAloudHost.connected()
             }
             LaunchedEffect(dismissed, pendingRead, voiceKind) {
                 val pending = pendingRead ?: return@LaunchedEffect
@@ -235,6 +281,26 @@ class MainActivity : ComponentActivity() {
                 if (ReadAloudDisclosurePreferences.playbackBlockReason(known, voiceKind) != null) return@LaunchedEffect
                 pendingRead = null
                 readAloud(pending.text, pending.title, pending.fromSource)
+            }
+            var prefetchedNext by remember { mutableIntStateOf(-1) }
+            var prefetchedPlain by remember { mutableStateOf("") }
+            var prefetchedTitle by remember { mutableStateOf("") }
+            LaunchedEffect(reading, chapterIndex) {
+                val book = reading ?: return@LaunchedEffect
+                val next = chapterIndex + 1
+                if (next > book.chapters.lastIndex) {
+                    prefetchedNext = -1
+                    prefetchedPlain = ""
+                    return@LaunchedEffect
+                }
+                val chapter = book.chapters[next]
+                val root = book.contentRoot
+                val prepared = withContext(Dispatchers.Default) {
+                    ChapterPrep.prepare(chapter.html, chapter.baseDir, root)
+                }
+                prefetchedNext = next
+                prefetchedPlain = prepared.plain
+                prefetchedTitle = chapter.title
             }
             LaunchedEffect(ended, playbackChapter, reading?.chapters?.size, openBookId) {
                 if (!ended) {
@@ -247,6 +313,11 @@ class MainActivity : ComponentActivity() {
                 if (requestedNext == next) return@LaunchedEffect
                 requestedNext = next
                 chapterIndex = next
+                if (prefetchedNext == next && prefetchedPlain.isNotBlank()) {
+                    reportedIndex = next
+                    reportedTitle = prefetchedTitle
+                    reportedPlain = prefetchedPlain
+                }
             }
             LaunchedEffect(requestedNext, reportedIndex, reportedPlain) {
                 val next = requestedNext
@@ -293,13 +364,31 @@ class MainActivity : ComponentActivity() {
                                 accepted = accepted,
                                 statusMessage = importMessage,
                                 loaded = books != null,
-                                artHeader = {
-                                    LibraryArtHeader(
-                                        slug = fadeThemeId,
-                                        animatedOptIn = settings.animatedLibraryHeader,
-                                        libraryIsPopulated = true,
-                                        animatorDurationScale = motionScale,
-                                    )
+                                backdrop = {
+                                    val fontScale = LocalDensity.current.fontScale
+                                    val strength = settings.readerBackgroundStrength
+                                    if (ReaderBackgroundMath.showArt(strength, fontScale, pageImageMode = false)) {
+                                        ReaderArtBackground(
+                                            slug = fadeThemeId,
+                                            strength = strength,
+                                            playLoop = MotionPolicy.shouldPlayLibraryLoop(
+                                                animatedOptIn = settings.animatedLibraryHeader,
+                                                animatorDurationScale = motionScale,
+                                                isIdle = true,
+                                            ),
+                                            modifier = Modifier.fillMaxSize(),
+                                            leaseOwner = ArtLoopLease.LIBRARY,
+                                        )
+                                        Box(
+                                            Modifier.fillMaxSize().background(
+                                                MaterialTheme.colorScheme.background.copy(
+                                                    alpha = ReaderBackgroundMath.textPlateAlpha(
+                                                        ReaderBackgroundMath.artAlpha(strength),
+                                                    ),
+                                                ),
+                                            ),
+                                        )
+                                    }
                                 },
                             )
                             Routes.READER -> ReaderScreen(

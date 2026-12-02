@@ -32,6 +32,13 @@ class AudioTrackPcmSink(
     @Volatile override var isPlaying: Boolean = false
         private set
     private var reportedPlayhead: Long = 0L
+    private var rawBase: Long = 0L
+    private var generationBase: Long = 0L
+    private var lastPlayhead: Long = 0L
+    private var writingFrames: Int = 0
+    private var lastGapLogNs: Long = 0L
+    private val debugLogs: Boolean = debugPlayheadLog()
+    private val stamp = android.media.AudioTimestamp()
     private var track: AudioTrack? = null
     private val buffer = PcmTrackBuffer()
     private var startFrame: Long = 0L
@@ -77,6 +84,9 @@ class AudioTrackPcmSink(
                 t.flush()
                 buffer.replace(samples)
                 this.startFrame = startFrame
+                generationBase = startFrame
+                rawBase = readRawHead(t)
+                lastPlayhead = startFrame
                 reportedPlayhead = startFrame
                 t to generation
             }
@@ -128,6 +138,9 @@ class AudioTrackPcmSink(
                 track?.flush()
                 buffer.clear()
                 startFrame = 0L
+                generationBase = 0L
+                rawBase = track?.let { readRawHead(it) } ?: 0L
+                lastPlayhead = 0L
                 reportedPlayhead = 0L
                 isPlaying = false
             }
@@ -193,33 +206,88 @@ class AudioTrackPcmSink(
     private fun drain(t: AudioTrack, gen: Int) {
         while (true) {
             val chunk = synchronized(lock) {
-                if (generation != gen || track !== t || !buffer.hasUnwritten) return
-                buffer.copyPending()
+                if (generation != gen || track !== t || !buffer.hasUnwritten) {
+                    writingFrames = 0
+                    return
+                }
+                val pending = buffer.copyPending(WRITE_SLICE)
+                writingFrames = pending.size
+                pending
             }
+            if (chunk.isEmpty()) return
             val n = t.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
-            if (n <= 0) return
+            if (n <= 0) {
+                synchronized(lock) { writingFrames = 0 }
+                return
+            }
             val take = n.coerceAtMost(chunk.size)
             synchronized(lock) {
+                writingFrames = 0
                 if (generation != gen || track !== t) return
                 buffer.commitPrefix(take)
             }
-            if (take < chunk.size) {
-                // A short write can be a paused track. Try once more; a non-positive
-                // result leaves the rest pending instead of pretending it was stored.
-                continue
-            }
+            if (take < chunk.size) continue
         }
     }
 
     private fun currentPlayheadLocked(): Long {
         val t = track
         val head = if (t != null) {
-            startFrame + (t.playbackHeadPosition.toLong() and 0xFFFF_FFFFL)
+            val raw = readRawHead(t)
+            val delta = raw - rawBase
+            val presented = generationBase + if (delta < 0L) 0L else delta
+            // Ceiling is frames handed to write(), including the slice in flight.
+            // committedFrames alone lags by that slice and makes the highlight stall.
+            val accepted = generationBase + buffer.committedFrames + writingFrames
+            presented.coerceIn(generationBase, accepted)
         } else {
             reportedPlayhead
         }
-        val total = startFrame + buffer.committedFrames
-        return head.coerceAtMost(total)
+        val monotonic = if (head < lastPlayhead) lastPlayhead else head
+        lastPlayhead = monotonic
+        logGap(monotonic, buffer.committedFrames.toLong())
+        return monotonic
+    }
+
+    /**
+     * Frames the hardware has presented. [AudioTrack.getTimestamp] is extrapolated
+     * by the time since that stamp. The fallback is the wrapping playback head.
+     * Neither is the writer thread's commit count.
+     */
+    private fun readRawHead(t: AudioTrack): Long {
+        if (t.getTimestamp(stamp)) {
+            val elapsedNs = System.nanoTime() - stamp.nanoTime
+            val advanced = elapsedNs * sampleRateHz.coerceAtLeast(1) / 1_000_000_000L
+            return stamp.framePosition + advanced
+        }
+        return t.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+    }
+
+    private fun logGap(playhead: Long, committed: Long) {
+        val now = System.nanoTime()
+        if (!debugLogs) return
+        if (now - lastGapLogNs < 1_000_000_000L) return
+        lastGapLogNs = now
+        try {
+            android.util.Log.i(
+                "ReadAloud",
+                "playheadFrame=$playhead committedFrames=$committed writing=$writingFrames",
+            )
+        } catch (_: Throwable) {
+            // android.util.Log is a stub on the JVM unit-test classpath.
+        }
+    }
+
+    private fun debugPlayheadLog(): Boolean = try {
+        val field = Class.forName("app.ebook.BuildConfig").getField("DEBUG")
+        field.getBoolean(null)
+    } catch (_: Throwable) {
+        false
+    }
+
+    private companion object {
+        /** One write, about 90 ms at 22.05 kHz, so a clause is not one blocking commit. */
+        const val WRITE_SLICE = 2_048
     }
 
     private fun refreshPlayhead(ended: Boolean): HeadEvent {

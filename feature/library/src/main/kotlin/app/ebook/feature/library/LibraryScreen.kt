@@ -5,6 +5,7 @@ package app.ebook.feature.library
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,16 +52,16 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     statusMessage: String? = null,
     loaded: Boolean = true,
-    artHeader: @Composable () -> Unit = {},
+    backdrop: @Composable () -> Unit = {},
 ) {
     val content = LibraryContent(books, loaded = loaded)
     var menuFor by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Book?>(null) }
     var showTypes by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize()) {
-        if (content.showArtHeader) artHeader()
+    Box(modifier.fillMaxSize()) {
+        backdrop()
         LazyColumn(
-            Modifier.weight(1f).padding(24.dp),
+            Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { Text("Library", style = MaterialTheme.typography.headlineMedium) }

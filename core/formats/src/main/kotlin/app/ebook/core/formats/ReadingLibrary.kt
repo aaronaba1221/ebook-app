@@ -109,6 +109,21 @@ class ReadingLibrary(private val root: File) {
         return book
     }
 
+    /** Rewrites an existing shelf row once the real document is parsed. The id and path stay. */
+    fun replace(book: Book, document: ImportedDocument): Book {
+        val dir = book.readingCopyPath?.let(::File) ?: return book
+        if (dir.exists()) dir.deleteRecursively()
+        dir.mkdirs()
+        writeDocument(dir, document)
+        val updated = book.copy(
+            title = document.title,
+            authors = document.authors,
+            format = document.format,
+        )
+        save(books().map { if (it.id == updated.id) updated else it })
+        return updated
+    }
+
     fun updateText(book: Book, speakable: String, pageRelativePaths: List<String>? = null) {
         val dir = book.readingCopyPath?.let(::File) ?: return
         File(dir, "speakable.txt").writeText(speakable)

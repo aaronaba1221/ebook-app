@@ -15,8 +15,10 @@ import app.ebook.core.formats.EbookImporter
 import app.ebook.core.formats.ImportResult
 import app.ebook.core.formats.ImportedDocument
 import app.ebook.core.formats.LoadedReading
+import app.ebook.core.formats.ReadMode
 import app.ebook.core.formats.ReadingLibrary
 import app.ebook.core.formats.SafImportPolicy
+import app.ebook.core.model.BookFormat
 import app.ebook.core.model.Book
 import app.ebook.ocr.OcrEngine
 import app.ebook.ocr.OcrImage
@@ -35,6 +37,10 @@ import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.NativeBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -92,6 +98,7 @@ class DeviceBookImporter(private val context: Context) {
     ): String? {
         val name = displayName(uri)
         val temp = File.createTempFile("import-", ".bin", context.cacheDir)
+        var placeholder: Book? = null
         try {
             val input = context.contentResolver.openInputStream(uri)
                 ?: return "Couldn't read that file."
@@ -104,8 +111,26 @@ class DeviceBookImporter(private val context: Context) {
             if (persistError != null && !SafImportPolicy.keepLocalCopy(persistError)) {
                 return "Couldn't keep permission for that file."
             }
+            val id = UUID.randomUUID().toString()
+            val addedAt = System.currentTimeMillis()
+            val stub = ImportedDocument(
+                format = BookFormat.TXT,
+                title = (name ?: "Book").substringBeforeLast('.').ifBlank { name ?: "Book" },
+                authors = emptyList(),
+                fixedLayout = false,
+                mode = ReadMode.REFLOW,
+                speakableText = "",
+                epubBytes = null,
+            )
+            val placeholderBook = library.add(uri.toString(), stub, id, addedAt)
+            placeholder = placeholderBook
+            onBookVisible()
+            val parseStarted = System.nanoTime()
             when (val outcome = EbookImporter.read(temp, name)) {
                 is ImportResult.Rejected -> {
+                    library.remove(placeholderBook)
+                    placeholder = null
+                    onBookVisible()
                     if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
                         runCatching {
                             context.contentResolver.releasePersistableUriPermission(
@@ -117,7 +142,14 @@ class DeviceBookImporter(private val context: Context) {
                     return outcome.message
                 }
                 is ImportResult.Ok -> {
-                    val book = library.add(uri.toString(), outcome.document, UUID.randomUUID().toString(), System.currentTimeMillis())
+                    if (app.ebook.BuildConfig.DEBUG) {
+                        android.util.Log.i(
+                            "Import",
+                            "parse ${(System.nanoTime() - parseStarted) / 1_000_000}ms name=$name",
+                        )
+                    }
+                    val book = library.replace(placeholderBook, outcome.document)
+                    placeholder = book
                     onBookVisible()
                     val dir = File(book.readingCopyPath!!)
                     val source = File(dir, "source.bin")
@@ -126,9 +158,11 @@ class DeviceBookImporter(private val context: Context) {
                         enrich(book, outcome.document, source, recognize)
                     } catch (cancelled: CancellationException) {
                         library.remove(book)
+                        placeholder = null
                         throw cancelled
                     } catch (error: Exception) {
                         library.remove(book)
+                        placeholder = null
                         if (SafImportPolicy.releaseGrant(persisted, addedToLibrary = false)) {
                             runCatching {
                                 context.contentResolver.releasePersistableUriPermission(
@@ -142,8 +176,13 @@ class DeviceBookImporter(private val context: Context) {
                 }
             }
         } catch (cancelled: CancellationException) {
+            placeholder?.let { library.remove(it) }
             throw cancelled
         } catch (error: Exception) {
+            placeholder?.let {
+                library.remove(it)
+                onBookVisible()
+            }
             return error.message ?: "Couldn't import that file."
         } finally {
             temp.delete()
@@ -196,16 +235,31 @@ class DeviceBookImporter(private val context: Context) {
             val pageDir = File(book.readingCopyPath!!, "pages")
             val rendered = renderPdf(source, pageDir)
             val plan = probePdf(source, rendered.size)
+            val ocrIndexes = plan.sources.indices.filter { index ->
+                plan.sources[index] == PdfTextLayerGate.PageSource.OCR && index in rendered.indices
+            }
+            val recognized = coroutineScope {
+                val gate = Semaphore(2)
+                ocrIndexes.map { index ->
+                    this.async(Dispatchers.IO) {
+                        gate.acquire()
+                        try {
+                            val text = try {
+                                recognize(rendered[index], index)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            index to text
+                        } finally {
+                            gate.release()
+                        }
+                    }
+                }.awaitAll()
+            }
             val ocr = linkedMapOf<Int, String>()
-            for (index in plan.sources.indices) {
-                if (plan.sources[index] != PdfTextLayerGate.PageSource.OCR || index !in rendered.indices) continue
-                val text = try {
-                    recognize(rendered[index], index)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
+            for ((index, text) in recognized) {
                 if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
                 else ocr[index] = text
             }
@@ -214,15 +268,28 @@ class DeviceBookImporter(private val context: Context) {
         }
         if (document.needsImageOcr) {
             val pages = library.load(book)?.pages.orEmpty()
+            val recognized = coroutineScope {
+                val gate = Semaphore(2)
+                pages.mapIndexed { index, page ->
+                    this.async(Dispatchers.IO) {
+                        gate.acquire()
+                        try {
+                            val text = try {
+                                recognize(page, index)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            index to text
+                        } finally {
+                            gate.release()
+                        }
+                    }
+                }.awaitAll()
+            }
             val parts = mutableListOf<String>()
-            pages.forEachIndexed { index, page ->
-                val text = try {
-                    recognize(page, index)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
+            for ((index, text) in recognized.sortedBy { it.first }) {
                 if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
                 else parts += text
             }
