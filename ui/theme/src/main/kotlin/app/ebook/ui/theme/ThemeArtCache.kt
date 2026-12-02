@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Drawable
+import android.os.Build
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
@@ -33,6 +34,8 @@ object ThemeArtCache {
     }
 
     fun loopDrawable(context: Context, assetPath: String): Drawable? {
+        // ImageDecoder is API 28. The loop is not shown below that.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         loops[assetPath]?.let { return it }
         val bytes = loopBytes[assetPath] ?: runCatching {
             context.assets.open(assetPath).use { it.readBytes() }
