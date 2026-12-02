@@ -29,7 +29,15 @@ object ThemeArtCache {
         val key = "$slug/$file"
         synchronized(bitmaps) { bitmaps[key] }?.let { return it }
         val decoded = runCatching {
-            context.assets.open(ArtThemes.assetPath(slug, file)).use { BitmapFactory.decodeStream(it) }
+            context.assets.open(ArtThemes.assetPath(slug, file)).use { input ->
+                val bytes = input.readBytes()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
         }.getOrNull() ?: return null
         synchronized(bitmaps) {
             bitmaps[key]?.let { return it }

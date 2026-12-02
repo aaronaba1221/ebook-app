@@ -2,6 +2,8 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -11,10 +13,18 @@ import java.io.File
 class ReadingPositionStoreTest {
     @TempDir lateinit var tmp: File
 
-    @Test fun roundTripKeepsChapterAndScroll() {
-        val store = ReadingPositionStore(tmp)
-        store.write("book-1", ReadingPositionStore.Position(chapter = 2, scrollY = 480))
-        assertEquals(ReadingPositionStore.Position(2, 480), store.read("book-1"))
+    @Test fun roundTripKeepsChapterSentenceAndScroll() = runBlocking {
+        val store = ReadingPositionStore(
+            PreferenceDataStoreFactory.create(produceFile = { File(tmp, "pos.preferences_pb") }),
+        )
+        val saved = ReadingPositionStore.Position(chapter = 2, scrollY = 480, charOffset = 120, sentenceIndex = 4)
+        store.write("book-1", saved)
+        assertEquals(saved, store.read("book-1"))
         assertNull(store.read("missing"))
+    }
+
+    @Test fun olderTwoFieldRecordsStillOpen() {
+        val decoded = ReadingPositionStore.decode("3 90")
+        assertEquals(ReadingPositionStore.Position(3, 90, 0, 0), decoded)
     }
 }

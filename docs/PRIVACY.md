@@ -16,9 +16,9 @@ The Play build uses Google ML Kit for text recognition on pages that do not alre
 
 ## Reports you choose to send
 
-“Report voice problem” opens your email app with a draft. The draft can include the app version, the book title, and the current sentence. Nothing is sent until you send that email yourself. The address is a placeholder until the developer sets `voice_report_email`.
+“Report voice problem” opens your email app with a draft to aaronaba1221@gmail.com. The draft can include the app version, the book title, and the current sentence. Nothing is sent until you send that email yourself.
 
-The privacy-policy link in Settings is `privacy_policy_url`. It is a placeholder until a public page exists.
+The privacy-policy link in Settings opens https://github.com/aaronaba1221/ebook-app/blob/main/docs/PRIVACY.md.
 
 ## What this app does not do
 

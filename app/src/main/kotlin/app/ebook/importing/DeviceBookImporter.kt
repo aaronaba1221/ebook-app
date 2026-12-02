@@ -153,7 +153,8 @@ class DeviceBookImporter(private val context: Context) {
                     val book = library.replace(placeholderBook, outcome.document)
                     placeholder = book
                     onBookVisible()
-                    val dir = File(book.readingCopyPath!!)
+                    val path = book.readingCopyPath ?: return "The imported copy is missing."
+                    val dir = File(path)
                     val source = File(dir, "source.bin")
                     return try {
                         temp.copyTo(source, overwrite = true)
@@ -238,7 +239,8 @@ class DeviceBookImporter(private val context: Context) {
     ): String? {
         val problems = mutableListOf<String>()
         if (document.needsPlatformPdf) {
-            val pageDir = File(book.readingCopyPath!!, "pages")
+            val path = book.readingCopyPath ?: return "The imported copy is missing."
+            val pageDir = File(path, "pages")
             val rendered = renderPdf(source, pageDir)
             val plan = probePdf(source, rendered.size)
             val ocrIndexes = plan.sources.indices.filter { index ->

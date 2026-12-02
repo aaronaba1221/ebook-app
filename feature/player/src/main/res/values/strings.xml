@@ -43,6 +43,6 @@
     <string name="read_aloud_settings_restore_voice">Restore the voice</string>
     <string name="read_aloud_settings_voice_removed">The narrator has been removed from this device.</string>
     <string name="read_aloud_settings_voice_removed_still_listed">It still appears in your phone’s text-to-speech list as “Narrator (AI cloned voice).” Other apps that ask for it are told it isn’t available.</string>
-    <string name="voice_report_email">TODO</string>
+    <string name="voice_report_email">aaronaba1221@gmail.com</string>
     <string name="voice_report_subject">Ebook Reader voice problem</string>
 </resources>

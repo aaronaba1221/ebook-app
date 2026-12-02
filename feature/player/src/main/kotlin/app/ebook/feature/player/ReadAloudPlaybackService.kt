@@ -129,6 +129,20 @@ class ReadAloudPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
+        return try {
+            super.onStartCommand(intent, flags, startId)
+        } catch (error: RuntimeException) {
+            if (error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException") {
+                Log.w(TAG, "playback service could not enter the foreground", error)
+                stopSelf()
+                START_NOT_STICKY
+            } else {
+                throw error
+            }
+        }
+    }
+
     override fun onDestroy() {
         clear(this)
         thermalHandler?.removeCallbacksAndMessages(null)
@@ -298,8 +312,16 @@ class ReadAloudPlaybackService : MediaSessionService() {
                 instance?.let { return it }
                 waiters += waiter
             }
-            context.startService(android.content.Intent(context, ReadAloudPlaybackService::class.java))
-            return waiter.await()
+            return try {
+                context.startService(android.content.Intent(context, ReadAloudPlaybackService::class.java))
+                waiter.await()
+            } catch (error: RuntimeException) {
+                synchronized(waiters) { waiters.remove(waiter) }
+                if (error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException") {
+                    waiter.completeExceptionally(error)
+                }
+                throw error
+            }
         }
 
         private fun publish(service: ReadAloudPlaybackService) {

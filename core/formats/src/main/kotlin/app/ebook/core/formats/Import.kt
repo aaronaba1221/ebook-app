@@ -98,7 +98,15 @@ object SafImportPolicy {
 }
 
 object EbookImporter {
-    fun read(file: File, displayName: String? = null): ImportResult {
+    fun read(file: File, displayName: String? = null): ImportResult = try {
+        readOrThrow(file, displayName)
+    } catch (_: OutOfMemoryError) {
+        ImportResult.Rejected("That file is too large to import.", drm = false)
+    } catch (error: Exception) {
+        ImportResult.Rejected(error.message ?: Messages.unknown, drm = false)
+    }
+
+    private fun readOrThrow(file: File, displayName: String?): ImportResult {
         val head = file.inputStream().use { input ->
             val buf = ByteArray(64 * 1024)
             val n = input.read(buf)

@@ -29,6 +29,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -96,7 +97,6 @@ data class ReaderChrome(
 @Composable
 fun ReaderScreen(
     book: Book?,
-    onListen: (chapterTitle: String, plain: String) -> Unit,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -208,7 +208,6 @@ fun ReaderScreen(
                             onChapterReady = onChapterReady,
                             marks = marks,
                             onWord = onWord,
-                            onListen = onListen,
                             onActivity = { idle = false },
                             scrollY = scrollY,
                             onScroll = onScroll,
@@ -288,7 +287,6 @@ private fun ChapterReader(
     onChapterReady: (index: Int, title: String, plain: String) -> Unit,
     marks: Flow<ReaderMark>,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
-    onListen: (chapterTitle: String, plain: String) -> Unit,
     onActivity: () -> Unit,
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
@@ -356,7 +354,6 @@ private fun ChapterReader(
                     onActivity()
                 }
             }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = { onListen(chapter.title, ready?.plain.orEmpty()) }, enabled = !ready?.plain.isNullOrBlank()) { Text("Listen") }
             Button(onClick = {
                 if (index < reading.chapters.lastIndex) {
                     onIndex(index + 1)
@@ -434,6 +431,15 @@ private fun ChapterPage(
         modifier = modifier,
     )
     ChapterHighlight(marks, highlight, follow, holder)
+    DisposableEffect(holder) {
+        onDispose {
+            holder.web?.apply {
+                stopLoading()
+                destroy()
+            }
+            holder.web = null
+        }
+    }
 }
 
 /** Reads the playhead highlight so only this node recomposes while the voice is speaking. */

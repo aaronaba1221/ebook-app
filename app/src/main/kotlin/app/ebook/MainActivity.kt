@@ -122,8 +122,16 @@ class MainActivity : ComponentActivity() {
             val shelf = books.orEmpty()
             val openBook = shelf.firstOrNull { it.id == openBookId }
             var reading by remember(openBookId) { mutableStateOf<LoadedReading?>(null) }
+            var missingCopy by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(openBook?.readingCopyPath) {
-                reading = withContext(Dispatchers.IO) { openBook?.let { importer.load(it) } }
+                val book = openBook
+                val loaded = withContext(Dispatchers.IO) { book?.let { importer.load(it) } }
+                reading = loaded
+                missingCopy = if (book != null && loaded == null) {
+                    "That book’s copy is missing or can’t be opened."
+                } else {
+                    null
+                }
             }
             LaunchedEffect(Unit) {
                 withContext(Dispatchers.IO) { importer.dropUnfinished() }
@@ -147,15 +155,34 @@ class MainActivity : ComponentActivity() {
             var transport by remember { mutableStateOf(ReadAloudHost.connected()) }
             val idleHighlight = remember { kotlinx.coroutines.flow.MutableStateFlow<app.ebook.tts.WordHighlight?>(null) }
             val idlePlaying = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
+            val idleSentence = remember { kotlinx.coroutines.flow.MutableStateFlow(0) }
             val speaking by (transport?.isPlaying ?: idlePlaying).collectAsState()
+            val sentenceIndex by (transport?.sentenceIndex ?: idleSentence).collectAsState()
             var chapterIndex by rememberSaveable(openBookId) { mutableIntStateOf(0) }
-            val positions = remember { ReadingPositionStore(java.io.File(context.filesDir, "reading-positions")) }
+            val positions = remember { context.readingPositionStore() }
             var pendingScroll by remember(openBookId) { mutableIntStateOf(0) }
+            var savedChar by remember(openBookId) { mutableIntStateOf(0) }
+            var savedSentence by remember(openBookId) { mutableIntStateOf(0) }
+            var positionReady by remember(openBookId) { mutableStateOf(false) }
             LaunchedEffect(openBookId) {
                 val id = openBookId ?: return@LaunchedEffect
-                val saved = withContext(Dispatchers.IO) { positions.read(id) } ?: return@LaunchedEffect
-                chapterIndex = saved.chapter
-                pendingScroll = saved.scrollY
+                val saved = positions.read(id)
+                if (saved != null) {
+                    chapterIndex = saved.chapter
+                    pendingScroll = saved.scrollY
+                    savedChar = saved.charOffset
+                    savedSentence = saved.sentenceIndex
+                }
+                positionReady = true
+            }
+            LaunchedEffect(positionReady, openBookId, chapterIndex, sentenceIndex, pendingScroll, chapterPlan) {
+                if (!positionReady) return@LaunchedEffect
+                val id = openBookId ?: return@LaunchedEffect
+                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
+                positions.write(
+                    id,
+                    ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex),
+                )
             }
             var playbackChapter by remember(openBookId) { mutableIntStateOf(-1) }
             var requestedNext by remember(openBookId) { mutableIntStateOf(-1) }
@@ -217,6 +244,7 @@ class MainActivity : ComponentActivity() {
                 val cachedPlan = chapterPlan
                 val cachedPlain = chapterPlain
                 scope.launch(Dispatchers.Default) {
+                    try {
                     val plan = if (text == cachedPlain && cachedPlan.utterances.isNotEmpty()) {
                         cachedPlan
                     } else {
@@ -254,6 +282,15 @@ class MainActivity : ComponentActivity() {
                     }
                     withContext(Dispatchers.Main) {
                         transport = ReadAloudHost.connected()
+                    }
+                    } catch (error: Exception) {
+                        withContext(Dispatchers.Main) {
+                            playbackNotice = if (error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException") {
+                                "Playback can’t start from the background. Open the book and press Play."
+                            } else {
+                                error.message ?: "Couldn't start the voice. The device voice will be used if you try again."
+                            }
+                        }
                     }
                 }
                 return true
@@ -352,7 +389,21 @@ class MainActivity : ComponentActivity() {
                 resumed = true
                 scope.launch { books = withContext(Dispatchers.IO) { importer.books() } }
             }
-            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+                resumed = false
+                val id = openBookId ?: return@LifecycleEventEffect
+                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
+                scope.launch {
+                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex))
+                }
+            }
+            LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                val id = openBookId ?: return@LifecycleEventEffect
+                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
+                scope.launch {
+                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex))
+                }
+            }
             Crossfade(
                 targetState = themeId to dark,
                 animationSpec = tween(MotionPolicy.transitionDurationMs(motionScale)),
@@ -406,11 +457,6 @@ class MainActivity : ComponentActivity() {
                             )
                             Routes.READER -> ReaderScreen(
                                 book = openBook,
-                                onListen = { title, plain ->
-                                    chapterTitle = title
-                                    chapterPlain = plain
-                                    readAloud(plain, title, null)
-                                },
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
                                     chapterPlain = plain
@@ -433,20 +479,11 @@ class MainActivity : ComponentActivity() {
                                 onChapterIndex = { next ->
                                     chapterIndex = next
                                     pendingScroll = 0
-                                    val id = openBookId
-                                    if (id != null) {
-                                        scope.launch(Dispatchers.IO) {
-                                            positions.write(id, ReadingPositionStore.Position(next, 0))
-                                        }
-                                    }
+                                    savedChar = 0
+                                    savedSentence = 0
                                 },
                                 scrollY = pendingScroll,
-                                onScroll = { y ->
-                                    val id = openBookId ?: return@ReaderScreen
-                                    scope.launch(Dispatchers.IO) {
-                                        positions.write(id, ReadingPositionStore.Position(chapterIndex, y))
-                                    }
-                                },
+                                onScroll = { y -> pendingScroll = y },
                                 onChapterReady = { index, title, plain ->
                                     reportedIndex = index
                                     reportedTitle = title
@@ -457,7 +494,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 marks = if (playbackChapter < 0 || playbackChapter == chapterIndex) marks else kotlinx.coroutines.flow.flowOf(ReaderMark()),
-                                notice = playbackNotice,
+                                notice = playbackNotice ?: missingCopy,
                                 playback = app.ebook.feature.reader.ReaderPlaybackBarState(
                                     playing = speaking,
                                     speed = if (transport == null) savedSpeed else liveSpeed,
@@ -472,7 +509,7 @@ class MainActivity : ComponentActivity() {
                                             }.orEmpty()
                                             val text = reportedPlain.ifBlank { chapterPlain }.ifBlank { pageText }
                                             val title = reportedTitle.ifBlank { chapterTitle }
-                                            readAloud(text, title, null)
+                                            readAloud(text, title, savedChar.takeIf { it > 0 })
                                         }
                                     },
                                     onPrevious = { transport?.previous() },
