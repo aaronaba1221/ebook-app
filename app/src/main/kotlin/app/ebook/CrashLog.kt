@@ -8,9 +8,18 @@ import java.io.StringWriter
 
 /** Appends an uncaught exception to a file in app-private storage. Does not send it anywhere. */
 object CrashLog {
+    const val MAX_BYTES = 1_048_576
+
     fun note(file: File, message: String) {
         runCatching {
             file.parentFile?.mkdirs()
+            if (file.isFile && file.length() >= MAX_BYTES) {
+                val previous = File(file.parentFile, file.name + ".1")
+                previous.delete()
+                if (!file.renameTo(previous)) {
+                    file.writeText("")
+                }
+            }
             file.appendText("${System.currentTimeMillis()} $message\n")
         }
     }

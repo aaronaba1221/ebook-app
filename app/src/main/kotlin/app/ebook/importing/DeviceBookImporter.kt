@@ -31,6 +31,7 @@ import app.ebook.codecs.DjvuNative
 import app.ebook.codecs.MobiNative
 import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.NativeBook
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -60,51 +61,25 @@ class DeviceBookImporter(private val context: Context) {
     fun dropUnfinished() = library.removeUnfinished()
 
     fun load(book: Book): LoadedReading? {
-        if (book.format == BookFormat.PDF) repairIfNeeded(book)
+        if (book.format == BookFormat.PDF) {
+            library.repairFixedPdf(book) { source, pageDir ->
+                renderPages(source, pageDir, "open") { true }
+            }
+        }
         return library.load(book)
     }
 
     /** Re-render fixed-layout PDFs that older builds saved with an empty page list. */
     fun repairLegacyFixedLayout() {
         library.repairEmptyFixedPages { source, pageDir ->
-            renderPages(source, pageDir, "startup")
+            renderPages(source, pageDir, "startup") { true }
         }
     }
 
-    fun retryPdf(book: Book): Boolean {
-        val dir = book.readingCopyPath?.let(::File) ?: return false
-        File(dir, ".pdf-render-failed").delete()
-        return repairIfNeeded(book)
-    }
-
-    private fun repairIfNeeded(book: Book): Boolean {
-        val dir = book.readingCopyPath?.let(::File) ?: return false
-        if (File(dir, ".pdf-render-failed").isFile) return false
-        val loaded = library.load(book) ?: return false
-        if (loaded.pages.isNotEmpty()) return true
-        if (!loaded.fixedLayout) return false
-        val source = File(dir, "source.bin")
-        if (!source.isFile || source.length() <= 0L) {
-            logImport("pdf retry missing source id=${book.id}")
-            return false
+    fun retryPdf(book: Book): Boolean =
+        library.retryFixedPdf(book) { source, pageDir ->
+            renderPages(source, pageDir, "retry") { true }
         }
-        val rendered = try {
-            renderPages(source, File(dir, "pages"), "retry")
-        } catch (error: Throwable) {
-            if (error is CancellationException) throw error
-            logImport("pdf retry failed id=${book.id} bytes=${source.length()}", error)
-            File(dir, ".pdf-render-failed").writeText(failureText(error))
-            return false
-        }
-        if (rendered.isEmpty()) {
-            logImport("pdf retry zero pages id=${book.id} bytes=${source.length()} ${PdfRenderTrace.last}")
-            File(dir, ".pdf-render-failed").writeText(ImportMessages.PDF_NO_PAGES)
-            return false
-        }
-        library.updateText(book, loaded.speakableText, rendered.map { "pages/${it.name}" })
-        File(dir, ".pdf-render-failed").delete()
-        return true
-    }
 
     /** Removes the app's copy and releases a persisted content URI. Does not delete the user's file. */
     fun removeBook(book: Book) {
@@ -200,7 +175,7 @@ class DeviceBookImporter(private val context: Context) {
                         temp.copyTo(source, overwrite = true)
                         syncFile(source)
                         logImport("copied source bytes=${source.length()} name=$name")
-                        val blocked = publishForReading(book, outcome.document, source)
+                        val blocked = publishForReading(book, outcome.document, source) { coroutineContext.isActive }
                         if (blocked != null) {
                             library.remove(book)
                             placeholder = null
@@ -304,14 +279,19 @@ class DeviceBookImporter(private val context: Context) {
      * A renderer that throws or reports zero pages fails the import. The shelf must
      * not keep a fixed-layout book with an empty page list.
      */
-    private fun publishForReading(book: Book, document: ImportedDocument, source: File): String? {
+    private fun publishForReading(
+        book: Book,
+        document: ImportedDocument,
+        source: File,
+        isActive: () -> Boolean,
+    ): String? {
         if (!document.needsPlatformPdf) return null
         val path = book.readingCopyPath ?: return "The imported copy is missing."
         if (!source.isFile || source.length() <= 0L) {
             logImport("pdf source missing before render bytes=${source.length()}")
             return "The imported copy is missing."
         }
-        val rendered = renderPages(source, File(path, "pages"), "import")
+        val rendered = renderPages(source, File(path, "pages"), "import", isActive)
         if (rendered.isEmpty()) {
             logImport("pdf render produced no pages bytes=${source.length()} ${PdfRenderTrace.last}")
             return ImportMessages.PDF_NO_PAGES
@@ -321,10 +301,10 @@ class DeviceBookImporter(private val context: Context) {
         return null
     }
 
-    private fun renderPages(source: File, pageDir: File, reason: String): List<File> {
+    private fun renderPages(source: File, pageDir: File, reason: String, isActive: () -> Boolean): List<File> {
         logImport("pdf render begin reason=$reason bytes=${source.length()}")
         return try {
-            val pages = FlavorPdfPages.render(source, pageDir)
+            val pages = FlavorPdfPages.render(source, pageDir, isActive)
             logImport("pdf render end reason=$reason pages=${pages.size} ${PdfRenderTrace.last}")
             pages
         } catch (error: Throwable) {

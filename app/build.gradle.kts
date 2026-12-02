@@ -16,21 +16,42 @@ plugins {
 
 val crashlyticsHook = providers.gradleProperty("crashlytics.enabled").orElse("false").get().toBoolean()
 
-fun gitCommitCount(): Int? = runCatching {
-    val process = ProcessBuilder("git", "rev-list", "--count", "HEAD")
-        .directory(rootProject.projectDir)
-        .redirectErrorStream(true)
-        .start()
-    val text = process.inputStream.bufferedReader().readText().trim()
-    if (process.waitFor() != 0) null else text.toIntOrNull()
-}.getOrNull()
+fun gitOutput(vararg args: String): String {
+    val exec = providers.exec {
+        commandLine(listOf("git") + args)
+        workingDir(rootProject.projectDir)
+        isIgnoreExitValue = true
+    }
+    val output = exec.standardOutput.asText.get()
+    val error = exec.standardError.asText.get()
+    val exit = exec.result.get().exitValue
+    if (exit != 0) {
+        throw GradleException(
+            "git ${args.joinToString(" ")} exited $exit: ${error.ifBlank { output }.trim()}",
+        )
+    }
+    return output
+}
+
+fun gitCommitCount(): Int {
+    if (gitOutput("rev-parse", "--is-shallow-repository").trim() == "true") {
+        gitOutput("fetch", "--unshallow", "origin")
+    }
+    val text = gitOutput("rev-list", "--count", "HEAD").trim()
+    val count = text.toIntOrNull()
+        ?: throw GradleException("git rev-list --count HEAD returned '$text'")
+    if (count <= 1) {
+        throw GradleException(
+            "git rev-list --count HEAD returned $count. A shallow checkout cannot assign a monotonic versionCode. Use fetch-depth 0 or -PversionCodeOverride.",
+        )
+    }
+    return count
+}
 
 fun appVersionCode(): Int {
     val override = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
     if (override != null && override > 0) return override
-    val commits = gitCommitCount()
-    if (commits != null && commits > 1) return commits
-    return 2
+    return gitCommitCount()
 }
 
 android {
@@ -360,3 +381,21 @@ tasks.register<CheckNoGoogleSdks>("checkFreeClasspath") {
     playControl.set(graph("playReleaseRuntimeClasspath"))
 }
 tasks.named("check") { dependsOn("checkFreeClasspath") }
+
+tasks.register("checkReleaseVersionCode") {
+    group = "verification"
+    description = "Fails the release build when versionCode is missing or not greater than 2."
+    doLast {
+        val code = android.defaultConfig.versionCode
+            ?: throw GradleException("versionCode is unset")
+        println("versionCode=$code")
+        if (code <= 2) {
+            throw GradleException("versionCode $code must be greater than 2 (git rev-list --count HEAD, or -PversionCodeOverride)")
+        }
+    }
+}
+afterEvaluate {
+    tasks.matching { it.name == "assemblePlayRelease" || it.name == "assembleFreeRelease" }.configureEach {
+        dependsOn("checkReleaseVersionCode")
+    }
+}

@@ -34,7 +34,7 @@ object HtmlSanitizer {
                 i = endOfElement(html, name, i)
                 continue
             }
-            val end = html.indexOf('>', i)
+            val end = tagEnd(html, i)
             if (end < 0 || name == null) {
                 i++
                 continue
@@ -48,6 +48,23 @@ object HtmlSanitizer {
             i = end + 1
         }
         return out.toString()
+    }
+
+    /** Tag close, ignoring a `>` that sits inside a quoted attribute. */
+    private fun tagEnd(html: String, start: Int): Int {
+        var i = start + 1
+        var quote: Char? = null
+        while (i < html.length) {
+            val ch = html[i]
+            if (quote != null) {
+                if (ch == quote) quote = null
+            } else when (ch) {
+                '"', '\'' -> quote = ch
+                '>' -> return i
+            }
+            i++
+        }
+        return -1
     }
 
     private fun endOfElement(html: String, name: String, start: Int): Int {
@@ -169,5 +186,5 @@ object HtmlSanitizer {
     }
 
     private fun escape(value: String): String =
-        value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
+        value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
 }

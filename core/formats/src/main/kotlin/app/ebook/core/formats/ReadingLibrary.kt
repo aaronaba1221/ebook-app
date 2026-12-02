@@ -163,28 +163,50 @@ class ReadingLibrary(private val root: File) {
     /**
      * Older imports saved a fixed-layout PDF with an empty page list and no importing
      * marker, so [removeUnfinished] left them on the shelf. [render] reads source.bin.
+     * A book with `.pdf-render-failed` is skipped until [retryFixedPdf].
      * Returns how many books gained pages.
      */
-    fun repairEmptyFixedPages(render: (source: File, pageDir: File) -> List<File>): Int {
-        var repaired = 0
-        for (book in books()) {
-            if (book.importing || book.format != BookFormat.PDF) continue
-            val dir = book.readingCopyPath?.let(::File) ?: continue
-            if (File(dir, ".importing").isFile) continue
-            val loaded = load(book) ?: continue
-            if (!loaded.fixedLayout || loaded.pages.isNotEmpty()) continue
-            val source = File(dir, "source.bin")
-            if (!source.isFile || source.length() <= 0L) continue
-            val rendered = try {
-                render(source, File(dir, "pages"))
-            } catch (_: Exception) {
-                emptyList()
-            }
-            if (rendered.isEmpty()) continue
-            updateText(book, loaded.speakableText, rendered.map { "pages/${it.name}" })
-            repaired++
+    fun repairEmptyFixedPages(render: (source: File, pageDir: File) -> List<File>): Int =
+        books().count { book ->
+            val hadPages = load(book)?.pages?.isNotEmpty() == true
+            repairFixedPdf(book, render) && !hadPages
         }
-        return repaired
+
+    /** Deletes the failure marker and tries once. */
+    fun retryFixedPdf(book: Book, render: (source: File, pageDir: File) -> List<File>): Boolean {
+        val dir = book.readingCopyPath?.let(::File) ?: return false
+        File(dir, ".pdf-render-failed").delete()
+        return repairFixedPdf(book, render, force = true)
+    }
+
+    fun repairFixedPdf(
+        book: Book,
+        render: (source: File, pageDir: File) -> List<File>,
+        force: Boolean = false,
+    ): Boolean {
+        if (book.importing || book.format != BookFormat.PDF) return false
+        val dir = book.readingCopyPath?.let(::File) ?: return false
+        if (File(dir, ".importing").isFile) return false
+        val marker = File(dir, ".pdf-render-failed")
+        if (force) marker.delete() else if (marker.isFile) return false
+        val loaded = load(book) ?: return false
+        if (loaded.pages.isNotEmpty()) return true
+        if (!loaded.fixedLayout) return false
+        val source = File(dir, "source.bin")
+        if (!source.isFile || source.length() <= 0L) return false
+        val rendered = try {
+            render(source, File(dir, "pages"))
+        } catch (error: Throwable) {
+            marker.writeText(error.javaClass.name + ": " + (error.message ?: ""))
+            return false
+        }
+        if (rendered.isEmpty()) {
+            marker.writeText("no pages")
+            return false
+        }
+        updateText(book, loaded.speakableText, rendered.map { "pages/${it.name}" })
+        marker.delete()
+        return true
     }
 
     fun load(book: Book): LoadedReading? {

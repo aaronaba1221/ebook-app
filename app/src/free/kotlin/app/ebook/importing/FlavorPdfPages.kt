@@ -4,7 +4,12 @@ package app.ebook.importing
 
 import java.io.File
 
-/** Free flavor: framework PdfRenderer only. Pdfium is not on this classpath. Exceptions propagate. */
+/**
+ * Free flavor: framework PdfRenderer only.
+ * PdfiumAndroid is Apache-2.0 and PDFium is BSD, but the free classpath gate
+ * rejects the prebuilt libpdfium.so. Exceptions propagate to the importer.
+ */
 object FlavorPdfPages {
-    fun render(pdf: File, pageDir: File): List<File> = PlatformPdfPages.render(pdf, pageDir)
+    fun render(pdf: File, pageDir: File, isActive: () -> Boolean = { true }): List<File> =
+        PlatformPdfPages.render(pdf, pageDir, isActive)
 }

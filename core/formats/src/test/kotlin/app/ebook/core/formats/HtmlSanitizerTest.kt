@@ -29,6 +29,15 @@ class HtmlSanitizerTest {
         assertTrue(cleaned.contains("src=\"x\""))
     }
 
+    @Test fun quotedGreaterThanDoesNotEndTheTag() {
+        val cleaned = HtmlSanitizer.sanitize("""<img alt="a>b" src="cover.png" onerror="alert(1)">""")
+        assertTrue(cleaned.contains("src=\"cover.png\""))
+        assertTrue(cleaned.contains("alt=\"a&gt;b\"") || cleaned.contains("alt=\"a>b\""))
+        assertFalse(cleaned.contains("onerror", ignoreCase = true))
+        assertFalse(cleaned.contains("alert"))
+        assertTrue(cleaned.contains("cover.png"))
+    }
+
     @Test fun javascriptUrlIsRemoved() {
         val cleaned = HtmlSanitizer.sanitize("<a href=\"javascript:alert(1)\">Go</a>")
         assertFalse(cleaned.contains("javascript:", ignoreCase = true))
