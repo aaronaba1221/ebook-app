@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="tts_engine_label">Aaron voice</string>
-    <!-- Neutral GET_SAMPLE_TEXT sentence. Names the speaker. Not a quality claim. -->
-    <string name="tts_sample_text">This is a sample of an AI copy of Aaron’s voice.</string>
+    <string name="tts_engine_label">Narrator (AI cloned voice)</string>
+    <!-- Neutral GET_SAMPLE_TEXT sentence. Discloses that the voice is synthetic. Not a quality claim. -->
+    <string name="tts_sample_text">This is a sample of the narrator, an AI-generated synthetic voice.</string>
 </resources>

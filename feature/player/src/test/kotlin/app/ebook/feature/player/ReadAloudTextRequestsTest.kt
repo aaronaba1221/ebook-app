@@ -43,7 +43,7 @@ class ReadAloudTextRequestsTest {
             ReadAloudDisclosurePreferences.playbackBlockReason(null, app.ebook.tts.ReadAloudVoiceKind.SYSTEM),
         )
         assertEquals(
-            "Tap Got it on the AI voice notice, then play.",
+            "Tap Got it on the narrator notice, then play.",
             ReadAloudDisclosurePreferences.playbackBlockReason(false, app.ebook.tts.ReadAloudVoiceKind.CLONED),
         )
         assertEquals(null, ReadAloudDisclosurePreferences.playbackBlockReason(false, app.ebook.tts.ReadAloudVoiceKind.SYSTEM))

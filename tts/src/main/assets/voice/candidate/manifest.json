@@ -1,7 +1,7 @@
 {
   "id": "owner-voice-candidate",
   "label": "candidate",
-  "display_name": "Your voice (candidate)",
+  "display_name": "Narrator (AI cloned voice)",
   "status": "candidate",
   "quality_claims": false,
   "base": "en_US-hifi_tts_92-medium",

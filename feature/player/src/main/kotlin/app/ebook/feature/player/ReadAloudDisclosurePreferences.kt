@@ -70,7 +70,7 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
          */
         fun playbackBlockReason(explainerKnown: Boolean?, voiceKind: ReadAloudVoiceKind): String? = when {
             explainerKnown == null -> "Checking the voice notice…"
-            !mayStartPlayback(explainerKnown, voiceKind) -> "Tap Got it on the AI voice notice, then play."
+            !mayStartPlayback(explainerKnown, voiceKind) -> "Tap Got it on the narrator notice, then play."
             else -> null
         }
     }

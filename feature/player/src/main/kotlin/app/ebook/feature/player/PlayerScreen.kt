@@ -147,7 +147,7 @@ fun PlayerScreen(
             Text(chapterTitle, style = MaterialTheme.typography.titleMedium)
         }
         Text(
-            transport?.voiceLabel() ?: if (voiceKind == ReadAloudVoiceKind.CLONED) "AI voice" else "Device voice",
+            transport?.voiceLabel() ?: if (voiceKind == ReadAloudVoiceKind.CLONED) "Narrator (AI cloned voice)" else "Device voice",
             style = MaterialTheme.typography.bodyLarge,
         )
         if (showsAiVoiceDisclosure(voiceKind == ReadAloudVoiceKind.CLONED)) {
@@ -178,6 +178,20 @@ fun PlayerScreen(
                 transport?.stop()
                 status = null
             }, enabled = transport != null) { Text("Stop") }
+            TextButton(onClick = {
+                val sentence = requests?.utterances?.getOrNull(sentenceIndex)?.request?.text
+                val email = context.getString(R.string.voice_report_email)
+                @Suppress("DEPRECATION")
+                val version = runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull().orEmpty()
+                val body = VoiceReport.message(version, bookTitle, sentence)
+                val subject = context.getString(R.string.voice_report_subject)
+                val uri = android.net.Uri.parse(
+                    "mailto:$email?subject=${android.net.Uri.encode(subject)}&body=${android.net.Uri.encode(body)}",
+                )
+                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, uri)) }
+            }) { Text("Report voice problem") }
             if (appliedSpeed != null) {
                 Text("Speed ${formatSpeed(appliedSpeed)}", style = MaterialTheme.typography.titleMedium)
                 Slider(

@@ -388,7 +388,7 @@ class ReadAloudTransport(
     fun voiceLabel(): String {
         val name = engines.delegate.displayName
         return if (name.isBlank() || name == "Unavailable") {
-            if (controller.session?.voiceKind == app.ebook.tts.ReadAloudVoiceKind.CLONED) "AI voice" else "Device voice"
+            if (controller.session?.voiceKind == app.ebook.tts.ReadAloudVoiceKind.CLONED) "Narrator (AI cloned voice)" else "Device voice"
         } else {
             name
         }

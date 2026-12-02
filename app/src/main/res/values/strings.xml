@@ -2,4 +2,8 @@
 <resources>
     <!-- Working title; the product name is not decided. -->
     <string name="app_name">Ebook Reader</string>
+    <!-- TODO: replace with the public privacy-policy page before Play upload. -->
+    <string name="privacy_policy_url">TODO</string>
+    <!-- TODO: replace with the address that should receive voice reports. -->
+    <string name="voice_report_email">TODO</string>
 </resources>

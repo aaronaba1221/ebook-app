@@ -3,10 +3,10 @@
 package app.ebook.tts.playback
 
 /**
- * Read-aloud speed is a synthesis rate, not an AudioTrack stretch.
- * [TRACK] stays 1 so playhead frames stay equal to PCM frames.
- * The sherpa C++ length_scale special case is not in this repository, so the
- * UI rate is passed through as [SpeechRequest.speed] unchanged.
+ * Read-aloud speed is a synthesis rate, not an AudioTrack playback rate.
+ * [TRACK] stays 1 so the playhead stays in PCM frames. A UI rate of 1 keeps
+ * sherpa length_scale 1.08. Any other UI rate is divided by 1.08 in
+ * [app.ebook.tts.engines.SherpaSpeed] before it is given to the engine.
  */
 object PlaybackRate {
     const val MIN = 0.5f

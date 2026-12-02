@@ -72,6 +72,7 @@ class ReadingLibrary(private val root: File) {
                     sourceUri = map["sourceUri"].jsonString(),
                     addedAtEpochMs = (map["addedAtEpochMs"] as? Long) ?: (map["addedAtEpochMs"] as? Int)?.toLong() ?: 0L,
                     readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
+                    importing = map["importing"] == true,
                 )
             }.getOrNull()
         }
@@ -92,7 +93,7 @@ class ReadingLibrary(private val root: File) {
         runCatching { target.deleteRecursively() }
     }
 
-    fun add(sourceUri: String, document: ImportedDocument, id: String, addedAtEpochMs: Long): Book {
+    fun add(sourceUri: String, document: ImportedDocument, id: String, addedAtEpochMs: Long, importing: Boolean = false): Book {
         val dir = File(root, "books/$id")
         dir.mkdirs()
         writeDocument(dir, document)
@@ -104,7 +105,9 @@ class ReadingLibrary(private val root: File) {
             sourceUri = sourceUri,
             addedAtEpochMs = addedAtEpochMs,
             readingCopyPath = dir.absolutePath,
+            importing = importing,
         )
+        if (importing) File(dir, ".importing").writeText("1")
         save(books().filterNot { it.sourceUri == sourceUri && sourceUri.isNotBlank() } + book)
         return book
     }
@@ -115,6 +118,7 @@ class ReadingLibrary(private val root: File) {
         if (dir.exists()) dir.deleteRecursively()
         dir.mkdirs()
         writeDocument(dir, document)
+        if (book.importing) File(dir, ".importing").writeText("1")
         val updated = book.copy(
             title = document.title,
             authors = document.authors,
@@ -122,6 +126,24 @@ class ReadingLibrary(private val root: File) {
         )
         save(books().map { if (it.id == updated.id) updated else it })
         return updated
+    }
+
+    /** The row can be opened. Called after OCR, or immediately when the book needs none. */
+    fun markReady(book: Book): Book {
+        val updated = book.copy(importing = false)
+        book.readingCopyPath?.let { File(it, ".importing").delete() }
+        save(books().map { if (it.id == updated.id) updated else it })
+        return updated
+    }
+
+    /** Drops rows left behind when import was killed before OCR finished. */
+    fun removeUnfinished() {
+        val doomed = books().filter { book ->
+            if (book.importing) return@filter true
+            val dir = book.readingCopyPath?.let(::File) ?: return@filter false
+            File(dir, ".importing").isFile
+        }
+        doomed.forEach { remove(it) }
     }
 
     fun updateText(book: Book, speakable: String, pageRelativePaths: List<String>? = null) {
@@ -234,6 +256,7 @@ class ReadingLibrary(private val root: File) {
                 "sourceUri" to book.sourceUri,
                 "addedAtEpochMs" to book.addedAtEpochMs,
                 "readingCopyPath" to book.readingCopyPath.orEmpty(),
+                "importing" to book.importing,
             )
         }
         writeAtomic(indexFile, MiniJson.encode(payload))

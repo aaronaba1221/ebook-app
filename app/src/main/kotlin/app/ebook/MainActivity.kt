@@ -125,6 +125,10 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(openBook?.readingCopyPath) {
                 reading = withContext(Dispatchers.IO) { openBook?.let { importer.load(it) } }
             }
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) { importer.dropUnfinished() }
+                books = withContext(Dispatchers.IO) { importer.books() }
+            }
             val importLauncher = rememberLauncherForActivityResult(ImportDocumentsContract()) { uris ->
                 if (uris.isEmpty()) return@rememberLauncherForActivityResult
                 ImportScheduler.enqueue(context, uris)
@@ -145,6 +149,14 @@ class MainActivity : ComponentActivity() {
             val idlePlaying = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
             val speaking by (transport?.isPlaying ?: idlePlaying).collectAsState()
             var chapterIndex by rememberSaveable(openBookId) { mutableIntStateOf(0) }
+            val positions = remember { ReadingPositionStore(java.io.File(context.filesDir, "reading-positions")) }
+            var pendingScroll by remember(openBookId) { mutableIntStateOf(0) }
+            LaunchedEffect(openBookId) {
+                val id = openBookId ?: return@LaunchedEffect
+                val saved = withContext(Dispatchers.IO) { positions.read(id) } ?: return@LaunchedEffect
+                chapterIndex = saved.chapter
+                pendingScroll = saved.scrollY
+            }
             var playbackChapter by remember(openBookId) { mutableIntStateOf(-1) }
             var requestedNext by remember(openBookId) { mutableIntStateOf(-1) }
             var reportedIndex by remember { mutableIntStateOf(-1) }
@@ -246,7 +258,8 @@ class MainActivity : ComponentActivity() {
                 }
                 return true
             }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(stack.last()) {
+                if (stack.last() != Routes.READER && stack.last() != Routes.PLAYER) return@LaunchedEffect
                 withContext(Dispatchers.IO) {
                     runCatching { ReadAloudHost.warm(context) }
                 }
@@ -417,7 +430,23 @@ class MainActivity : ComponentActivity() {
                                 ),
                                 onDelete = openBook?.let { book -> { deleteBook(book) } },
                                 chapterIndex = chapterIndex,
-                                onChapterIndex = { chapterIndex = it },
+                                onChapterIndex = { next ->
+                                    chapterIndex = next
+                                    pendingScroll = 0
+                                    val id = openBookId
+                                    if (id != null) {
+                                        scope.launch(Dispatchers.IO) {
+                                            positions.write(id, ReadingPositionStore.Position(next, 0))
+                                        }
+                                    }
+                                },
+                                scrollY = pendingScroll,
+                                onScroll = { y ->
+                                    val id = openBookId ?: return@ReaderScreen
+                                    scope.launch(Dispatchers.IO) {
+                                        positions.write(id, ReadingPositionStore.Position(chapterIndex, y))
+                                    }
+                                },
                                 onChapterReady = { index, title, plain ->
                                     reportedIndex = index
                                     reportedTitle = title
@@ -467,6 +496,15 @@ class MainActivity : ComponentActivity() {
                                 onReadAloud = { go(Routes.SETTINGS_READ_ALOUD) },
                                 onNotices = { go(Routes.NOTICES) },
                                 onBack = ::back,
+                                onPrivacy = {
+                                    val url = getString(R.string.privacy_policy_url)
+                                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                    }
+                                },
+                                onReportVoice = {
+                                    sendVoiceReport(this@MainActivity, bookTitle = openBook?.title, sentence = null)
+                                },
                             )
                             Routes.DISPLAY -> DisplayScreen(
                                 highlight,
@@ -514,6 +552,21 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class PendingRead(val text: String, val title: String?, val fromSource: Int?)
+
+private fun sendVoiceReport(context: android.content.Context, bookTitle: String?, sentence: String?) {
+    val email = context.getString(R.string.voice_report_email)
+    @Suppress("DEPRECATION")
+    val version = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull().orEmpty()
+    val body = app.ebook.feature.player.VoiceReport.message(version, bookTitle, sentence)
+    val subject = "Ebook Reader voice problem"
+    val uri = android.net.Uri.parse(
+        "mailto:$email?subject=${android.net.Uri.encode(subject)}&body=${android.net.Uri.encode(body)}",
+    )
+    val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO, uri)
+    runCatching { context.startActivity(intent) }
+}
 
 object Routes {
     const val LIBRARY = "library"

@@ -124,7 +124,7 @@ class ReadAloudPlaybackControllerTest {
             assertEquals(0, player.currentSentenceIndex.value)
             assertEquals(30, sink.loaded.size)
             assertEquals(22_050, sink.sampleRateHz)
-            assertEquals("AI voice · Chapter 3", player.mediaLabels.subtitle)
+            assertEquals("Narrator (AI cloned voice) · Chapter 3", player.mediaLabels.subtitle)
             assertEquals(0, player.current.value?.sentenceIndex)
         }
     }
@@ -444,7 +444,7 @@ class ReadAloudPlaybackControllerTest {
             player.stop()
             assertEquals(1, focus.abandons)
             assertFalse(player.isPlaying.value)
-            assertEquals("AI voice · Ch", player.mediaLabels.subtitle)
+            assertEquals("Narrator (AI cloned voice) · Ch", player.mediaLabels.subtitle)
         }
     }
 

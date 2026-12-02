@@ -9,25 +9,30 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.Drawable
 import android.os.Build
 import java.nio.ByteBuffer
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
 
 /**
  * Process-wide theme art. Bitmap decodes are safe off the main thread.
  * Animated WebP bytes are read off the main thread; the drawable is decoded once and reused.
  */
 object ThemeArtCache {
-    private val bitmaps = ConcurrentHashMap<String, Bitmap>()
-    private val loopBytes = ConcurrentHashMap<String, ByteArray>()
-    private val loops = ConcurrentHashMap<String, Drawable>()
+    private const val MAX_ENTRIES = 8
+    private val bitmaps = lru<Bitmap>()
+    private val loopBytes = lru<ByteArray>()
+    private val loops = lru<Drawable>()
+
+    private fun <T> lru(): LinkedHashMap<String, T> = object : LinkedHashMap<String, T>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>?) = size > MAX_ENTRIES
+    }
 
     fun bitmap(context: Context, slug: String, file: String): Bitmap? {
         val key = "$slug/$file"
-        bitmaps[key]?.let { return it }
+        synchronized(bitmaps) { bitmaps[key] }?.let { return it }
+        val decoded = runCatching {
+            context.assets.open(ArtThemes.assetPath(slug, file)).use { BitmapFactory.decodeStream(it) }
+        }.getOrNull() ?: return null
         synchronized(bitmaps) {
             bitmaps[key]?.let { return it }
-            val decoded = runCatching {
-                context.assets.open(ArtThemes.assetPath(slug, file)).use { BitmapFactory.decodeStream(it) }
-            }.getOrNull() ?: return null
             bitmaps[key] = decoded
             return decoded
         }
@@ -36,10 +41,12 @@ object ThemeArtCache {
     fun loopDrawable(context: Context, assetPath: String): Drawable? {
         // ImageDecoder is API 28. The loop is not shown below that.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
-        loops[assetPath]?.let { return it }
-        val bytes = loopBytes[assetPath] ?: runCatching {
+        synchronized(loops) { loops[assetPath] }?.let { return it }
+        val bytes = synchronized(loopBytes) { loopBytes[assetPath] } ?: runCatching {
             context.assets.open(assetPath).use { it.readBytes() }
-        }.getOrNull()?.also { loopBytes[assetPath] = it } ?: return null
+        }.getOrNull()?.also { decoded ->
+            synchronized(loopBytes) { loopBytes[assetPath] = decoded }
+        } ?: return null
         synchronized(loops) {
             loops[assetPath]?.let { return it }
             val drawable = runCatching {

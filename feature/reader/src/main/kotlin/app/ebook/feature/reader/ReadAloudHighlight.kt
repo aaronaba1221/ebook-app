@@ -139,8 +139,12 @@ document.addEventListener("click", function(ev) {
 }, true);
 """
 
-    fun page(linked: String, css: String): String =
-        "<style>$css</style><div id=\"ebook-line-band\"></div><script>$SCRIPT</script>$linked"
+    fun page(linked: String, css: String): String {
+        val nonce = "ebook-highlight"
+        val policy = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'nonce-$nonce'"
+        return "<meta http-equiv=\"Content-Security-Policy\" content=\"$policy\">" +
+            "<style>$css</style><div id=\"ebook-line-band\"></div><script nonce=\"$nonce\">$SCRIPT</script>$linked"
+    }
 
     /** Numbers and booleans only, so the chapter text cannot change what runs. */
     fun highlightCall(wordStart: Int?, sentence: TextRange?, lineBand: Boolean, follow: Boolean): String {

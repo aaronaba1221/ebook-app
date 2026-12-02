@@ -59,7 +59,9 @@ class DeviceBookImporter(private val context: Context) {
         installCodecs()
     }
 
-    fun books(): List<Book> = library.books()
+    fun books(): List<Book> = library.books().filterNot { it.importing }
+
+    fun dropUnfinished() = library.removeUnfinished()
 
     fun load(book: Book): LoadedReading? = library.load(book)
 
@@ -122,7 +124,7 @@ class DeviceBookImporter(private val context: Context) {
                 speakableText = "",
                 epubBytes = null,
             )
-            val placeholderBook = library.add(uri.toString(), stub, id, addedAt)
+            val placeholderBook = library.add(uri.toString(), stub, id, addedAt, importing = true)
             placeholder = placeholderBook
             onBookVisible()
             val parseStarted = System.nanoTime()
@@ -155,7 +157,11 @@ class DeviceBookImporter(private val context: Context) {
                     val source = File(dir, "source.bin")
                     return try {
                         temp.copyTo(source, overwrite = true)
-                        enrich(book, outcome.document, source, recognize)
+                        val message = enrich(book, outcome.document, source, recognize)
+                        val ready = library.markReady(book)
+                        placeholder = ready
+                        onBookVisible()
+                        message
                     } catch (cancelled: CancellationException) {
                         library.remove(book)
                         placeholder = null

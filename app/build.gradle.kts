@@ -16,6 +16,23 @@ plugins {
 
 val crashlyticsHook = providers.gradleProperty("crashlytics.enabled").orElse("false").get().toBoolean()
 
+fun gitCommitCount(): Int? = runCatching {
+    val process = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val text = process.inputStream.bufferedReader().readText().trim()
+    if (process.waitFor() != 0) null else text.toIntOrNull()
+}.getOrNull()
+
+fun appVersionCode(): Int {
+    val override = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
+    if (override != null && override > 0) return override
+    val commits = gitCommitCount()
+    if (commits != null && commits > 1) return commits
+    return 2
+}
+
 android {
     namespace = "app.ebook"
     compileSdk {
@@ -29,8 +46,8 @@ android {
         applicationId = "app.ebook.reader"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode()
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -38,6 +55,9 @@ android {
     productFlavors {
         create("play") {
             dimension = "distribution"
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
             // Opt-in crash reporting hook: present in play only, OFF unless built with -Pcrashlytics.enabled=true AND the
             // user opts in at runtime. Today it is a no-op stub either way.
             buildConfigField("boolean", "CRASH_REPORTING_AVAILABLE", crashlyticsHook.toString())

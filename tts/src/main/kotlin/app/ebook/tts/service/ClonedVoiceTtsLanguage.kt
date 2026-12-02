@@ -64,7 +64,7 @@ object ClonedVoiceTtsLanguage {
      * Sample sentence for `GET_SAMPLE_TEXT` / listen-in-settings.
      * Must match `tts_sample_text`. Names the speaker. Not a quality claim.
      */
-    const val SAMPLE_TEXT = "This is a sample of an AI copy of Aaron’s voice."
+    const val SAMPLE_TEXT = "This is a sample of the narrator, an AI-generated synthetic voice."
 
     fun sampleText(lang: String?, country: String?, variant: String? = null): String? {
         if (lang.isNullOrBlank()) return SAMPLE_TEXT

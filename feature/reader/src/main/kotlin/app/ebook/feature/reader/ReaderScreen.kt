@@ -109,6 +109,8 @@ fun ReaderScreen(
     marks: Flow<ReaderMark> = flowOf(ReaderMark()),
     notice: String? = null,
     playback: ReaderPlaybackBarState = ReaderPlaybackBarState(),
+    scrollY: Int = 0,
+    onScroll: (Int) -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -208,6 +210,8 @@ fun ReaderScreen(
                             onWord = onWord,
                             onListen = onListen,
                             onActivity = { idle = false },
+                            scrollY = scrollY,
+                            onScroll = onScroll,
                         )
                     } else {
                         Text("This book has no pages yet.", modifier = Modifier.weight(1f), color = Color(colors.text))
@@ -286,6 +290,8 @@ private fun ChapterReader(
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onListen: (chapterTitle: String, plain: String) -> Unit,
     onActivity: () -> Unit,
+    scrollY: Int = 0,
+    onScroll: (Int) -> Unit = {},
 ) {
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
     val colorHex = "#%06X".format(textColor and 0xFFFFFF)
@@ -338,6 +344,8 @@ private fun ChapterReader(
                 marks = marks,
                 onWord = onWord,
                 onActivity = onActivity,
+                scrollY = scrollY,
+                onScroll = onScroll,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -378,6 +386,8 @@ private fun ChapterPage(
     marks: Flow<ReaderMark>,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onActivity: () -> Unit,
+    scrollY: Int = 0,
+    onScroll: (Int) -> Unit = {},
     modifier: Modifier,
 ) {
     val holder = remember { ChapterWebHolder() }
@@ -397,8 +407,9 @@ private fun ChapterPage(
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
                 webViewClient = LocalChapterClient { offset -> onWord(chapterTitle, plain, offset) }
-                setOnScrollChangeListener { _, _, _, _, _ ->
+                setOnScrollChangeListener { _, _, y, _, _ ->
                     if (android.os.SystemClock.uptimeMillis() < holder.ignoreScrollUntilMs) return@setOnScrollChangeListener
+                    onScroll(y)
                     onActivity()
                 }
                 holder.web = this
@@ -411,7 +422,12 @@ private fun ChapterPage(
             if (web.tag != pageHtml) {
                 web.tag = pageHtml
                 client?.ready = false
+                holder.restoredScroll = false
                 web.loadDataWithBaseURL(null, pageHtml, "text/html", "utf-8", null)
+            }
+            if (!holder.restoredScroll && scrollY > 0) {
+                holder.restoredScroll = true
+                web.post { web.scrollTo(0, scrollY) }
             }
             web.setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
         },
@@ -442,6 +458,7 @@ private fun ChapterHighlight(
 private class ChapterWebHolder {
     var web: WebView? = null
     var ignoreScrollUntilMs: Long = 0L
+    var restoredScroll: Boolean = false
 }
 
 private const val PREP_LOG = "ChapterPrep"

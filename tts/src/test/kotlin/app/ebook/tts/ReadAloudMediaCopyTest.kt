@@ -9,25 +9,25 @@ class ReadAloudMediaCopyTest {
 
     @Test fun clonedVoiceWithChapterPutsDisclosureFirstAndUsesMiddleDot() {
         val labels = ReadAloudMediaCopy.labels(ReadAloudVoiceKind.CLONED, "Chapter 3")
-        assertEquals("AI voice · Chapter 3", labels.subtitle)
-        assertEquals("AI voice, Chapter 3", labels.contentDescription)
-        assertEquals(true, labels.subtitle.startsWith("AI voice"))
-        assertEquals('\u00B7', labels.subtitle["AI voice ".length])
+        assertEquals("Narrator (AI cloned voice) · Chapter 3", labels.subtitle)
+        assertEquals("Narrator (AI cloned voice), Chapter 3", labels.contentDescription)
+        assertEquals(true, labels.subtitle.startsWith(ReadAloudMediaCopy.AI_VOICE))
+        assertEquals('\u00B7', labels.subtitle[ReadAloudMediaCopy.AI_VOICE.length + 1])
     }
 
     @Test fun kokoroUsesTheSameAiVoiceDisclosure() {
         val labels = ReadAloudMediaCopy.labels(ReadAloudVoiceKind.KOKORO, "Chapter 3")
-        assertEquals("AI voice · Chapter 3", labels.subtitle)
-        assertEquals("AI voice, Chapter 3", labels.contentDescription)
+        assertEquals("Narrator (AI cloned voice) · Chapter 3", labels.subtitle)
+        assertEquals("Narrator (AI cloned voice), Chapter 3", labels.contentDescription)
     }
 
     @Test fun noChapterTitleIsJustTheDisclosure() {
         assertEquals(
-            ReadAloudMediaLabels("AI voice", "AI voice"),
+            ReadAloudMediaLabels("Narrator (AI cloned voice)", "Narrator (AI cloned voice)"),
             ReadAloudMediaCopy.labels(ReadAloudVoiceKind.CLONED, null),
         )
         assertEquals(
-            ReadAloudMediaLabels("AI voice", "AI voice"),
+            ReadAloudMediaLabels("Narrator (AI cloned voice)", "Narrator (AI cloned voice)"),
             ReadAloudMediaCopy.labels(ReadAloudVoiceKind.KOKORO, "   "),
         )
     }

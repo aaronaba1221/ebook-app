@@ -28,7 +28,7 @@ data class ReadAloudMediaLabels(
 )
 
 object ReadAloudMediaCopy {
-    const val AI_VOICE = "AI voice"
+    const val AI_VOICE = "Narrator (AI cloned voice)"
     const val DEVICE_VOICE = "Device voice"
 
     /** U+00B7 MIDDLE DOT, with a space on each side, as in Wren's subtitle copy. */

@@ -14,35 +14,33 @@ data class ChapterDocument(
 )
 
 object ChapterDocuments {
-    private val script = Regex("(?is)<script\\b[^>]*>.*?</script>")
-    private val iframe = Regex("(?is)<iframe\\b[^>]*>.*?</iframe>")
-    private val handler = Regex("(?i)\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)")
     private val skippedElements = setOf("head", "title", "style", "script", "noscript")
 
     fun parse(html: String): ChapterDocument {
+        val source = HtmlSanitizer.sanitize(html)
         val plain = StringBuilder()
         var i = 0
-        while (i < html.length) {
-            if (html[i] == '<') {
-                val skip = skippedRegionEnd(html, i)
+        while (i < source.length) {
+            if (source[i] == '<') {
+                val skip = skippedRegionEnd(source, i)
                 if (skip != null) {
                     i = skip
                     continue
                 }
-                val close = html.indexOf('>', i)
+                val close = source.indexOf('>', i)
                 if (close < 0) break
                 i = close + 1
                 continue
             }
-            if (html.startsWith("&", i)) {
-                val semi = html.indexOf(';', i)
+            if (source.startsWith("&", i)) {
+                val semi = source.indexOf(';', i)
                 if (semi > i && semi - i <= 8) {
-                    plain.append(decodeEntity(html.substring(i, semi + 1)))
+                    plain.append(decodeEntity(source.substring(i, semi + 1)))
                     i = semi + 1
                     continue
                 }
             }
-            plain.append(html[i])
+            plain.append(source[i])
             i++
         }
         val text = plain.toString()
@@ -57,9 +55,7 @@ object ChapterDocuments {
      * do not get word anchors inside the CSS.
      */
     fun withWordLinks(html: String): String {
-        val noScript = script.replace(html, "")
-        val noFrame = iframe.replace(noScript, "")
-        val stripped = handler.replace(noFrame, "")
+        val stripped = HtmlSanitizer.sanitize(html)
         val out = StringBuilder(stripped.length + 64)
         var i = 0
         var plain = 0
@@ -133,6 +129,17 @@ object ChapterDocuments {
         }
         val name = elementName(html, start) ?: return null
         if (name !in skippedElements) return null
+        if (name == "head") {
+            val body = indexOfIgnoreCase(html, "<body", start + 1)
+            val close = indexOfIgnoreCase(html, "</head", start + 1)
+            if (close >= 0 && (body < 0 || close < body)) {
+                val gt = html.indexOf('>', close)
+                return if (gt < 0) html.length else gt + 1
+            }
+            if (body >= 0) return body
+            val gt = html.indexOf('>', start)
+            return if (gt < 0) html.length else gt + 1
+        }
         val close = "</$name"
         var from = start + name.length + 1
         while (from < html.length) {

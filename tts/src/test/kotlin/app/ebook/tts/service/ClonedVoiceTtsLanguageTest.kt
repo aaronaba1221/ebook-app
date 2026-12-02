@@ -75,7 +75,7 @@ class ClonedVoiceTtsLanguageTest {
 
     @Test
     fun sampleTextIsEnglishOnlyAndMakesNoQualityClaim() {
-        val sample = "This is a sample of an AI copy of Aaron\u2019s voice."
+        val sample = "This is a sample of the narrator, an AI-generated synthetic voice."
         assertEquals(sample, ClonedVoiceTtsLanguage.SAMPLE_TEXT)
         assertEquals(ClonedVoiceTtsLanguage.SAMPLE_TEXT, ClonedVoiceTtsLanguage.sampleText(null, null))
         assertEquals(ClonedVoiceTtsLanguage.SAMPLE_TEXT, ClonedVoiceTtsLanguage.sampleText("eng", "USA"))
@@ -88,7 +88,7 @@ class ClonedVoiceTtsLanguageTest {
         assertFalse(ClonedVoiceTtsLanguage.SAMPLE_TEXT.contains("sounds like", ignoreCase = true))
         val xml = ttsStrings().readText()
         assertEquals(sample, stringValue(xml, "tts_sample_text"))
-        assertEquals("Aaron voice", stringValue(xml, "tts_engine_label"))
+        assertEquals("Narrator (AI cloned voice)", stringValue(xml, "tts_engine_label"))
         assertFalse(xml.contains("Owner voice (candidate)"))
         assertFalse(xml.contains("63.5"))
     }
