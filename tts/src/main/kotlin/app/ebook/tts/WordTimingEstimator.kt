@@ -42,10 +42,27 @@ object WordTimingEstimator {
         }
 
         fun wordAtOffset(offset: Int): TimedWord? = words.firstOrNull { offset in it.range }
+
+        /**
+         * Word that contains [offset], or the next word when [offset] lands on whitespace.
+         * Returns null only when [words] is empty.
+         */
+        fun wordAtOrAfter(offset: Int): TimedWord? {
+            wordAtOffset(offset)?.let { return it }
+            return words.firstOrNull { it.range.start >= offset } ?: words.lastOrNull()
+        }
     }
 
     fun words(text: String): List<TextRange> =
         Regex("""\S+""").findAll(text).map { TextRange(it.range.first, it.range.last + 1) }.toList()
+
+    /** Start of the word at [offset], or the next word when [offset] is whitespace. */
+    fun wordStartAt(text: String, offset: Int): Int {
+        val found = words(text)
+        if (found.isEmpty()) return offset.coerceIn(0, text.length)
+        found.firstOrNull { offset in it }?.let { return it.start }
+        return (found.firstOrNull { it.start >= offset } ?: found.last()).start
+    }
 
     /**
      * Count phoneme tokens in a lexicon / g2p string. Tokens are split on whitespace; empty input is 0.

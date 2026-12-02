@@ -3,7 +3,6 @@
 package app.ebook.feature.reader
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextDecoration
 import app.ebook.core.model.TextRange
 import app.ebook.ui.theme.HighlightSettings
 import app.ebook.ui.theme.HighlightStyle
@@ -11,6 +10,7 @@ import app.ebook.ui.theme.PageTheme
 import app.ebook.ui.theme.ReaderPalettes
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ReadAloudHighlightTest {
@@ -23,9 +23,15 @@ class ReadAloudHighlightTest {
         }
     }
 
-    @Test fun underlineAndOff() {
+    @Test fun underlineIsAStrokeNotATextDecoration() {
         val c = ReaderPalettes.dark
-        assertEquals(TextDecoration.Underline, ReadAloudHighlight.wordSpan(HighlightStyle.UNDERLINE, c)!!.textDecoration)
+        val span = ReadAloudHighlight.wordSpan(HighlightStyle.UNDERLINE, c)!!
+        assertNull(span.textDecoration)
+        assertEquals(3f, ReadAloudMarks.UNDERLINE_STROKE_DP)
+        assertEquals(2f, ReadAloudMarks.UNDERLINE_BELOW_BASELINE_DP)
+        val css = ReadAloudMarks.css(HighlightSettings(style = HighlightStyle.UNDERLINE), c, density = 1f, motionMs = 80)
+        assertTrue(css.contains("text-decoration-thickness:3"))
+        assertTrue(css.contains("text-underline-offset:2"))
         assertNull(ReadAloudHighlight.wordSpan(HighlightStyle.OFF, c))
     }
 

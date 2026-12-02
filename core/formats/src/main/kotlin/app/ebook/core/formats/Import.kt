@@ -90,6 +90,9 @@ object SafImportPolicy {
     fun releaseGrant(persisted: Boolean, addedToLibrary: Boolean): Boolean = persisted && !addedToLibrary
 
     fun keepLocalCopy(persistError: Throwable?): Boolean = persistError == null || persistError is SecurityException
+
+    /** A user delete releases a persisted content URI. It never deletes the provider's file. */
+    fun releaseStoredGrant(sourceUri: String): Boolean = sourceUri.startsWith("content:")
 }
 
 object EbookImporter {

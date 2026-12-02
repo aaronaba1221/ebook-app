@@ -10,6 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
@@ -45,8 +48,15 @@ fun LibraryArtHeader(
     )
     val still = remember(slug) { repo.art(slug, ArtThemes.Files.LIBRARY_BAND)?.asImageBitmap() } ?: return
     val a11y = Modifier.clearAndSetSemantics { }
-    if (playLoop && Build.VERSION.SDK_INT >= MotionPolicy.MIN_LOOP_SDK) {
+    val holder by ArtLoopLease.holder.collectAsState()
+    val loopHere = playLoop && Build.VERSION.SDK_INT >= MotionPolicy.MIN_LOOP_SDK &&
+        (holder == null || holder == ArtLoopLease.LIBRARY)
+    if (loopHere) {
         val asset = ArtThemes.assetPath(slug, ArtThemes.Files.LIBRARY_LOOP)
+        DisposableEffect(asset) {
+            ArtLoopLease.claim(ArtLoopLease.LIBRARY)
+            onDispose { ArtLoopLease.release(ArtLoopLease.LIBRARY) }
+        }
         AndroidView(
             factory = { ctx ->
                 ImageView(ctx).apply {
@@ -56,11 +66,14 @@ fun LibraryArtHeader(
                 }
             },
             update = { view ->
-                val drawable = runCatching {
-                    ImageDecoder.decodeDrawable(ImageDecoder.createSource(view.context.assets, asset))
-                }.getOrNull()
-                view.setImageDrawable(drawable)
-                if (drawable is AnimatedImageDrawable) drawable.start()
+                if (view.tag != asset) {
+                    view.tag = asset
+                    val drawable = runCatching {
+                        ImageDecoder.decodeDrawable(ImageDecoder.createSource(view.context.assets, asset))
+                    }.getOrNull()
+                    view.setImageDrawable(drawable)
+                    if (drawable is AnimatedImageDrawable) drawable.start()
+                }
             },
             modifier = modifier.fillMaxWidth().aspectRatio(270f / 162f).then(a11y),
         )

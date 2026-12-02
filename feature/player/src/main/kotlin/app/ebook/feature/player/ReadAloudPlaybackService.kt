@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package app.ebook.feature.player
 
 import android.media.AudioManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
@@ -27,6 +30,7 @@ import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
@@ -174,14 +178,36 @@ class ReadAloudPlaybackService : MediaSessionService() {
      * [android.speech.tts.TextToSpeech.setEngineByPackageName] or otherwise change the
      * phone's default TTS engine.
      */
-    suspend fun playBook(title: String, requests: List<app.ebook.tts.SpeechRequest>, voiceKind: app.ebook.tts.ReadAloudVoiceKind) {
+    fun transport(): ReadAloudTransport? {
+        val ctrl = controller ?: return null
+        return ReadAloudTransport(ctrl, engineHolder)
+    }
+
+    /**
+     * Plays [requests] on the service controller. PCM is written to the AudioTrack sink.
+     * System TTS plays itself and is not given a second sentence until the current one ends.
+     * This does not call [android.speech.tts.TextToSpeech.setEngineByPackageName].
+     */
+    suspend fun playBook(
+        title: String,
+        requests: List<app.ebook.tts.SpeechRequest>,
+        voiceKind: app.ebook.tts.ReadAloudVoiceKind,
+        chapterTitle: String? = null,
+        bookId: String? = null,
+        ranges: List<app.ebook.core.model.TextRange>? = null,
+    ): Boolean {
         val state = applicationContext.bundledVoicePreferences().state.first()
-        val engine = speechEngineFor(state)
+        val engine = withContext(Dispatchers.IO) { speechEngineFor(state) }
         val previous = engineHolder.delegate
         engineHolder.delegate = engine
         if (previous !== UnavailableSpeechEngine && previous !== engine) previous.close()
-        val ctrl = controller ?: return
-        BookPlayback.start(ctrl, BookPlayback.session(title, voiceKind, requests))
+        val ctrl = controller ?: return false
+        val started = BookPlayback.start(
+            ctrl,
+            BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges),
+        )
+        if (!started) Log.w(TAG, "playBook did not start (audio focus denied or empty session)")
+        return started
     }
 
     fun stopBook() {
@@ -225,6 +251,67 @@ class ReadAloudPlaybackService : MediaSessionService() {
  * Forwards to a replaceable [SpeechEngine]. The service starts with a silent placeholder
  * so the [MediaSession] can exist before the reader attaches a real engine.
  */
+/**
+ * App-facing entry. Callers outside `:feature:player` use this instead of
+ * [ReadAloudPlaybackService], whose Media3 supertype is not on the app classpath.
+ */
+@OptIn(UnstableApi::class)
+object ReadAloudHost {
+    fun connected(): ReadAloudTransport? = ReadAloudPlaybackService.connected()?.transport()
+
+    suspend fun connect(context: android.content.Context): ReadAloudTransport {
+        val service = ReadAloudPlaybackService.connect(context)
+        return service.transport() ?: error("read-aloud service has no controller")
+    }
+
+    fun stop() {
+        ReadAloudPlaybackService.connected()?.stopBook()
+    }
+
+    suspend fun playBook(
+        context: android.content.Context,
+        title: String,
+        requests: List<app.ebook.tts.SpeechRequest>,
+        voiceKind: app.ebook.tts.ReadAloudVoiceKind,
+        chapterTitle: String? = null,
+        bookId: String? = null,
+        ranges: List<app.ebook.core.model.TextRange>? = null,
+    ): ReadAloudTransport {
+        val service = ReadAloudPlaybackService.connect(context)
+        service.playBook(title, requests, voiceKind, chapterTitle, bookId, ranges)
+        return service.transport() ?: error("read-aloud service has no controller")
+    }
+}
+
+/** UI-facing controls. State comes from the service controller, not a local playing flag. */
+class ReadAloudTransport(
+    private val controller: app.ebook.tts.playback.ReadAloudPlaybackController,
+    private val engines: SwitchableSpeechEngine,
+) {
+    val isPlaying = controller.isPlaying
+    val sentenceIndex = controller.currentSentenceIndex
+    val ended = controller.isEnded
+    val speed = controller.playbackSpeed
+    val highlight = controller.current
+    fun session() = controller.session
+    fun voiceLabel(): String {
+        val name = engines.delegate.displayName
+        return if (name.isBlank() || name == "Unavailable") {
+            if (controller.session?.voiceKind == app.ebook.tts.ReadAloudVoiceKind.CLONED) "AI voice" else "Device voice"
+        } else {
+            name
+        }
+    }
+    fun play() = controller.play()
+    fun pause() = controller.pause()
+    fun stop() = controller.stop()
+    fun next() = controller.skipToNext()
+    fun previous() = controller.skipToPrevious()
+    fun setSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+    fun seekToWord(sentenceIndex: Int, charOffset: Int) = controller.seekToWord(sentenceIndex, charOffset)
+    fun sentenceCount(): Int = controller.session?.sentences?.size ?: 0
+}
+
 class SwitchableSpeechEngine(
     @Volatile var delegate: SpeechEngine = UnavailableSpeechEngine,
 ) : SpeechEngine {

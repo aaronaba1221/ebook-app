@@ -23,9 +23,14 @@ data class LoadedReading(
 /** App-private shelf. [Book.sourceUri] stays the SAF URI; the reading copy lives under [root]. */
 class ReadingLibrary(private val root: File) {
     private val indexFile: File get() = File(root, "library.json")
+    private var cachedBooks: List<Book>? = null
 
     fun books(): List<Book> {
-        if (!indexFile.isFile) return emptyList()
+        cachedBooks?.let { return it }
+        if (!indexFile.isFile) {
+            cachedBooks = emptyList()
+            return emptyList()
+        }
         val parsed = try {
             MiniJson.parse(indexFile.readText())
         } catch (_: Exception) {
@@ -46,12 +51,22 @@ class ReadingLibrary(private val root: File) {
                     readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
                 )
             }.getOrNull()
-        }
+        }.also { cachedBooks = it }
     }
 
     fun remove(book: Book) {
-        book.readingCopyPath?.let { path -> runCatching { File(path).deleteRecursively() } }
+        deleteReadingCopy(book.readingCopyPath)
         save(books().filterNot { it.id == book.id })
+    }
+
+    /** Deletes [path] only when it is a child of this library's books directory. */
+    fun deleteReadingCopy(path: String?) {
+        if (path.isNullOrBlank()) return
+        val booksRoot = File(root, "books").canonicalFile
+        val target = runCatching { File(path).canonicalFile }.getOrNull() ?: return
+        val prefix = booksRoot.path + File.separator
+        if (!target.path.startsWith(prefix)) return
+        runCatching { target.deleteRecursively() }
     }
 
     fun add(sourceUri: String, document: ImportedDocument, id: String, addedAtEpochMs: Long): Book {
@@ -179,6 +194,7 @@ class ReadingLibrary(private val root: File) {
             )
         }
         writeAtomic(indexFile, MiniJson.encode(payload))
+        cachedBooks = books
     }
 
     private fun writeAtomic(file: File, text: String) {
@@ -200,16 +216,44 @@ class ReadingLibrary(private val root: File) {
 }
 
 object HtmlInliner {
-    fun inline(html: String, baseDir: File, sandbox: File): String {
-        val withCss = Regex("(?is)<link\\b[^>]*>").replace(html) { match ->
+    private val linkTag = Regex("(?is)<link\\b[^>]*>")
+    private val srcAttr = Regex("(?i)(\\bsrc\\s*=\\s*)([\"'])([^\"']+)\\2")
+    private val styleClose = Regex("(?i)</style")
+    private val attrPattern = { name: String -> Regex("(?i)\\b$name\\s*=\\s*([\"'])([^\"']+)\\1") }
+    private val cache = object : LinkedHashMap<String, String>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 6
+    }
+
+    fun inline(
+        html: String,
+        baseDir: File,
+        sandbox: File,
+        transparentPage: Boolean = false,
+        textColorHex: String? = null,
+    ): String {
+        val key = html.length.toString() + ":" + html.hashCode() + ":" + baseDir.path + ":" + sandbox.path + ":" + transparentPage + ":" + textColorHex
+        synchronized(cache) { cache[key] }?.let { return it }
+        val built = inlineUncached(html, baseDir, sandbox, transparentPage, textColorHex)
+        synchronized(cache) { cache[key] = built }
+        return built
+    }
+
+    internal fun inlineUncached(
+        html: String,
+        baseDir: File,
+        sandbox: File,
+        transparentPage: Boolean = false,
+        textColorHex: String? = null,
+    ): String {
+        val withCss = linkTag.replace(html) { match ->
             val tag = match.value
             val href = attr(tag, "href") ?: return@replace tag
             if (href.contains("://")) return@replace tag
             val file = resolve(baseDir, sandbox, href) ?: return@replace ""
             if (!file.isFile) return@replace ""
-            "<style>${file.readText().replace(Regex("(?i)</style"), "")}</style>"
+            "<style>${file.readText().replace(styleClose, "")}</style>"
         }
-        return Regex("(?i)(\\bsrc\\s*=\\s*)([\"'])([^\"']+)\\2").replace(withCss) { match ->
+        val inlined = srcAttr.replace(withCss) { match ->
             val src = match.groupValues[3]
             if (src.contains("://") || src.startsWith("data:")) return@replace match.value
             val file = resolve(baseDir, sandbox, src) ?: return@replace "${match.groupValues[1]}${match.groupValues[2]}${match.groupValues[2]}"
@@ -224,10 +268,18 @@ object HtmlInliner {
             }
             "${match.groupValues[1]}${match.groupValues[2]}data:$type;base64,$b64${match.groupValues[2]}"
         }
+        if (!transparentPage && textColorHex == null) return inlined
+        val color = textColorHex?.let { "color:$it !important;" }.orEmpty()
+        val backdrop = if (transparentPage) {
+            "background:transparent !important;background-color:transparent !important;"
+        } else {
+            ""
+        }
+        return inlined + "<style id=\"ebook-page\">html,body{$backdrop$color}</style>"
     }
 
     private fun attr(tag: String, name: String): String? =
-        Regex("(?i)\\b$name\\s*=\\s*([\"'])([^\"']+)\\1").find(tag)?.groupValues?.get(2)
+        attrPattern(name).find(tag)?.groupValues?.get(2)
 
     private fun resolve(baseDir: File, sandbox: File, relative: String): File? {
         val cleaned = relative.substringBefore('?').substringBefore('#')

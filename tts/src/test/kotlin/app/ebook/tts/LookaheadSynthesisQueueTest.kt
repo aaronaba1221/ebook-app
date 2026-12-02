@@ -317,4 +317,5 @@ private fun eventIndex(event: SynthesisQueueEvent): Int = when (event) {
     is SynthesisQueueEvent.Chunk -> event.item.sentence.index
     is SynthesisQueueEvent.Ready -> event.item.sentence.index
     is SynthesisQueueEvent.Failed -> event.index
+    is SynthesisQueueEvent.Spoken -> event.index
 }

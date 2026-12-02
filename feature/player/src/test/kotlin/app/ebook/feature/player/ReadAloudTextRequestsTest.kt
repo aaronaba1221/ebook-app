@@ -16,4 +16,32 @@ class ReadAloudTextRequestsTest {
     @Test fun blankTextDoesNotStartPlayback() {
         assertTrue(ReadAloudTextRequests.requests("   \n").isEmpty())
     }
+
+    @Test fun locateKeepsTheNormalisedMapAndSnapsWhitespace() {
+        val text = "Hello world. Next."
+        val plan = ReadAloudTextRequests.plan(text)
+        assertTrue(plan.utterances.isNotEmpty())
+        val hello = ReadAloudTextRequests.locate(plan, 0)
+        assertEquals(0, hello?.first)
+        assertEquals(0, hello?.second)
+        val gap = text.indexOf(' ')
+        val snapped = ReadAloudTextRequests.locate(plan, gap)
+        assertEquals(0, snapped?.first)
+        assertTrue((snapped?.second ?: 0) > 0)
+        val back = ReadAloudTextRequests.plainWord(plan, 0, app.ebook.core.model.TextRange(0, 5))
+        assertEquals("Hello", text.substring(back!!.start, back.end))
+    }
+
+    @Test fun playBlockedReasonIsVisible() {
+        assertEquals(
+            "Checking the voice notice…",
+            ReadAloudDisclosurePreferences.playbackBlockReason(null, app.ebook.tts.ReadAloudVoiceKind.SYSTEM),
+        )
+        assertEquals(
+            "Tap Got it on the AI voice notice, then play.",
+            ReadAloudDisclosurePreferences.playbackBlockReason(false, app.ebook.tts.ReadAloudVoiceKind.CLONED),
+        )
+        assertEquals(null, ReadAloudDisclosurePreferences.playbackBlockReason(false, app.ebook.tts.ReadAloudVoiceKind.SYSTEM))
+        assertEquals(null, ReadAloudDisclosurePreferences.playbackBlockReason(true, app.ebook.tts.ReadAloudVoiceKind.CLONED))
+    }
 }

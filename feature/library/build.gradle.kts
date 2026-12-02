@@ -27,6 +27,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(project(":core:formats"))
     implementation(project(":ui:theme"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)

@@ -27,8 +27,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.ebook.core.formats.AcceptedFileTypes
+import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.LoadedReading
+import app.ebook.core.model.Book
 import app.ebook.feature.library.LibraryScreen
+import app.ebook.feature.player.ReadAloudHost
+import app.ebook.feature.player.ReadAloudTextRequests
+import app.ebook.feature.reader.ReaderChrome
+import app.ebook.tts.BundledVoiceState
+import app.ebook.tts.ReadAloudVoiceKind
+import app.ebook.tts.bundledVoicePreferences
+import app.ebook.ui.theme.PageTheme
 import app.ebook.importing.DeviceBookImporter
 import app.ebook.importing.ImportDocumentsContract
 import app.ebook.importing.ImportScheduler
@@ -44,7 +54,6 @@ import app.ebook.settings.DisplayScreen
 import app.ebook.settings.SettingsScreen
 import app.ebook.settings.ThemeScreen
 import app.ebook.ui.theme.EbookTheme
-import app.ebook.ui.theme.HighlightSettings
 import app.ebook.ui.theme.LibraryArtHeader
 import app.ebook.ui.theme.MotionPolicy
 import app.ebook.ui.theme.ThemeFlags
@@ -70,16 +79,18 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             val context = LocalContext.current
             val importer = remember { DeviceBookImporter(context) }
-            var books by remember { mutableStateOf(importer.books()) }
+            var books by remember { mutableStateOf<List<Book>?>(null) }
             var importMessage by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(Unit) {
+                books = withContext(Dispatchers.IO) { importer.books() }
                 ImportScheduler.status.collect {
                     importMessage = it
-                    books = importer.books()
+                    books = withContext(Dispatchers.IO) { importer.books() }
                 }
             }
             var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
-            val openBook = books.firstOrNull { it.id == openBookId }
+            val shelf = books.orEmpty()
+            val openBook = shelf.firstOrNull { it.id == openBookId }
             var reading by remember(openBookId) { mutableStateOf<LoadedReading?>(null) }
             LaunchedEffect(openBook?.readingCopyPath) {
                 reading = withContext(Dispatchers.IO) { openBook?.let { importer.load(it) } }
@@ -89,8 +100,64 @@ class MainActivity : ComponentActivity() {
                 ImportScheduler.enqueue(context, uris)
             }
             val themeId = settings.resolvedArtThemeId()
-            var highlight by remember { mutableStateOf(HighlightSettings()) }
+            val highlight = settings.highlight()
             var stack by rememberSaveable { mutableStateOf(listOf(Routes.LIBRARY)) }
+            var chapterTitle by remember { mutableStateOf<String?>(null) }
+            var chapterPlain by remember { mutableStateOf("") }
+            val chapterPlan = remember(chapterPlain) { ReadAloudTextRequests.plan(chapterPlain) }
+            var resumed by remember { mutableStateOf(true) }
+            var transport by remember { mutableStateOf(ReadAloudHost.connected()) }
+            val idleHighlight = remember { kotlinx.coroutines.flow.MutableStateFlow<app.ebook.tts.WordHighlight?>(null) }
+            val idlePlaying = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
+            val spoken by (transport?.highlight ?: idleHighlight).collectAsState()
+            val speaking by (transport?.isPlaying ?: idlePlaying).collectAsState()
+            val wordRange = spoken?.let { ReadAloudTextRequests.plainWord(chapterPlan, it.sentenceIndex, it.word) }
+            val sentenceRange = spoken?.let { chapterPlan.utterances.getOrNull(it.sentenceIndex)?.sourceRange }
+            val accepted = AcceptedFileTypes.catalog(
+                djvuLoaded = KindleCodecs.djvuPages != null,
+                huffLoaded = KindleCodecs.huff != null,
+            )
+            fun deleteBook(book: Book) {
+                scope.launch {
+                    if (openBookId == book.id) {
+                        ReadAloudHost.stop()
+                        openBookId = null
+                        if (stack.last() != Routes.LIBRARY) stack = listOf(Routes.LIBRARY)
+                    }
+                    withContext(Dispatchers.IO) { importer.removeBook(book) }
+                    books = withContext(Dispatchers.IO) { importer.books() }
+                }
+            }
+            val bundled by context.bundledVoicePreferences().state.collectAsState(initial = BundledVoiceState())
+            fun readAloud(text: String, title: String?, fromSource: Int?) {
+                val plan = ReadAloudTextRequests.plan(text)
+                if (plan.utterances.isEmpty()) return
+                val voice = if (bundled.useBundled) ReadAloudVoiceKind.CLONED else ReadAloudVoiceKind.SYSTEM
+                scope.launch {
+                    val controls = ReadAloudHost.connect(context)
+                    val located = fromSource?.let { ReadAloudTextRequests.locate(plan, it) }
+                    val same = openBookId != null &&
+                        controls.session()?.bookId == openBookId &&
+                        controls.session()?.chapterTitle == title &&
+                        controls.sentenceCount() == plan.utterances.size
+                    if (same && located != null) {
+                        controls.seekToWord(located.first, located.second)
+                        if (!controls.isPlaying.value) controls.play()
+                    } else {
+                        val started = ReadAloudHost.playBook(
+                            context = context,
+                            title = reading?.title ?: openBook?.title ?: "Book",
+                            requests = plan.utterances.map { it.request },
+                            voiceKind = voice,
+                            chapterTitle = title,
+                            bookId = openBookId,
+                            ranges = plan.utterances.map { it.sourceRange },
+                        )
+                        if (located != null) started.seekToWord(located.first, located.second)
+                    }
+                    transport = ReadAloudHost.connected()
+                }
+            }
             fun go(r: String) { stack = stack + r }
             fun back() { if (stack.size > 1) stack = stack.dropLast(1) }
             BackHandler(enabled = stack.size > 1) { back() }
@@ -101,7 +168,9 @@ class MainActivity : ComponentActivity() {
             }
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                 motionScale = MotionPolicy.animatorDurationScale(contentResolver)
+                resumed = true
             }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
             Crossfade(
                 targetState = themeId to dark,
                 animationSpec = tween(MotionPolicy.transitionDurationMs(motionScale)),
@@ -115,13 +184,15 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                         when (stack.last()) {
                             Routes.LIBRARY -> LibraryScreen(
-                                books,
+                                shelf,
                                 onImport = { importLauncher.launch(true) },
                                 onOpenBook = { book ->
                                     openBookId = book.id
                                     go(Routes.READER)
                                 },
                                 onOpenSettings = { go(Routes.SETTINGS) },
+                                onDeleteBook = ::deleteBook,
+                                accepted = accepted,
                                 statusMessage = importMessage,
                                 artHeader = {
                                     LibraryArtHeader(
@@ -133,16 +204,40 @@ class MainActivity : ComponentActivity() {
                                 },
                             )
                             Routes.READER -> ReaderScreen(
-                                openBook,
-                                onListen = { go(Routes.PLAYER) },
+                                book = openBook,
+                                onListen = { title, plain ->
+                                    chapterTitle = title
+                                    chapterPlain = plain
+                                    readAloud(plain, title, null)
+                                    go(Routes.PLAYER)
+                                },
+                                onWord = { title, plain, offset ->
+                                    chapterTitle = title
+                                    chapterPlain = plain
+                                    readAloud(plain, title, offset)
+                                },
                                 onBack = ::back,
                                 reading = reading,
+                                chrome = ReaderChrome(
+                                    wordStart = wordRange?.start,
+                                    sentence = sentenceRange,
+                                    highlight = highlight,
+                                    pageTheme = if (dark) PageTheme.DARK else PageTheme.LIGHT,
+                                    backgroundStrength = settings.readerBackgroundStrength,
+                                    animatedArt = settings.animatedLibraryHeader,
+                                    motionScale = motionScale,
+                                    themeSlug = fadeThemeId,
+                                    speaking = speaking,
+                                    resumed = resumed,
+                                ),
+                                onDelete = openBook?.let { book -> { deleteBook(book) } },
                             )
                             Routes.PLAYER -> PlayerScreen(
-                                null,
                                 onBack = ::back,
-                                bookText = reading?.speakableText,
+                                bookText = chapterPlain.ifBlank { reading?.speakableText },
                                 bookTitle = reading?.title ?: openBook?.title,
+                                chapterTitle = chapterTitle,
+                                bookId = openBookId,
                             )
                             Routes.SETTINGS -> SettingsScreen(
                                 onDisplay = { go(Routes.DISPLAY) },
@@ -152,10 +247,14 @@ class MainActivity : ComponentActivity() {
                             )
                             Routes.DISPLAY -> DisplayScreen(
                                 highlight,
-                                onHighlightChange = { highlight = it },
+                                onHighlightChange = { next -> scope.launch { themePrefs.setHighlight(next) } },
                                 animatedLibraryHeader = settings.animatedLibraryHeader,
                                 onAnimatedLibraryHeaderChange = { enabled ->
                                     scope.launch { themePrefs.setAnimatedLibraryHeader(enabled) }
+                                },
+                                readerBackgroundStrength = settings.readerBackgroundStrength,
+                                onReaderBackgroundStrength = { value ->
+                                    scope.launch { themePrefs.setReaderBackgroundStrength(value) }
                                 },
                                 onTheme = { go(Routes.THEME) },
                                 onBack = ::back,

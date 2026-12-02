@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.tts.playback
 
+import app.ebook.core.model.TextRange
 import app.ebook.tts.PlayheadSnapshot
 import app.ebook.tts.PlayheadSource
 import app.ebook.tts.PollingWordHighlightClock
@@ -11,6 +12,7 @@ import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.SpeechEngine
 import app.ebook.tts.WordHighlight
 import app.ebook.tts.WordHighlightClock
+import app.ebook.tts.WordTimingEstimator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +31,7 @@ data class ReadAloudSession(
     val chapterTitle: String? = null,
     val voiceKind: ReadAloudVoiceKind,
     val sentences: List<QueuedSentence>,
+    val bookId: String? = null,
 )
 
 enum class ReadAloudPauseReason {
@@ -64,7 +67,16 @@ class ReadAloudPlaybackController(
     private val playbackDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) : PlayheadSource, WordHighlightClock, AutoCloseable {
 
-    private val queue = LookaheadSynthesisQueue(engine, lookahead, prefetchEnabled)
+    private var speedFactor = PlaybackRate.TRACK
+    private val _playbackSpeed = MutableStateFlow(PlaybackRate.TRACK)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    private val queue = LookaheadSynthesisQueue(
+        engine,
+        lookahead,
+        prefetchEnabled,
+        playbackSpeed = { speedFactor },
+    )
 
     private val _isPlaying = MutableStateFlow(false)
     private val _currentSentenceIndex = MutableStateFlow(0)
@@ -75,6 +87,8 @@ class ReadAloudPlaybackController(
     private val prepared = ConcurrentHashMap<Int, SynthesizedSentence>()
     private val sentenceFinished = ConcurrentHashMap.newKeySet<Int>()
     private var pendingSeekFrame: Long? = null
+    private var pendingWord: PendingWordSeek? = null
+    private var pinned: PlayheadSnapshot? = null
 
     // After the StateFlows and [prepared]: the clock samples immediately and calls [snapshot].
     private val clock = PollingWordHighlightClock(this, scope)
@@ -121,6 +135,8 @@ class ReadAloudPlaybackController(
         prepared.clear()
         sentenceFinished.clear()
         pendingSeekFrame = null
+        pendingWord = null
+        sink.pause()
         sink.flush()
         this.session = session
         playWhenReady = false
@@ -148,6 +164,12 @@ class ReadAloudPlaybackController(
         playWhenReady = true
         pausedForTransientFocus = false
         pauseReason = null
+        if (!engine.producesPcm) {
+            _isPlaying.value = true
+            if (collectJob?.isActive != true) startCollectionFrom(_currentSentenceIndex.value)
+            clock.refresh(force = true)
+            return true
+        }
         val preparedCurrent = prepared[_currentSentenceIndex.value]
         if (preparedCurrent != null) {
             startCurrent(preparedCurrent)
@@ -197,38 +219,112 @@ class ReadAloudPlaybackController(
         }
         _isEnded.value = false
         pendingSeekFrame = null
+        if (pendingWord?.sentenceIndex != index.coerceAtLeast(min)) pendingWord = null
         val clamped = index.coerceAtLeast(min)
         if (!fromPlayheadEnd && clamped == _currentSentenceIndex.value && prepared[clamped] != null) {
             return
         }
         _currentSentenceIndex.value = clamped
-        val keepFrom = clamped + lookahead + 1
-        queue.cancelFrom(keepFrom)
-        prepared.keys.filter { it >= keepFrom }.forEach { prepared.remove(it) }
         val item = prepared[clamped]
         val stillArriving = item != null &&
             !sentenceFinished.contains(clamped) &&
             collectJob?.isActive == true
         if (item != null && (sentenceFinished.contains(clamped) || stillArriving)) {
+            // Drop sentences the old producer would still synthesise before [clamped].
+            queue.cancelFrom(clamped + lookahead + 1)
+            prepared.keys.filter { it < clamped }.forEach { prepared.remove(it) }
             if (playWhenReady) startCurrent(item) else {
                 sink.pause()
                 loadIntoSink(item, startFrame = 0L)
-                clock.refresh()
+                clock.refresh(force = true)
             }
         } else {
-            if (item != null) prepared.remove(clamped)
+            // A finished sentence whose audio was discarded (skip back) has to be
+            // synthesised again. Leaving it in sentenceFinished makes the collector
+            // skip it and the sink stay empty.
+            sentenceFinished.remove(clamped)
+            prepared.remove(clamped)
+            prepared.keys.filter { it < clamped }.forEach { prepared.remove(it) }
             sink.pause()
             sink.flush()
             _isPlaying.value = false
-            startCollectionFrom(clamped)
-            clock.refresh()
+            // Abort the in-flight producer. cancelFrom(target + lookahead) still
+            // synthesises every sentence before the target, and the next collector
+            // waits on that job. A natural end must not cancel the speak() that
+            // just finished, or awaitClose stops the next utterance.
+            if (fromPlayheadEnd) {
+                scope.launch { startCollectionFrom(clamped, abortInFlight = false) }
+            } else {
+                startCollectionFrom(clamped, abortInFlight = true)
+            }
+            clock.refresh(force = true)
         }
+    }
+
+    /**
+     * Move playback to the word at [charOffset] in sentence [sentenceIndex]
+     * (offset into that sentence's [SpeechRequest.text]). Whitespace snaps to the
+     * next word. The highlight updates immediately, including while paused.
+     */
+    fun seekToWord(sentenceIndex: Int, charOffset: Int) {
+        val sentences = session?.sentences ?: return
+        val target = sentences.firstOrNull { it.index == sentenceIndex } ?: return
+        val offset = WordTimingEstimator.wordStartAt(target.request.text, charOffset)
+        pendingSeekFrame = null
+        pendingWord = PendingWordSeek(sentenceIndex, offset)
+        pinWord(target, offset)
+        clock.refresh(force = true)
+        if (sentenceIndex == _currentSentenceIndex.value) {
+            val item = prepared[sentenceIndex]
+            val word = item?.timing?.wordAtOrAfter(offset)
+            if (item != null && word != null && word.startFrame <= item.pcm.size.toLong()) {
+                pendingWord = null
+                seekToFrame(word.startFrame)
+                return
+            }
+            return
+        }
+        skipToSentence(sentenceIndex)
+    }
+
+    /**
+     * Resynthesize at [speed]. AudioTrack stays at [PlaybackRate.TRACK].
+     * The current sentence buffer is dropped so two rates are never mixed.
+     * Playback restarts at the current word when one is known.
+     */
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = PlaybackRate.clamp(speed)
+        if (clamped == speedFactor && _playbackSpeed.value == clamped) return
+        val word = currentWordOffset()
+        val index = _currentSentenceIndex.value
+        speedFactor = clamped
+        _playbackSpeed.value = clamped
+        if (session == null) return
+        pendingSeekFrame = null
+        pendingWord = word?.let { PendingWordSeek(index, it) }
+        prepared.clear()
+        sentenceFinished.clear()
+        sink.pause()
+        sink.flush()
+        _isPlaying.value = false
+        if (engine.producesPcm || playWhenReady) {
+            startCollectionFrom(index, abortInFlight = true)
+        }
+        session?.sentences?.firstOrNull { it.index == index }?.let { pinWord(it, word ?: 0) }
+        clock.refresh(force = true)
     }
 
     fun seekToFrame(frame: Long) {
         val item = prepared[_currentSentenceIndex.value] ?: return
         val known = item.pcm.size.toLong()
         if (frame > known) {
+            if (sentenceFinished.contains(item.sentence.index)) {
+                pendingSeekFrame = null
+                val end = known.coerceAtLeast(0L)
+                loadIntoSink(item, startFrame = end)
+                clock.refresh(force = true)
+                return
+            }
             // The clause that contains this frame has not been generated yet.
             pendingSeekFrame = frame
             return
@@ -240,7 +336,7 @@ class ReadAloudPlaybackController(
             sink.play()
             _isPlaying.value = true
         }
-        clock.refresh()
+        clock.refresh(force = true)
     }
 
     /** Permanent or transient loss, including LOSS_TRANSIENT_CAN_DUCK — we pause, never duck. */
@@ -293,7 +389,9 @@ class ReadAloudPlaybackController(
     }
 
     override fun snapshot(): PlayheadSnapshot? {
-        val item = prepared[_currentSentenceIndex.value] ?: return null
+        val item = prepared[_currentSentenceIndex.value]
+        if (item == null) return pinned
+        pinned = null
         return PlayheadSnapshot(
             isPlaying = _isPlaying.value,
             atFrame = sink.playheadFrame.coerceAtMost(item.pcm.size.toLong()),
@@ -310,6 +408,7 @@ class ReadAloudPlaybackController(
         clock.close()
         sink.close()
         prepared.clear()
+        pinned = null
         session = null
     }
 
@@ -346,6 +445,62 @@ class ReadAloudPlaybackController(
         if (pending != null && pending <= item.pcm.size.toLong()) {
             seekToFrame(pending)
         }
+        val wordSeek = pendingWord
+        if (wordSeek != null && wordSeek.sentenceIndex == index) {
+            val word = item.timing.wordAtOrAfter(wordSeek.charOffset)
+            if (word != null && word.startFrame <= item.pcm.size.toLong()) {
+                pendingWord = null
+                seekToFrame(word.startFrame)
+            }
+        }
+    }
+
+    private fun acceptSpoken(event: SynthesisQueueEvent.Spoken) {
+        if (event.index != _currentSentenceIndex.value) return
+        val sentence = session?.sentences?.firstOrNull { it.index == event.index } ?: return
+        if (event.finished) {
+            if (playWhenReady) skipToSentence(event.index + 1, fromPlayheadEnd = true)
+            return
+        }
+        val word = event.word
+        if (word != null) pinWord(sentence, word.start)
+        _isPlaying.value = playWhenReady
+        clock.refresh(force = true)
+    }
+
+    private fun currentWordOffset(): Int? {
+        val snap = snapshot() ?: return pendingWord?.takeIf { it.sentenceIndex == _currentSentenceIndex.value }?.charOffset
+        val word = snap.timing.wordAtFrame(snap.atFrame) ?: return null
+        return word.range.start
+    }
+
+    private fun pinWord(sentence: QueuedSentence, charOffset: Int) {
+        val offset = WordTimingEstimator.wordStartAt(sentence.request.text, charOffset)
+        val range = WordTimingEstimator.words(sentence.request.text).firstOrNull { offset in it }
+            ?: TextRange(offset, (offset + 1).coerceAtMost(sentence.request.text.length))
+        val timing = WordTimingEstimator.TimingMap(
+            utteranceId = sentence.request.utteranceId,
+            text = sentence.request.text,
+            sampleRateHz = 1,
+            totalFrames = 1,
+            words = listOf(
+                WordTimingEstimator.TimedWord(
+                    range = range,
+                    startFrame = 0,
+                    endFrame = 1,
+                    phonemeCount = 1,
+                ),
+            ),
+        )
+        pinned = PlayheadSnapshot(
+            isPlaying = true,
+            atFrame = 0,
+            sentenceIndex = sentence.index,
+            utteranceId = sentence.request.utteranceId,
+            sampleRateHz = 1,
+            sentence = sentence.sourceRange,
+            timing = timing,
+        )
     }
 
     private fun startCurrent(item: SynthesizedSentence) {
@@ -362,17 +517,29 @@ class ReadAloudPlaybackController(
         sink.load(remaining, startFrame = start.toLong())
     }
 
-    private fun startCollectionFrom(startIndex: Int) {
+    private fun startCollectionFrom(startIndex: Int, abortInFlight: Boolean = false) {
         val sentences = session?.sentences ?: return
         // A cancelled prefetch can leave a partial buffer that is not finished.
         // Keeping that key would skip the sentence forever and stall at its end.
         val pending = sentences.filter { it.index >= startIndex && !sentenceFinished.contains(it.index) }
         for (sentence in pending) prepared.remove(sentence.index)
-        queue.cancelFrom(startIndex)
         val previous = collectJob
+        if (abortInFlight) {
+            queue.cancelFrom(Int.MIN_VALUE)
+            previous?.cancel()
+        } else {
+            queue.cancelFrom(startIndex)
+        }
         collectJob = scope.launch {
             previous?.join()
-            val toEnqueue = if (prefetchEnabled()) pending else pending.take(1)
+            if (!engine.producesPcm && !playWhenReady) return@launch
+            // System TTS plays inside speak() (QUEUE_FLUSH). A second speak() cuts off
+            // the utterance, so this path never prefetches the next sentence.
+            val toEnqueue = when {
+                !engine.producesPcm -> pending.take(1)
+                prefetchEnabled() -> pending
+                else -> pending.take(1)
+            }
             if (toEnqueue.isEmpty()) return@launch
             try {
                 queue.enqueue(toEnqueue).collect { event ->
@@ -380,6 +547,7 @@ class ReadAloudPlaybackController(
                         when (event) {
                             is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
                             is SynthesisQueueEvent.Ready -> acceptSentenceAudio(event.item, complete = true)
+                            is SynthesisQueueEvent.Spoken -> acceptSpoken(event)
                             is SynthesisQueueEvent.Failed -> {
                                 sentenceFinished.add(event.index)
                                 if (event.index == _currentSentenceIndex.value && playWhenReady) {
@@ -401,3 +569,5 @@ class ReadAloudPlaybackController(
         collectJob = null
     }
 }
+
+private data class PendingWordSeek(val sentenceIndex: Int, val charOffset: Int)

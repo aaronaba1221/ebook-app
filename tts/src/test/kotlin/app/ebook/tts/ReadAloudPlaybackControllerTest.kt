@@ -447,6 +447,79 @@ class ReadAloudPlaybackControllerTest {
             assertEquals("AI voice · Ch", player.mediaLabels.subtitle)
         }
     }
+
+    @Test fun speedResynthesizesAndDoesNotStretchTheSink() = runTest {
+        val seen = mutableListOf<Float>()
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                seen += request.speed
+                emit(SpeechEvent.Started(request.utteranceId))
+                emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(0), 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val sink = FakeSink()
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session())
+            runCurrent()
+            player.play()
+            runCurrent()
+            assertEquals(listOf(1f), seen.distinct())
+            player.setPlaybackSpeed(1.5f)
+            runCurrent()
+            assertEquals(1.5f, player.playbackSpeed.value)
+            assertTrue(seen.contains(1.5f))
+            assertEquals(1f, app.ebook.tts.playback.PlaybackRate.TRACK)
+        }
+    }
+
+    @Test fun seekToWordSnapsWhitespaceAndHighlightsWhilePaused() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session())
+            runCurrent()
+            player.pause()
+            player.seekToWord(0, 1)
+            runCurrent()
+            assertEquals(0, player.current.value?.sentenceIndex)
+            assertEquals(0, player.current.value?.word?.start)
+        }
+    }
+
+    @Test fun selfPlayingEngineDoesNotWritePcmOrOverlapUtterances() = runTest {
+        var inSpeak = 0
+        var maxInSpeak = 0
+        val engine = object : SpeechEngine {
+            override val id = "system"
+            override val displayName = "Device voice"
+            override val isSyntheticVoice = false
+            override val producesPcm = false
+            override suspend fun isAvailable() = true
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                inSpeak++
+                maxInSpeak = maxOf(maxInSpeak, inSpeak)
+                try {
+                    emit(SpeechEvent.Started(request.utteranceId))
+                    emit(SpeechEvent.WordRange(request.utteranceId, TextRange(0, 3)))
+                    emit(SpeechEvent.Done(request.utteranceId))
+                } finally {
+                    inSpeak--
+                }
+            }
+            override fun close() = Unit
+        }
+        val sink = FakeSink()
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session())
+            runCurrent()
+            assertEquals(0, sink.loaded.size)
+            assertTrue(player.play())
+            runCurrent()
+            assertEquals(1, maxInSpeak)
+            assertEquals(0, sink.loaded.size)
+            assertTrue(player.current.value?.word != null || player.currentSentenceIndex.value >= 0)
+        }
+    }
 }
 
 /** Queues playback applies until [open] is set, so a skip can land before a clause. */

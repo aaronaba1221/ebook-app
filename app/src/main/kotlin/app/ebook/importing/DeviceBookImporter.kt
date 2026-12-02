@@ -53,6 +53,16 @@ class DeviceBookImporter(private val context: Context) {
 
     fun load(book: Book): LoadedReading? = library.load(book)
 
+    /** Removes the app's copy and releases a persisted content URI. Does not delete the user's file. */
+    fun removeBook(book: Book) {
+        library.remove(book)
+        if (!SafImportPolicy.releaseStoredGrant(book.sourceUri)) return
+        val uri = android.net.Uri.parse(book.sourceUri)
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     suspend fun importAll(uris: List<Uri>): String? = withContext(Dispatchers.IO) {
         installCodecs()
         val messages = mutableListOf<String>()

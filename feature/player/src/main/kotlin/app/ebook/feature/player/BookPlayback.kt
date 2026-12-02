@@ -15,12 +15,21 @@ import app.ebook.tts.playback.ReadAloudSession
  * System TTS still plays itself; this does not change the phone's default engine.
  */
 object BookPlayback {
-    fun session(title: String, voiceKind: ReadAloudVoiceKind, requests: List<SpeechRequest>): ReadAloudSession =
+    fun session(
+        title: String,
+        voiceKind: ReadAloudVoiceKind,
+        requests: List<SpeechRequest>,
+        chapterTitle: String? = null,
+        bookId: String? = null,
+        ranges: List<TextRange>? = null,
+    ): ReadAloudSession =
         ReadAloudSession(
             bookTitle = title.ifBlank { "Book" },
+            chapterTitle = chapterTitle,
             voiceKind = voiceKind,
+            bookId = bookId,
             sentences = requests.mapIndexed { index, request ->
-                QueuedSentence(index, request, TextRange(0, request.text.length))
+                QueuedSentence(index, request, ranges?.getOrNull(index) ?: TextRange(0, request.text.length))
             },
         )
 

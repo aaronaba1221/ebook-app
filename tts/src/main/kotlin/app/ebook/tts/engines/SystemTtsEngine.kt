@@ -47,12 +47,17 @@ class SystemTtsEngine(private val context: Context) : SpeechEngine {
             close()
             return@callbackFlow
         }
+        var finished = false
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String) { trySend(SpeechEvent.Started(utteranceId)) }
             override fun onRangeStart(utteranceId: String, start: Int, end: Int, frame: Int) {
                 if (end >= start) trySend(SpeechEvent.WordRange(utteranceId, TextRange(start, end)))
             }
-            override fun onDone(utteranceId: String) { trySend(SpeechEvent.Done(utteranceId)); close() }
+            override fun onDone(utteranceId: String) {
+                finished = true
+                trySend(SpeechEvent.Done(utteranceId))
+                close()
+            }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String) { trySend(SpeechEvent.Failed(utteranceId, "TTS error")); close() }
             override fun onError(utteranceId: String, errorCode: Int) {
@@ -67,7 +72,10 @@ class SystemTtsEngine(private val context: Context) : SpeechEngine {
             trySend(SpeechEvent.Failed(request.utteranceId, "speak() returned $rc"))
             close()
         }
-        awaitClose { t.stop() }
+        // onDone already ended this utterance. Stopping here would cut off the next
+        // sentence if the player started it from the Done callback. Stop only when
+        // the collector is cancelled mid-utterance.
+        awaitClose { if (!finished) t.stop() }
     }
 
     override fun close() {

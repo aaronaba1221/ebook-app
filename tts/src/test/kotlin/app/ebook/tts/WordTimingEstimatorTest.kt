@@ -56,6 +56,8 @@ class WordTimingEstimatorTest {
         assertNull(map.wordAtFrame(-1))
         assertEquals(map.words[0], map.wordAtOffset(0))
         assertEquals(map.words[1], map.wordAtOffset(4))
+        assertEquals(null, map.wordAtOffset(3))
+        assertEquals(map.words[1].range.start, WordTimingEstimator.wordStartAt(map.text, 3))
     }
 
     @Test fun negativeFramesRejected() {

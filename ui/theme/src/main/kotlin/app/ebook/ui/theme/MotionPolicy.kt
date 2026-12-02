@@ -48,4 +48,22 @@ object MotionPolicy {
         libraryIsPopulated && fontScale < 1.5f
 
     fun showOnboardingArt(fontScale: Float): Boolean = fontScale < 1.5f
+
+    /** Word highlight moves in at most 80 ms, or jumps when animations are off. */
+    const val HIGHLIGHT_MOVE_MS = 80
+
+    fun highlightMoveMs(animatorDurationScale: Float): Int =
+        if (isReduceMotion(animatorDurationScale)) 0 else HIGHLIGHT_MOVE_MS
+
+    /**
+     * Reader loop uses the same switch and motion rules as the library loop,
+     * and also stays still while scrolling, turning pages, or speaking.
+     */
+    fun shouldPlayReaderLoop(
+        animatedOptIn: Boolean,
+        animatorDurationScale: Float,
+        isIdle: Boolean,
+        speaking: Boolean,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Boolean = shouldPlayLibraryLoop(animatedOptIn, animatorDurationScale, sdkInt, isIdle) && !speaking
 }
