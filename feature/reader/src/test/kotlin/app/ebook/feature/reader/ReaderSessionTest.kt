@@ -8,7 +8,7 @@ import app.ebook.core.model.Locator
 import app.ebook.core.model.LocatorMigration
 import app.ebook.core.model.NarrationSource
 import app.ebook.core.model.PageTurn
-import app.ebook.core.model.SentenceStep
+import app.ebook.core.model.SeekTo
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -61,9 +61,9 @@ class ReaderSessionTest {
         seeking.setContinueWhenTurning(true)
         seeking.turn(PageTurn.SWIPE, nextPage(), text)
         assertEquals(0, seekEngine.pauses)
-        assertEquals(1, seekEngine.seeks.size)
+        assertEquals(listOf(SeekTo(0, 0)), seekEngine.seeks)
         assertEquals(ReaderSession.Play.PLAYING, seeking.state.value.play)
-        assertEquals("spine/1.xhtml", seekEngine.seeks.single().locator.href)
+        assertEquals("spine/1.xhtml", seeking.state.value.locator.href)
         assertEquals(1, seekEngine.starts.size)
 
         val (idle, idleEngine) = session()
@@ -87,9 +87,9 @@ class ReaderSessionTest {
         assertTrue(engine.seeks.isEmpty())
         session.onTextReady("abcdef", "Three")
         assertFalse(session.state.value.pendingSeek)
-        assertEquals(1, engine.seeks.size)
+        assertEquals(listOf(SeekTo(sentenceIndex = 0, spokenOffset = 3)), engine.seeks)
         assertEquals(1, engine.starts.size)
-        assertEquals(3, engine.seeks.single().locator.charOffset())
+        assertEquals(3, session.state.value.locator.charOffset())
     }
 
     @Test fun thePlayBarSkipsASentenceAndDoesNotStartSpeech() {
@@ -97,14 +97,14 @@ class ReaderSessionTest {
         session.restore(Locator.reflowStart().withResume(0, 0, text))
         session.skipSentence(forward = true, sentences = sentences, text = text)
         assertTrue(engine.starts.isEmpty())
-        assertTrue(engine.skips.isEmpty())
+        assertTrue(engine.seeks.isEmpty())
         assertEquals(1, session.state.value.locator.sentenceIndex())
         assertEquals(14, session.state.value.locator.charOffset())
 
         session.play(NarrationSource.PLAY_BUTTON, text, null)
         session.skipSentence(forward = true, sentences = sentences, text = text)
         session.skipSentence(forward = false, sentences = sentences, text = text)
-        assertEquals(listOf(SentenceStep.FORWARD, SentenceStep.BACK), engine.skips)
+        assertEquals(listOf(SeekTo(2), SeekTo(1)), engine.seeks)
         assertEquals(1, engine.starts.size)
         assertEquals(1, session.state.value.locator.sentenceIndex())
         assertEquals("spine/0.xhtml", session.state.value.locator.href)

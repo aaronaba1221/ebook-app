@@ -52,7 +52,6 @@ import app.ebook.core.model.placeMediaType
 import app.ebook.core.model.NarrationRuns
 import app.ebook.core.model.NarrationSource
 import app.ebook.core.model.PageTurn
-import app.ebook.core.model.SentenceStep
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.ListenStart
 import app.ebook.feature.player.ReadAloudHost
@@ -530,15 +529,16 @@ class MainActivity : FragmentActivity() {
                 transport?.pause()
                 playbackChapter = -1
             }
-            bridge.onSeek = { request ->
-                playbackChapter = request.locator.chapterIndex()
-                if (pageModeNow) speakPdf(request.locator.pageIndex(), null)
-                else readAloud(request.text, request.title, request.locator.charOffset().takeIf { it > 0 }, null)
-            }
-            bridge.onSkip = { step ->
-                when (step) {
-                    SentenceStep.BACK -> transport?.previous()
-                    SentenceStep.FORWARD -> transport?.next()
+            bridge.onSeekTo = { target ->
+                val placeNow = session.state.value.locator
+                playbackChapter = placeNow.chapterIndex()
+                val controls = transport
+                if (pageModeNow) {
+                    speakPdf(placeNow.pageIndex(), null)
+                } else if (controls != null && controls.session()?.bookId == openBookId) {
+                    controls.seekTo(target)
+                } else {
+                    readAloud(reportedPlain, reportedTitle, target.spokenOffset.takeIf { it > 0 }, null)
                 }
             }
             Crossfade(
@@ -683,6 +683,12 @@ class MainActivity : FragmentActivity() {
                                     playbackNotice = message
                                     if (restricted) session.setReadiumNavigator(false)
                                 },
+                                highlightOffset = chapterPlan.utterances.getOrNull(sentenceIndex)?.let { utterance ->
+                                    val word = (transport?.highlight ?: idleHighlight).value?.word
+                                    if (word == null) place.locator.charOffset()
+                                    else ReadAloudTextRequests.plainWord(chapterPlan, sentenceIndex, word)?.start
+                                        ?: utterance.sourceRange.start
+                                } ?: place.locator.charOffset(),
                                 marks = marks,
                                 notice = playbackNotice ?: missingCopy,
                                 playback = app.ebook.feature.reader.ReaderPlaybackBarState(

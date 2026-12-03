@@ -37,7 +37,7 @@ The navigator no longer embeds a NanoHTTPD server. `WebViewServer` serves resour
 - Paginated layout (`scroll = false`, one column, spreads never). The reader’s Scroll switch submits `EpubPreferences(scroll = true)`.
 - Page colours come from `ReaderPalettes` (light, sepia, dark), with `publisherStyles = false` so those colours apply.
 - Narration text is the publication **content iterator**: each `Content.TextElement` segment is concatenated in order. A segment’s start offset is its index in that string, so a highlight offset is a display offset. JVM test `DisplayAndGestureTest` locks the concatenation.
-- A `ManualClock` (not the wall clock, and not AudioTrack) advances a sentence tint (`Decoration.Style.Highlight`) and a current-line band (a second highlight group, `isActive = true`). Readium has no separate band style; the band is a tinted line range.
+- The sentence tint and line band now follow the audio playhead (`AudioTrack.getTimestamp` frames, mapped through each sentence's sample range). They are not a wall-clock fraction of the chapter. Word placement inside a sentence is still the character-weighted estimate. `SpokenDisplayMap` sends spoken expansions ("forty-two", "Doctor") back to the displayed token ("42", "Dr."). Pause holds the mark, and every skip or seek is one `SeekTo`.
 - `EpubNavigatorFragment` is added with `EpubNavigatorFactory.createFragmentFactory` inside a `FragmentContainerView`. `MainActivity` extends `FragmentActivity` for that host.
 - Edge quarters call `goBackward` / `goForward`. The centre toggles chrome. Volume keys are not intercepted (`ReaderGestures.VOLUME_KEYS_TURN_PAGES` is false).
 

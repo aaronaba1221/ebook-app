@@ -26,8 +26,6 @@ import app.ebook.core.model.Locator
 import app.ebook.ui.theme.PageTheme
 import app.ebook.ui.theme.ReaderPalettes
 import java.io.File
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -52,6 +50,7 @@ fun ReadiumEpub(
     onTurned: (Locator, String) -> Unit,
     onToggleChrome: () -> Unit,
     onFailure: (String, Boolean) -> Unit,
+    highlightOffset: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -156,30 +155,22 @@ fun ReadiumEpub(
         }
     }
 
-    LaunchedEffect(fragment, spans, theme) {
+    LaunchedEffect(fragment, spans, theme, highlightOffset) {
         val nav = fragment ?: return@LaunchedEffect
         if (spans.isEmpty()) return@LaunchedEffect
         val text = ReadiumNarration.text(spans)
-        val clock = ManualClock()
-        val started = clock.nowMs()
-        val duration = (text.length * 40L).coerceAtLeast(2_000L)
         val colors = ReaderPalettes.of(theme)
-        while (isActive) {
-            val offset = HighlightClock.offset(clock, started, duration, text.length)
-            val plan = DecorationPlanner.plan(text, offset, DisplayText.sentences(text), lineBand = true)
-            val sentence = plan.filter { it.kind == DecorationKind.SENTENCE }
-            val line = plan.filter { it.kind == DecorationKind.LINE }
-            nav.applyDecorations(
-                decorations(spans, sentence, withAlpha(colors.readerHighlight, 0.28f)),
-                SENTENCE_GROUP,
-            )
-            nav.applyDecorations(
-                decorations(spans, line, withAlpha(colors.readerHighlight, 0.45f)),
-                LINE_GROUP,
-            )
-            clock.advance(200)
-            delay(200)
-        }
+        val plan = DecorationPlanner.plan(text, highlightOffset, DisplayText.sentences(text), lineBand = true)
+        val sentence = plan.filter { it.kind == DecorationKind.SENTENCE }
+        val line = plan.filter { it.kind == DecorationKind.LINE }
+        nav.applyDecorations(
+            decorations(spans, sentence, withAlpha(colors.readerHighlight, 0.28f)),
+            SENTENCE_GROUP,
+        )
+        nav.applyDecorations(
+            decorations(spans, line, withAlpha(colors.readerHighlight, 0.45f)),
+            LINE_GROUP,
+        )
     }
 
     DisposableEffect(current) {

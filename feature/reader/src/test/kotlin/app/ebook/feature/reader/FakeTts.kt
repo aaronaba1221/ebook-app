@@ -2,28 +2,28 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.feature.reader
 
-import app.ebook.core.model.SentenceStep
+import app.ebook.core.model.SeekTo
 
-/** Records narration calls. It never speaks. */
+/** Records narration calls. It never speaks. Every move is one [SeekTo]. */
 class FakeTts : TtsEngine {
     val starts = mutableListOf<SpeechRequest>()
-    val seeks = mutableListOf<SpeechRequest>()
-    val skips = mutableListOf<SentenceStep>()
+    val seeks = mutableListOf<SeekTo>()
     var pauses = 0
+    var playheadFrame = 0L
+    var playing = false
 
     override fun start(request: SpeechRequest) {
         starts += request
+        playing = true
     }
 
     override fun pause() {
         pauses += 1
+        playing = false
     }
 
-    override fun seek(request: SpeechRequest) {
-        seeks += request
-    }
-
-    override fun skip(step: SentenceStep) {
-        skips += step
+    override fun seekTo(target: SeekTo) {
+        seeks += target
+        playheadFrame = target.frame ?: 0L
     }
 }

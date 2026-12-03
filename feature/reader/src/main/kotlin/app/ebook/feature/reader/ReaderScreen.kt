@@ -147,6 +147,7 @@ fun ReaderScreen(
     onReadiumTurned: (Locator, String) -> Unit = { _, _ -> },
     onReadiumText: (String) -> Unit = {},
     onReadiumFailed: (String, Boolean) -> Unit = { _, _ -> },
+    highlightOffset: Int = 0,
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -294,6 +295,7 @@ fun ReaderScreen(
                             onTurned = onReadiumTurned,
                             onToggleChrome = onToggleChrome,
                             onFailure = onReadiumFailed,
+                            highlightOffset = highlightOffset,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                     } else if (reading.chapters.isNotEmpty()) {

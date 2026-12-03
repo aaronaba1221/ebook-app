@@ -439,10 +439,15 @@ class ReadAloudTransport(
     fun play() = controller.play()
     fun pause() = controller.pause()
     fun stop() = controller.stop()
-    fun next() = controller.skipToNext()
-    fun previous() = controller.skipToPrevious()
+    fun next() = controller.seekTo(app.ebook.core.model.SeekTo(controller.currentSentenceIndex.value + 1))
+    fun previous() = controller.seekTo(
+        app.ebook.core.model.SeekTo((controller.currentSentenceIndex.value - 1).coerceAtLeast(0)),
+    )
     fun setSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
-    fun seekToWord(sentenceIndex: Int, charOffset: Int) = controller.seekToWord(sentenceIndex, charOffset)
+    fun seekToWord(sentenceIndex: Int, charOffset: Int) =
+        controller.seekTo(app.ebook.core.model.SeekTo(sentenceIndex, charOffset))
+
+    fun seekTo(target: app.ebook.core.model.SeekTo) = controller.seekTo(target)
     fun sentenceCount(): Int = controller.session?.sentences?.size ?: 0
 }
 

@@ -134,11 +134,10 @@ class ReaderSession(
                 )
             }
             TurnWhileSpeaking.SEEK -> {
-                val request = SpeechRequest(null, text, parked.title, parked)
                 if (text.isBlank()) {
                     states.value = current.copy(locator = parked, touched = true, ready = true, pendingSeek = true)
                 } else {
-                    speech.seek(request)
+                    speech.seekTo(app.ebook.core.model.SeekTo(parked.sentenceIndex(), parked.charOffset()))
                     states.value = current.copy(locator = parked, touched = true, ready = true, pendingSeek = false)
                 }
             }
@@ -150,7 +149,7 @@ class ReaderSession(
         if (!current.pendingSeek || text.isBlank()) return
         val char = NarrationGate.resumeChar(text.length, current.locator.progression?.toFloat() ?: 0f)
         val parked = current.locator.withResume(char, 0, text)
-        speech.seek(SpeechRequest(null, text, title, parked))
+        speech.seekTo(app.ebook.core.model.SeekTo(parked.sentenceIndex(), parked.charOffset()))
         states.value = current.copy(locator = parked, pendingSeek = false)
     }
 
@@ -192,7 +191,7 @@ class ReaderSession(
         }
         val char = ranges.getOrNull(nextIndex)?.first ?: current.locator.charOffset()
         val parked = current.locator.withResume(char, nextIndex, text.ifBlank { null })
-        if (current.play != Play.IDLE) speech.skip(forward)
+        if (current.play != Play.IDLE) speech.skip(forward, currentIndex)
         states.value = current.copy(locator = parked, touched = true, ready = true)
     }
 

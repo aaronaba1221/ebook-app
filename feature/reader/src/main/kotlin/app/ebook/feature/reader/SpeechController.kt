@@ -6,6 +6,7 @@ import app.ebook.core.model.Locator
 import app.ebook.core.model.NarrationGate
 import app.ebook.core.model.NarrationSource
 import app.ebook.core.model.PageTurn
+import app.ebook.core.model.SeekTo
 import app.ebook.core.model.SentenceStep
 
 /** What the narration engine is asked to speak. A page turn never builds one of these for [TtsEngine.start]. */
@@ -30,15 +31,25 @@ class SpeechController(private val engine: TtsEngine) {
 
     fun pause() = engine.pause()
 
-    /** Moves an utterance that is already playing. This does not start a stopped voice. */
-    fun seek(request: SpeechRequest) = engine.seek(request)
+    /** The one seek. A page-turn seek and a sentence skip both call this. */
+    fun seekTo(target: SeekTo) = engine.seekTo(target)
 
-    fun skip(forward: Boolean) = engine.skip(NarrationGate.playBar(forward))
+    fun seek(request: SpeechRequest) = seekTo(
+        SeekTo(request.locator.sentenceIndex(), request.locator.charOffset()),
+    )
+
+    fun skip(forward: Boolean, fromSentence: Int) {
+        val step = NarrationGate.playBar(forward)
+        val index = when (step) {
+            SentenceStep.BACK -> (fromSentence - 1).coerceAtLeast(0)
+            SentenceStep.FORWARD -> fromSentence + 1
+        }
+        seekTo(SeekTo(index))
+    }
 }
 
 interface TtsEngine {
     fun start(request: SpeechRequest)
     fun pause()
-    fun seek(request: SpeechRequest)
-    fun skip(step: SentenceStep)
+    fun seekTo(target: SeekTo)
 }

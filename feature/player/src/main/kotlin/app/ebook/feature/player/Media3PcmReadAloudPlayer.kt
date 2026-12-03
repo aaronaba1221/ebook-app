@@ -14,6 +14,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import app.ebook.core.model.NarrationGate
 import app.ebook.core.model.NarrationSource
+import app.ebook.core.model.SeekTo
 import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.WordHighlight
 import app.ebook.tts.playback.PlaybackRate
@@ -237,13 +238,13 @@ class Media3PcmReadAloudPlayer(
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        controller.skipToSentence(mediaItemIndex)
-        if (positionMs > 0 && positionMs != C.TIME_UNSET) {
-            val rate = controller.snapshot()?.sampleRateHz ?: 22_050
-            if (rate > 0) {
-                controller.seekToFrame(positionMs * rate / 1000L)
-            }
+        val rate = controller.snapshot()?.sampleRateHz ?: 22_050
+        val frame = if (positionMs > 0 && positionMs != C.TIME_UNSET && rate > 0) {
+            positionMs * rate / 1000L
+        } else {
+            null
         }
+        controller.seekTo(SeekTo(sentenceIndex = mediaItemIndex, frame = frame))
         return Futures.immediateVoidFuture()
     }
 
