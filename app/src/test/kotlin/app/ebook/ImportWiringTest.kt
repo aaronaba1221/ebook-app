@@ -12,9 +12,11 @@ class ImportWiringTest {
     @Test fun libraryImportLaunchesTheDocumentPickerAndPersistsTheGrant() {
         val source = file("src/main/kotlin/app/ebook/MainActivity.kt").readText()
         assertFalse(source.contains("onImport = {}"))
-        assertFalse(source.contains("emptyList()"))
+        assertFalse(source.contains("onImport = { emptyList"))
+        assertFalse(source.contains("importLauncher.launch(emptyList"))
         assertTrue(source.contains("ImportDocumentsContract"))
         assertTrue(source.contains("importLauncher.launch(true)"))
+        assertTrue(source.contains("takePersistableUriPermission") || source.contains("ImportScheduler.enqueue"))
         assertTrue(source.contains("ReaderScreen"))
         assertTrue(source.contains("bookText"))
     }
