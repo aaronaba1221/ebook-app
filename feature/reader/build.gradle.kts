@@ -17,20 +17,32 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
     testOptions { unitTests.all { it.useJUnitPlatform() } }
 }
 
 kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        optIn.add("org.readium.r2.shared.ExperimentalReadiumApi")
+    }
 }
 
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:formats"))
-    // Readium 3.4.0 (BSD-3) navigator is still not a dependency. The reader opens the imported
-    // EPUB package (original or converted) directly so the graph stays free of readium-lcp,
-    // readium-adapter-pdfium, and JitPack.
+    // Readium Kotlin Toolkit 3.4.0 (BSD-3-Clause) from Maven Central.
+    // shared + streamer + navigator only. No readium-lcp, no Pdfium adapter, no JitPack.
+    // Koi's old support-v4 is excluded; the streamer POM already excludes it too.
+    implementation(libs.readium.navigator)
+    implementation(libs.readium.streamer) {
+        exclude(group = "com.android.support")
+    }
+    implementation(libs.androidx.fragment.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.kotlinx.coroutines.android)
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":ui:theme"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)

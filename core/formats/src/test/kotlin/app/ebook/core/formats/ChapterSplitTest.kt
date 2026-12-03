@@ -3,6 +3,7 @@
 package app.ebook.core.formats
 
 import app.ebook.core.model.BookFormat
+import app.ebook.core.model.readsAsText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -52,6 +53,34 @@ class ChapterSplitTest {
         }
         assertTrue(loaded.chapters.size > 1)
         assertTrue(loaded.chapters.all { htmlToText(it.html).length <= ChapterSplit.MAX_CHARS + 2_000 })
+    }
+
+    @Test fun textFormatsCacheASplitEpubSpine() {
+        val long = "Chapter 1\n\n" + "alpha ".repeat(20_000) + "\n\nChapter 2\n\n" + "beta ".repeat(20_000)
+        val samples = listOf(
+            "a.txt" to long,
+            "a.md" to "# Chapter 1\n\n" + "alpha ".repeat(20_000) + "\n\n# Chapter 2\n\n" + "beta ".repeat(20_000),
+            "a.html" to "<h1>Chapter 1</h1><p>${"alpha ".repeat(20_000)}</p><h1>Chapter 2</h1><p>${"beta ".repeat(20_000)}</p>",
+            "a.rtf" to "{\\rtf1 $long}",
+        )
+        for ((name, body) in samples) {
+            val result = EbookImporter.read(file(name, body), name) as ImportResult.Ok
+            val bytes = result.document.epubBytes ?: error(name)
+            assertTrue(bytes.isNotEmpty(), name)
+            val names = java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+                generateSequence { zip.nextEntry }.map { it.name }.toList()
+            }
+            val chapters = names.filter { it.startsWith("OEBPS/chap-") && it.endsWith(".xhtml") }
+            assertTrue(chapters.size > 1, "$name spine=$chapters")
+        }
+        assertTrue(BookFormat.TXT.readsAsText())
+        assertTrue(BookFormat.MOBI.readsAsText())
+        assertTrue(BookFormat.AZW3.readsAsText())
+        assertTrue(BookFormat.FB2.readsAsText())
+        assertTrue(BookFormat.DOCX.readsAsText())
+        assertTrue(BookFormat.XPS.readsAsText())
+        assertFalse(BookFormat.PDF.readsAsText())
+        assertFalse(BookFormat.CBZ.readsAsText())
     }
 
     @Test fun eachTextAndImageFormatOpensAFirstPage() {

@@ -3,9 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+
 #include "mobi.h"
 
 #include "ddjvuapi.h"
+#include "miniexp.h"
 
 static void throw_io(JNIEnv *env, const char *message) {
     jclass type = env->FindClass("java/io/IOException");
@@ -229,4 +232,65 @@ Java_app_ebook_codecs_DjvuNative_nativeRender(
     jint size[2] = {width, height};
     env->SetIntArrayRegion(sizeOut, 0, 2, size);
     return pixels;
+}
+
+static int append_puts(miniexp_io_t *io, const char *text) {
+    if (text == nullptr || io == nullptr || io->data[0] == nullptr) {
+        return 0;
+    }
+    reinterpret_cast<std::string *>(io->data[0])->append(text);
+    return 0;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_ebook_codecs_DjvuNative_nativePageText(
+    JNIEnv *env,
+    jclass,
+    jstring path,
+    jint pageIndex
+) {
+    const char *filename = env->GetStringUTFChars(path, nullptr);
+    if (filename == nullptr) {
+        return nullptr;
+    }
+    ddjvu_context_t *context = ddjvu_context_create("ebook");
+    ddjvu_document_t *document = ddjvu_document_create_by_filename(context, filename, 0);
+    env->ReleaseStringUTFChars(path, filename);
+    if (document == nullptr) {
+        ddjvu_context_release(context);
+        throw_io(env, "Could not open that DjVu file.");
+        return nullptr;
+    }
+    while (!ddjvu_document_decoding_done(document)) {
+        if (ddjvu_document_decoding_error(document)) {
+            ddjvu_document_release(document);
+            ddjvu_context_release(context);
+            throw_io(env, "Could not decode that DjVu file.");
+            return nullptr;
+        }
+        pump(context);
+    }
+    miniexp_t expression = miniexp_dummy;
+    for (int attempt = 0; attempt < 200 && expression == miniexp_dummy; attempt++) {
+        expression = ddjvu_document_get_pagetext(document, pageIndex, "word");
+        if (expression == miniexp_dummy) {
+            pump(context);
+        }
+    }
+    jstring printed = nullptr;
+    if (expression != miniexp_dummy && expression != miniexp_nil) {
+        std::string out;
+        miniexp_io_t io;
+        miniexp_io_init(&io);
+        io.fputs = append_puts;
+        io.data[0] = &out;
+        miniexp_pprin_r(&io, expression, 160);
+        printed = env->NewStringUTF(out.c_str());
+    }
+    if (printed == nullptr) {
+        printed = env->NewStringUTF("");
+    }
+    ddjvu_document_release(document);
+    ddjvu_context_release(context);
+    return printed;
 }

@@ -4,8 +4,12 @@ package app.ebook
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.runBlocking
+import app.ebook.core.model.BookFormat
+import app.ebook.core.model.Locator
+import app.ebook.core.model.LocatorMigration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -34,5 +38,24 @@ class ReadingPositionStoreTest {
     @Test fun olderTwoFieldRecordsStillOpen() {
         val decoded = ReadingPositionStore.decode("3 90")
         assertEquals(ReadingPositionStore.Position(3, 90, 0, 0), decoded)
+    }
+
+    @Test fun aPixelRecordIsMigratedToALocatorAndTheBookLocatorFillsAnEmptyStore() = runBlocking {
+        val store = ReadingPositionStore(
+            PreferenceDataStoreFactory.create(produceFile = { File(tmp, "migrate.preferences_pb") }),
+        )
+        store.writeStored("book-1", "2 480 120 4 250")
+        val bookLocator = Locator.reflow(href = "chapters/9.xhtml", progression = 0.2).json()
+        val migrated = LocatorMigration.resolve(store.storedText("book-1"), bookLocator, BookFormat.EPUB, maxScroll = 960)
+        assertEquals("spine/2.xhtml", migrated?.href)
+        assertEquals(0.5, migrated?.progression)
+        store.writeLocator("book-1", migrated!!)
+        assertTrue(store.storedText("book-1")!!.trim().startsWith("{"))
+        assertEquals(migrated, store.readLocator("book-1"))
+        assertEquals(ReadingPositionStore.Position(2, 480, 120, 4, 2.5f), store.read("book-1"))
+
+        val onlyBook = LocatorMigration.resolve(store.storedText("missing"), bookLocator, BookFormat.EPUB)
+        assertEquals("chapters/9.xhtml", onlyBook?.href)
+        assertEquals(onlyBook, Locator.parse(onlyBook!!.json()))
     }
 }

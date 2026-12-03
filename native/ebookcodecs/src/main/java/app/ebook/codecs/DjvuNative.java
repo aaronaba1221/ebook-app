@@ -22,6 +22,9 @@ public final class DjvuNative {
 
     public static native byte[] nativeRender(String path, int pageIndex, int[] sizeOut) throws IOException;
 
+    /** Hidden text for one page, as a DjVu s-expression, or an empty string when the page has none. */
+    public static native String nativePageText(String path, int pageIndex) throws IOException;
+
     public static List<File> render(File source, File directory) throws IOException {
         int pages = nativePageCount(source.getAbsolutePath());
         if (pages <= 0) {

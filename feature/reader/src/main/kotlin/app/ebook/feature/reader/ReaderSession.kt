@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.reader
+
+import androidx.lifecycle.ViewModel
+import app.ebook.core.model.Locator
+import app.ebook.core.model.NarrationGate
+import app.ebook.core.model.NarrationSource
+import app.ebook.core.model.PageTurn
+import app.ebook.core.model.TurnWhileSpeaking
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * The only owner of the open book's reading state: the current [Locator], whether speech is
+ * playing, and the "Continue reading aloud when turning pages" setting (off unless the reader turns it on).
+ * [speech] is the one narration controller. A manual page turn consults [NarrationGate] and never starts speech.
+ */
+class ReaderSession(
+    private val speech: SpeechController,
+    private val clock: ReaderClock,
+) : ViewModel() {
+    data class State(
+        val ready: Boolean = false,
+        val touched: Boolean = false,
+        val locator: Locator = Locator.reflowStart(),
+        val play: Play = Play.IDLE,
+        val continueWhenTurning: Boolean = false,
+        val layout: ReaderLayout = ReaderLayout.PAGED,
+        val chromeVisible: Boolean = true,
+        val legacyReader: Boolean = false,
+        val voiceFollow: VoiceFollow = VoiceFollow.FOLLOWING,
+        val pendingSeek: Boolean = false,
+    )
+
+    /** FOLLOWING turns the page with the voice. A manual turn sets DETACHED until Play or Back to voice. */
+    enum class VoiceFollow { FOLLOWING, DETACHED }
+
+    enum class Play { IDLE, PLAYING, PAUSED }
+
+    private val states = MutableStateFlow(State())
+    val state: StateFlow<State> = states.asStateFlow()
+
+    fun restore(locator: Locator) {
+        if (states.value.touched) return
+        states.value = states.value.copy(ready = true, locator = locator, pendingSeek = false)
+    }
+
+    fun setContinueWhenTurning(enabled: Boolean) {
+        states.value = states.value.copy(continueWhenTurning = enabled)
+    }
+
+    fun setLayout(layout: ReaderLayout) {
+        states.value = states.value.copy(layout = layout, touched = true)
+    }
+
+    /** The previous WebView reader. Off by default, so text books open in Readium. */
+    fun setLegacyReader(enabled: Boolean) {
+        states.value = states.value.copy(legacyReader = enabled)
+    }
+
+    fun rejoinVoice() {
+        states.value = states.value.copy(voiceFollow = VoiceFollow.FOLLOWING)
+    }
+
+    fun setZoom(zoom: Float) {
+        val current = states.value
+        states.value = current.copy(locator = current.locator.withZoom(zoom), touched = true, ready = true)
+    }
+
+    fun toggleChrome() {
+        states.value = states.value.copy(chromeVisible = !states.value.chromeVisible)
+    }
+
+    fun noteScroll(scrollY: Int, maxScroll: Int?) {
+        val current = states.value
+        states.value = current.copy(
+            locator = current.locator.withScroll(scrollY, maxScroll),
+            touched = true,
+            ready = true,
+        )
+    }
+
+    /** The player reported whether audio is actually running. This does not start speech. */
+    fun notePlayback(playing: Boolean) {
+        val current = states.value
+        val play = when {
+            playing -> Play.PLAYING
+            current.play == Play.PLAYING -> Play.PAUSED
+            else -> current.play
+        }
+        states.value = current.copy(play = play)
+    }
+
+    /** The player advanced to a sentence on its own. [charOffset] is the plan's source offset, not a re-segment. */
+    fun noteSpoken(sentenceIndex: Int, charOffset: Int) {
+        val current = states.value
+        if (current.play != Play.PLAYING) return
+        states.value = current.copy(locator = current.locator.withResume(charOffset, sentenceIndex.coerceAtLeast(0)))
+    }
+
+    fun noteSentence(index: Int, text: String) {
+        val current = states.value
+        val sentences = DisplayText.sentences(text)
+        val safe = index.coerceIn(0, (sentences.size - 1).coerceAtLeast(0))
+        val char = sentences.getOrNull(safe)?.first ?: current.locator.charOffset()
+        states.value = current.copy(locator = current.locator.withResume(char, safe, text))
+    }
+
+    /** A place change that is not a reader gesture: auto-follow advancing a PDF page, for example. */
+    fun notePlace(locator: Locator, touch: Boolean = true) {
+        states.value = states.value.copy(
+            locator = locator,
+            touched = if (touch) true else states.value.touched,
+            ready = true,
+        )
+    }
+
+    /**
+     * Chevron, swipe, key, or edge tap. Speech that was stopped stays stopped.
+     * Off pauses and parks the resume point on [next]. On seeks and keeps playing.
+     */
+    fun turn(kind: PageTurn, next: Locator, text: String) {
+        check(!NarrationGate.startsSpeech(kind)) { "a page turn must not start speech" }
+        val current = states.value
+        val parked = next.withResume(next.charOffset(), next.sentenceIndex(), text.ifBlank { null })
+        when (NarrationGate.onPageTurn(current.play == Play.PLAYING, current.continueWhenTurning)) {
+            TurnWhileSpeaking.MOVE -> states.value = current.copy(
+                locator = parked,
+                touched = true,
+                ready = true,
+                pendingSeek = false,
+                voiceFollow = VoiceFollow.DETACHED,
+            )
+            TurnWhileSpeaking.PAUSE -> {
+                speech.pause()
+                states.value = current.copy(
+                    locator = parked,
+                    play = Play.PAUSED,
+                    touched = true,
+                    ready = true,
+                    pendingSeek = false,
+                    voiceFollow = VoiceFollow.DETACHED,
+                )
+            }
+            TurnWhileSpeaking.SEEK -> {
+                if (text.isBlank()) {
+                    states.value = current.copy(
+                        locator = parked,
+                        touched = true,
+                        ready = true,
+                        pendingSeek = true,
+                        voiceFollow = VoiceFollow.DETACHED,
+                    )
+                } else {
+                    speech.seekTo(app.ebook.core.model.SeekTo(parked.sentenceIndex(), parked.charOffset()))
+                    states.value = current.copy(
+                        locator = parked,
+                        touched = true,
+                        ready = true,
+                        pendingSeek = false,
+                        voiceFollow = VoiceFollow.DETACHED,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onTextReady(text: String, title: String?) {
+        val current = states.value
+        if (!current.pendingSeek || text.isBlank()) return
+        val char = NarrationGate.resumeChar(text.length, current.locator.progression?.toFloat() ?: 0f)
+        val parked = current.locator.withResume(char, 0, text)
+        speech.seekTo(app.ebook.core.model.SeekTo(parked.sentenceIndex(), parked.charOffset()))
+        states.value = current.copy(locator = parked, pendingSeek = false)
+    }
+
+    fun play(source: NarrationSource, text: String, title: String?) {
+        val current = states.value
+        val request = SpeechRequest(source, text, title, current.locator)
+        if (!speech.start(source, request)) return
+        states.value = current.copy(
+            play = Play.PLAYING,
+            pendingSeek = false,
+            ready = true,
+            voiceFollow = VoiceFollow.FOLLOWING,
+        )
+    }
+
+    fun pause() {
+        speech.pause()
+        val current = states.value
+        if (current.play == Play.PLAYING) {
+            states.value = current.copy(play = Play.PAUSED)
+        }
+    }
+
+    fun tapWord(text: String, charOffset: Int, title: String?) {
+        val current = states.value
+        val parked = current.locator.withResume(charOffset, current.locator.sentenceIndex(), text)
+        states.value = current.copy(locator = parked, touched = true)
+        play(NarrationSource.TAP_WORD, text, title)
+    }
+
+    /**
+     * Play-bar Previous/Next. Moves one sentence. Does not turn the page and does not start speech.
+     * While audio is active the engine is told to skip; while idle only the resume point moves.
+     */
+    fun skipSentence(forward: Boolean, sentences: List<IntRange>, text: String) {
+        val current = states.value
+        val ranges = sentences.ifEmpty { DisplayText.sentences(text) }
+        val currentIndex = current.locator.sentenceIndex()
+        val nextIndex = if (ranges.isEmpty()) {
+            currentIndex
+        } else when (NarrationGate.playBar(forward)) {
+            app.ebook.core.model.SentenceStep.BACK -> (currentIndex - 1).coerceAtLeast(0)
+            app.ebook.core.model.SentenceStep.FORWARD -> (currentIndex + 1).coerceAtMost(ranges.lastIndex)
+        }
+        val char = ranges.getOrNull(nextIndex)?.first ?: current.locator.charOffset()
+        val parked = current.locator.withResume(char, nextIndex, text.ifBlank { null })
+        if (current.play != Play.IDLE) speech.skip(forward, currentIndex)
+        states.value = current.copy(locator = parked, touched = true, ready = true)
+    }
+
+    /** The voice finished a chapter and the reader is following. This source is allowed to start speech. */
+    fun follow(source: NarrationSource, next: Locator, text: String, title: String?) {
+        val parked = next.withResume(0, 0, text.ifBlank { null })
+        states.value = states.value.copy(locator = parked, touched = true, ready = true, pendingSeek = false)
+        play(source, text, title)
+    }
+
+    fun highlightOffset(startedAtMs: Long, durationMs: Long, length: Int): Int =
+        HighlightClock.offset(clock, startedAtMs, durationMs, length)
+}

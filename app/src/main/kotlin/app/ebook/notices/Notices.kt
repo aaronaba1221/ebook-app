@@ -111,6 +111,42 @@ object Notices {
                 "the transitive runtime libraries those components pull in (Guava, Okio, JSpecify, " +
                 "Poko, Error Prone annotations, J2ObjC annotations, and JSR-330 / javax.inject).",
         ),
+        Notice(
+            "Readium Kotlin Toolkit 3.4.0",
+            "BSD-3-Clause",
+            "org.readium.kotlin-toolkit:readium-shared, readium-streamer and readium-navigator 3.4.0 " +
+                "(https://github.com/readium/kotlin-toolkit, Copyright Readium Foundation and contributors). " +
+                "The EPUB navigator is an experimental reader behind a setting that defaults to off. " +
+                "readium-lcp is not included, and this app does not remove Readium LCP or Adobe ADEPT. " +
+                "readium-adapter-pdfium is not included. " +
+                "BSD-3-Clause: redistribution in source and binary forms is allowed when the copyright notice, " +
+                "the conditions, and the disclaimer are retained. The full licence is " +
+                "https://github.com/readium/kotlin-toolkit/blob/3.4.0/LICENSE.",
+        ),
+        Notice(
+            "jsoup 1.23.2",
+            "MIT",
+            "org.jsoup:jsoup is pulled in by Readium to parse EPUB HTML. Copyright (c) Jonathan Hedley. MIT License.",
+        ),
+        Notice(
+            "Timber 5.0.1",
+            "Apache-2.0",
+            "com.jakewharton.timber:timber is Readium's logging API. Copyright Jake Wharton. Apache License 2.0.",
+        ),
+        Notice(
+            "Koi 0.5.5",
+            "Apache-2.0",
+            "com.mcxiaoke.koi:core is a small Kotlin helper pulled in by Readium's streamer. " +
+                "Copyright Xiaoke Zhang. Apache License 2.0. Its deprecated Android Support library is excluded; " +
+                "the app does not ship com.android.support.",
+        ),
+        Notice(
+            "desugar_jdk_libs 2.1.5",
+            "GPL-2.0-with-classpath-exception",
+            "com.android.tools:desugar_jdk_libs rewrites newer Java library calls so Readium can run on minSdk 26. " +
+                "The POM names the licence as the GNU General Public License, version 2, with the Classpath Exception " +
+                "(https://github.com/google/desugar_jdk_libs/blob/master/LICENSE). It is a Java library, not a native binary.",
+        ),
         Notice("MaterialKolor material-color-utilities", "MIT and Apache-2.0", "Copyright Jordon de Hoog; Material Color Utilities copyright Google LLC."),
         Notice(
             "junrar 8.1.2",

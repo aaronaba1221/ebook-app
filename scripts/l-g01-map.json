@@ -118,6 +118,38 @@
       ]
     },
     {
+      "component": "Readium Kotlin Toolkit 3.4.0",
+      "kind": "maven",
+      "groups": [
+        "org.readium.kotlin-toolkit"
+      ]
+    },
+    {
+      "component": "jsoup 1.23.2",
+      "kind": "maven",
+      "groups": [
+        "org.jsoup"
+      ]
+    },
+    {
+      "component": "Timber 5.0.1",
+      "kind": "maven",
+      "groups": [
+        "com.jakewharton.timber"
+      ]
+    },
+    {
+      "component": "Koi 0.5.5",
+      "kind": "maven",
+      "groups": [
+        "com.mcxiaoke.koi"
+      ]
+    },
+    {
+      "component": "desugar_jdk_libs 2.1.5",
+      "kind": "non_maven"
+    },
+    {
       "component": "MaterialKolor material-color-utilities",
       "kind": "maven",
       "groups": [

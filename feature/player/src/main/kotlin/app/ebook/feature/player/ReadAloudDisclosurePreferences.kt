@@ -42,8 +42,17 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
         prefs[KEY_CONTINUE_WHILE_TURNING] == true
     }
 
+    /** Missing key stays off. Text books then open in Readium; this switch is the old reader. */
+    val usePreviousReader: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_PREVIOUS_READER] == true
+    }
+
     suspend fun setContinueWhileTurning(enabled: Boolean) {
         dataStore.edit { it[KEY_CONTINUE_WHILE_TURNING] = enabled }
+    }
+
+    suspend fun setUsePreviousReader(enabled: Boolean) {
+        dataStore.edit { it[KEY_PREVIOUS_READER] = enabled }
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {
@@ -59,6 +68,7 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
         val KEY_EXPLAINER_GOT_IT = booleanPreferencesKey("cloned_voice_explainer_got_it")
         val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val KEY_CONTINUE_WHILE_TURNING = booleanPreferencesKey("continue_reading_aloud_when_turning_pages")
+        val KEY_PREVIOUS_READER = booleanPreferencesKey("use_previous_reader")
 
         fun shouldShowExplainer(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
             voiceKind == ReadAloudVoiceKind.CLONED && !explainerDismissed

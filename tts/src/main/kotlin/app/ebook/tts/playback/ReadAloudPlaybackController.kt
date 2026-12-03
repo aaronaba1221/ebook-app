@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.tts.playback
 
+import app.ebook.core.model.SeekTo
 import app.ebook.core.model.TextRange
 import app.ebook.tts.PlayheadSnapshot
 import app.ebook.tts.PlayheadSource
@@ -253,9 +254,51 @@ class ReadAloudPlaybackController(
         clock.refresh()
     }
 
-    fun skipToNext() = skipToSentence(_currentSentenceIndex.value + 1)
+    fun skipToNext() = seekTo(SeekTo(_currentSentenceIndex.value + 1))
 
-    fun skipToPrevious() = skipToSentence(_currentSentenceIndex.value - 1)
+    fun skipToPrevious() = seekTo(SeekTo((_currentSentenceIndex.value - 1).coerceAtLeast(0)))
+
+    /**
+     * Sentence skip, word seek, and a Media3 seek all enter here.
+     * A frame seeks inside the current sentence's samples. Any other target
+     * moves to that sentence and, once its audio exists, to [SeekTo.spokenOffset] or [SeekTo.frame].
+     */
+    fun seekTo(target: SeekTo) {
+        val sentences = session?.sentences ?: return
+        if (sentences.isEmpty()) return
+        val min = sentences.minOf { it.index }
+        val max = sentences.maxOf { it.index }
+        if (target.sentenceIndex > max) {
+            skipToSentence(target.sentenceIndex)
+            return
+        }
+        val index = target.sentenceIndex.coerceIn(min, max)
+        val frame = target.frame
+        val same = index == _currentSentenceIndex.value
+        if (same && frame != null) {
+            seekToFrame(frame)
+            return
+        }
+        if (!same) {
+            pendingSeekFrame = frame
+            if (target.spokenOffset > 0) pendingWord = PendingWordSeek(index, target.spokenOffset)
+            skipToSentence(index)
+            if (frame != null) pendingSeekFrame = frame
+            if (target.spokenOffset > 0) pendingWord = PendingWordSeek(index, target.spokenOffset)
+            val item = prepared[index]
+            if (item != null && frame != null && frame <= item.pcm.size.toLong()) {
+                seekToFrame(frame)
+            } else if (item != null && target.spokenOffset > 0) {
+                val word = item.timing.wordAtOrAfter(target.spokenOffset)
+                if (word != null && word.startFrame <= item.pcm.size.toLong()) {
+                    pendingWord = null
+                    seekToFrame(word.startFrame)
+                }
+            }
+            return
+        }
+        seekToWord(index, target.spokenOffset)
+    }
 
     fun skipToSentence(index: Int, fromPlayheadEnd: Boolean = false) {
         resumeCharOffset = 0

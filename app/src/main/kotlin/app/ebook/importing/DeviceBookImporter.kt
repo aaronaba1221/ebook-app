@@ -7,7 +7,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import app.ebook.core.formats.DjvuHiddenText
 import app.ebook.core.formats.EbookImporter
+import app.ebook.core.formats.PageLayout
 import app.ebook.core.formats.ImportResult
 import app.ebook.core.formats.ImportedDocument
 import app.ebook.core.formats.LoadedReading
@@ -16,6 +18,7 @@ import app.ebook.core.formats.ReadingLibrary
 import app.ebook.core.formats.SafImportPolicy
 import app.ebook.core.model.BookFormat
 import app.ebook.core.model.Book
+import app.ebook.core.model.isFixedPage
 import app.ebook.ocr.OcrEngine
 import app.ebook.ocr.OcrImage
 import app.ebook.ocr.OcrPageRouter
@@ -70,6 +73,9 @@ class DeviceBookImporter(private val context: Context) {
     /** Includes a book that is still importing so the shelf can show page progress. */
     fun books(): List<Book> = library.books()
 
+    /** Stores the migrated locator on the shelf row as well as in the position DataStore. */
+    fun rememberPlace(bookId: String, locatorJson: String) = library.rememberPlace(bookId, locatorJson)
+
     fun dropUnfinished() = library.removeUnfinished()
 
     fun load(book: Book): LoadedReading? {
@@ -107,23 +113,36 @@ class DeviceBookImporter(private val context: Context) {
     }
 
     /**
-     * Text for one PDF page. The embedded layer is used when it is real text.
-     * A scanned page is OCR'd from a screen-sized bitmap and remembered on disk.
+     * Text for one fixed page. PDF uses the embedded layer when it is real text.
+     * A scan, a comic page, or an empty layer is OCR'd and remembered on disk.
      */
-    suspend fun pageSpeech(book: Book, index: Int): String = withContext(Dispatchers.IO) {
-        if (book.format != BookFormat.PDF || index < 0) return@withContext ""
-        val dir = book.readingCopyPath?.let(::File) ?: return@withContext ""
-        val cached = File(dir, "pages/text-%04d.txt".format(index + 1))
-        if (cached.isFile) return@withContext cached.readText()
-        val source = File(dir, "source.bin")
-        if (!source.isFile) return@withContext ""
-        val embedded = embeddedPageText(source, index)
-        val text = embedded.ifBlank { ocrPage(book, index) }.trim()
-        if (text.isNotBlank()) {
-            cached.parentFile?.mkdirs()
-            cached.writeText(text)
+    suspend fun pageSpeech(book: Book, index: Int): String = pageLayout(book, index).text
+
+    /**
+     * The page text plus word and line boxes in the same coordinate space as the bitmap.
+     * A second call reads the cache. Cancelling the caller drops the result; the render
+     * in progress is the same single-thread gate the page bitmap already uses.
+     */
+    suspend fun pageLayout(book: Book, index: Int): PageLayout = withContext(Dispatchers.IO) {
+        if (index < 0 || !book.format.isFixedPage()) return@withContext PageLayout.EMPTY
+        val dir = book.readingCopyPath?.let(::File) ?: return@withContext PageLayout.EMPTY
+        val textFile = File(dir, "pages/text-%04d.txt".format(index + 1))
+        val boxFile = File(dir, "pages/boxes-%04d.txt".format(index + 1))
+        if (textFile.isFile && boxFile.isFile) {
+            return@withContext PageLayout.decode(textFile.readText(), boxFile.readText())
         }
-        text
+        val layout = when (book.format) {
+            BookFormat.PDF -> pdfLayout(book, index)
+            BookFormat.DJVU -> djvuLayout(book, index)
+            BookFormat.CBZ, BookFormat.CBR, BookFormat.SCANNED_IMAGES -> ocrLayout(book, index)
+            else -> PageLayout.EMPTY
+        }
+        if (isActive) {
+            textFile.parentFile?.mkdirs()
+            textFile.writeText(layout.text)
+            boxFile.writeText(layout.encodeBoxes())
+        }
+        layout
     }
 
     /**
@@ -573,34 +592,40 @@ class DeviceBookImporter(private val context: Context) {
         else -> error.message?.takeIf { it.isNotBlank() } ?: "Couldn't import that file."
     }
 
-    private suspend fun embeddedPageText(source: File, index: Int): String {
-        val fd = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
-        val probe = try {
-            app.ebook.ocr.pdf.PdfTextProbeFactory.open(fd, true)
-        } catch (error: Exception) {
-            runCatching { fd.close() }
-            logImport("pdf text probe failed page=$index", error)
-            return ""
+    private suspend fun pdfLayout(book: Book, index: Int): PageLayout {
+        val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return PageLayout.EMPTY
+        if (!source.isFile) return PageLayout.EMPTY
+        val embedded = runCatching { FlavorPageText.embedded(source, index) }.getOrNull()
+        if (embedded != null && embedded.text.isNotBlank()) {
+            val sample = app.ebook.ocr.pdf.PdfPageTextMapper.sample(index, 1f, 1f, listOf(embedded.text))
+            if (TextLayerAssessor.assessPage(sample).verdict == TextLayerVerdict.GOOD) return embedded
         }
-        return try {
-            val sample = probe.sample(index)
-            if (TextLayerAssessor.assessPage(sample).verdict == TextLayerVerdict.GOOD) sample.text.trim() else ""
-        } catch (error: Exception) {
-            logImport("pdf text page $index failed", error)
-            ""
-        } finally {
-            runCatching { probe.close() }
-        }
+        return ocrLayout(book, index)
     }
 
-    private suspend fun ocrPage(book: Book, index: Int): String {
-        val image = ocrImage(book, index) ?: return ""
+    private suspend fun djvuLayout(book: Book, index: Int): PageLayout {
+        val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return PageLayout.EMPTY
+        if (!source.isFile) return PageLayout.EMPTY
+        val sexpr = runCatching { DjvuNative.nativePageText(source.absolutePath, index) }.getOrDefault("")
+        val hidden = DjvuHiddenText.parse(sexpr)
+        return if (hidden.text.isNotBlank()) hidden else ocrLayout(book, index)
+    }
+
+    private suspend fun ocrLayout(book: Book, index: Int): PageLayout {
+        val image = ocrImage(book, index) ?: return PageLayout.EMPTY
         val engines = FlavorPdfOcr.engines(context)
         return try {
-            recognize(FlavorOcr.router(engines), image, index).trim()
+            val routed = FlavorOcr.router(engines).recognize(
+                app.ebook.ocr.OcrImage.FileImage(image),
+                app.ebook.ocr.OcrRequest(),
+                app.ebook.ocr.PageColumnClassifier.of(1),
+                index,
+            )
+            val map = OcrTextMapBuilder.build(listOf(routed.page), SpeechPolicy.readAloud())
+            layoutFromOcr(map.text, map.spans)
         } catch (error: Exception) {
-            logImport("pdf ocr page $index failed", error)
-            ""
+            logImport("page ocr $index failed", error)
+            PageLayout.EMPTY
         } finally {
             image.delete()
             engines.forEach { runCatching { it.close() } }
@@ -608,13 +633,17 @@ class DeviceBookImporter(private val context: Context) {
     }
 
     private fun ocrImage(book: Book, index: Int): File? {
-        val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return null
-        if (!source.isFile) return null
-        val bitmap = try {
-            FlavorPdfPages.renderBitmap(source, index, 1280)
-        } catch (error: Throwable) {
-            logImport("ocr page $index failed", error)
-            null
+        val bitmap = if (book.format == BookFormat.PDF) {
+            val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return null
+            if (!source.isFile) return null
+            try {
+                FlavorPdfPages.renderBitmap(source, index, 1280)
+            } catch (error: Throwable) {
+                logImport("ocr page $index failed", error)
+                null
+            }
+        } else {
+            pageImage(book, index, 1280)
         } ?: return null
         val out = File(context.cacheDir, "ocr-${book.id}-$index.png")
         return try {
@@ -625,7 +654,7 @@ class DeviceBookImporter(private val context: Context) {
             logImport("ocr page $index encode failed", error)
             null
         } finally {
-            bitmap.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
