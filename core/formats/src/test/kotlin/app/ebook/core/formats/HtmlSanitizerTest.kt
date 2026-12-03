@@ -44,6 +44,26 @@ class HtmlSanitizerTest {
         assertTrue(cleaned.contains(">Go</a>"))
     }
 
+    @Test fun xmlPrologAndDoctypeAreNotText() {
+        val cleaned = HtmlSanitizer.sanitize(
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE html>
+            <html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter.</p></body></html>""",
+        )
+        assertFalse(cleaned.contains("?xml"))
+        assertFalse(cleaned.contains("DOCTYPE"))
+        assertFalse(cleaned.contains("<?"))
+        assertTrue(cleaned.contains("<p>Chapter.</p>"))
+    }
+
+    @Test fun localStylesheetLinkIsKeptAndRemoteLinkIsDropped() {
+        val kept = HtmlSanitizer.sanitize("""<link rel="stylesheet" href="style.css"/>""")
+        assertTrue(kept.contains("style.css"))
+        val dropped = HtmlSanitizer.sanitize("""<link rel="stylesheet" href="https://example.com/x.css"/>""")
+        assertFalse(dropped.contains("example.com"))
+        assertTrue(HtmlSanitizer.sanitize("<style>p{color:red}</style>").contains("color:red"))
+    }
+
     @Test fun headWithoutCloseDoesNotSwallowTheChapter() {
         val html = "<html><head><title>Secret</title><style>p{margin:0}</style><body><p>Hello world.</p></body></html>"
         val plain = ChapterDocuments.parse(html).plain

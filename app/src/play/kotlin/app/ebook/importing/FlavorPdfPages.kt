@@ -13,22 +13,63 @@ import java.io.File
  * and reports no pages; that empty list is what the reader shows as "no pages yet."
  */
 object FlavorPdfPages {
+    fun pageCount(pdf: File): Int = try {
+        pdfiumPageCount(pdf)
+    } catch (_: Exception) {
+        PlatformPdfPages.pageCount(pdf)
+    }
+
     fun render(pdf: File, pageDir: File, isActive: () -> Boolean = { true }): List<File> {
+        val count = pageCount(pdf)
+        return renderRange(pdf, pageDir, 0, count, isActive)
+    }
+
+    fun renderRange(
+        pdf: File,
+        pageDir: File,
+        start: Int,
+        endExclusive: Int,
+        isActive: () -> Boolean = { true },
+        onPage: (Int) -> Unit = {},
+    ): List<File> {
         val pdfium = try {
-            renderPdfium(pdf, pageDir, isActive)
+            renderPdfium(pdf, pageDir, isActive, start, endExclusive, onPage)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             PdfRenderTrace.last = "pdfium-failed:${error.javaClass.simpleName}:${error.message}"
-            pageDir.listFiles()?.forEach { file -> if (file.isFile) file.delete() }
             emptyList()
         }
-        if (pdfium.isNotEmpty()) return pdfium
-        pageDir.listFiles()?.forEach { file -> if (file.isFile) file.delete() }
-        return PlatformPdfPages.render(pdf, pageDir, isActive)
+        if (pdfium.isNotEmpty() || endExclusive <= start) return pdfium
+        return PlatformPdfPages.renderRange(pdf, pageDir, start, endExclusive, isActive, onPage)
     }
 
-    private fun renderPdfium(pdf: File, pageDir: File, isActive: () -> Boolean): List<File> {
+    private fun pdfiumPageCount(pdf: File): Int {
+        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
+        val document = try {
+            PdfiumCore().newDocument(fd)
+        } catch (error: Exception) {
+            runCatching { fd.close() }
+            throw error
+        }
+        return try {
+            val count = document.getPageCount()
+            PdfRenderTrace.last = "pdfium:$count"
+            count
+        } finally {
+            runCatching { document.close() }
+            runCatching { fd.close() }
+        }
+    }
+
+    private fun renderPdfium(
+        pdf: File,
+        pageDir: File,
+        isActive: () -> Boolean,
+        start: Int,
+        endExclusive: Int,
+        onPage: (Int) -> Unit,
+    ): List<File> {
         pageDir.mkdirs()
         val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
         val document = try {
@@ -40,14 +81,15 @@ object FlavorPdfPages {
         return try {
             val count = document.getPageCount()
             PdfRenderTrace.last = "pdfium:$count"
-            if (count <= 0) return emptyList()
-            val written = ArrayList<File>(count)
-            for (index in 0 until count) {
+            val last = minOf(endExclusive, count)
+            if (start >= last) return emptyList()
+            val written = ArrayList<File>(last - start)
+            for (index in start until last) {
                 if (!isActive()) throw kotlinx.coroutines.CancellationException("PDF render cancelled")
                 val page = document.openPage(index) ?: throw java.io.IOException("Pdfium could not open page ${index + 1}.")
                 page.use { drawn ->
                     val size = pdfPixelSize(drawn.getPageWidthPoint(), drawn.getPageHeightPoint())
-                    val bitmap = createBitmap(size.first, size.second)
+                    val bitmap = createBitmap(size.first, size.second, android.graphics.Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     drawn.renderPageBitmap(
                         bitmap,
@@ -62,8 +104,9 @@ object FlavorPdfPages {
                     )
                     written += writePdfPng(pageDir, index, bitmap)
                 }
+                onPage(index + 1)
             }
-            return written
+            written
         } finally {
             runCatching { document.close() }
             runCatching { fd.close() }

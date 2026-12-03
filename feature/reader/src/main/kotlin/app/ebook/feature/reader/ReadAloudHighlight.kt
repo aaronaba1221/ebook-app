@@ -57,7 +57,7 @@ object ReadAloudMarks {
         return """
             body{position:relative;}
             #ebook-line-band{display:none;position:absolute;left:0;right:0;pointer-events:none;z-index:0;background:$band;}
-            a.ebook-word{position:relative;z-index:1;color:inherit;text-decoration:none;transition:background-color $move linear,color $move linear;}
+            a.ebook-word,a.ebook-word:link,a.ebook-word:visited,a.ebook-word:hover,a.ebook-word:active{position:relative;z-index:1;color:inherit !important;text-decoration:none !important;transition:background-color $move linear,color $move linear;}
             a.ebook-word.sent{$sentence}
             a.ebook-word.mark{$word}
         """.trimIndent()

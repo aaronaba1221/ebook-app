@@ -24,16 +24,38 @@ import kotlin.math.min
  * one is still correct.
  */
 internal object PlatformPdfPages {
-    fun render(pdf: File, pageDir: File, isActive: () -> Boolean = { true }): List<File> {
+    private val lock = Any()
+
+    fun pageCount(pdf: File): Int = synchronized(lock) {
+        open(pdf).use { renderer ->
+            PdfRenderTrace.last = "framework:${renderer.pageCount} bytes=${pdf.length()}"
+            renderer.pageCount
+        }
+    }
+
+    fun render(
+        pdf: File,
+        pageDir: File,
+        isActive: () -> Boolean = { true },
+        onPage: (Int) -> Unit = {},
+    ): List<File> {
+        val count = pageCount(pdf)
+        return renderRange(pdf, pageDir, 0, count, isActive, onPage)
+    }
+
+    fun renderRange(
+        pdf: File,
+        pageDir: File,
+        start: Int,
+        endExclusive: Int,
+        isActive: () -> Boolean = { true },
+        onPage: (Int) -> Unit = {},
+    ): List<File> = synchronized(lock) {
         pageDir.mkdirs()
-        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
-        Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
-        PdfRenderer(fd).use { renderer ->
-            val count = renderer.pageCount
-            PdfRenderTrace.last = "framework:$count bytes=${pdf.length()}"
-            if (count <= 0) return emptyList()
-            val written = ArrayList<File>(count)
-            for (index in 0 until count) {
+        open(pdf).use { renderer ->
+            val last = minOf(endExclusive, renderer.pageCount)
+            val written = ArrayList<File>((last - start).coerceAtLeast(0))
+            for (index in start until last) {
                 if (!isActive()) throw CancellationException("PDF render cancelled")
                 renderer.openPage(index).use { page ->
                     val size = pdfPixelSize(page.width, page.height)
@@ -45,9 +67,17 @@ internal object PlatformPdfPages {
                     page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     written += writePdfPng(pageDir, index, bitmap)
                 }
+                onPage(index + 1)
             }
-            return written
+            PdfRenderTrace.last = "framework:${renderer.pageCount} drawn=${written.size} bytes=${pdf.length()}"
+            written
         }
+    }
+
+    private fun open(pdf: File): PdfRenderer {
+        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
+        Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
+        return PdfRenderer(fd)
     }
 }
 

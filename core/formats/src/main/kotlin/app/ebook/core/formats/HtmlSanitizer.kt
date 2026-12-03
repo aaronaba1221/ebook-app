@@ -9,7 +9,7 @@ package app.ebook.core.formats
  */
 object HtmlSanitizer {
     private val dropped = setOf(
-        "script", "iframe", "object", "embed", "applet", "link", "meta", "base",
+        "script", "iframe", "object", "embed", "applet", "meta", "base",
         "form", "svg", "math", "noscript",
     )
     private val urlAttributes = setOf("href", "src", "xlink:href", "action", "formaction", "poster")
@@ -21,6 +21,16 @@ object HtmlSanitizer {
             if (html.startsWith("<!--", i)) {
                 val end = html.indexOf("-->", i + 4)
                 i = if (end < 0) html.length else end + 3
+                continue
+            }
+            if (html.startsWith("<?", i)) {
+                val end = html.indexOf("?>", i + 2)
+                i = if (end < 0) html.length else end + 2
+                continue
+            }
+            if (html.startsWith("<!", i)) {
+                val end = tagEnd(html, i)
+                i = if (end < 0) html.length else end + 1
                 continue
             }
             if (html[i] != '<') {
@@ -44,7 +54,12 @@ object HtmlSanitizer {
                 i = end + 1
                 continue
             }
-            out.append(cleanStartTag(html.substring(i, end + 1), name))
+            val tag = html.substring(i, end + 1)
+            if (name == "link" && !localStylesheet(parseAttributes(tag))) {
+                i = end + 1
+                continue
+            }
+            out.append(cleanStartTag(tag, name))
             i = end + 1
         }
         return out.toString()
@@ -104,6 +119,15 @@ object HtmlSanitizer {
         if (key.startsWith("on")) return false
         if (key in urlAttributes && dangerousUrl(value)) return false
         return true
+    }
+
+    /** A book-local stylesheet. Remote and script URLs are dropped. */
+    private fun localStylesheet(attrs: List<Pair<String, String>>): Boolean {
+        val rel = attrs.firstOrNull { it.first.equals("rel", true) }?.second?.lowercase().orEmpty()
+        val href = attrs.firstOrNull { it.first.equals("href", true) }?.second?.trim().orEmpty()
+        if (href.isEmpty() || dangerousUrl(href) || href.contains("://")) return false
+        val kinds = rel.split(Regex("\\s+"))
+        return "stylesheet" in kinds || href.substringBefore('?').endsWith(".css", ignoreCase = true)
     }
 
     private fun dangerousUrl(value: String): Boolean {

@@ -40,18 +40,23 @@ object ImportScheduler {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures)
     private val gate = Mutex()
+    private var current: kotlinx.coroutines.Job? = null
+
+    fun cancel() {
+        current?.cancel()
+    }
 
     fun enqueue(context: Context, uris: List<Uri>) {
         val app = context.applicationContext
         status.value = ImportNotice(ids.incrementAndGet(), IMPORTING)
-        scope.launch {
+        current = scope.launch {
             gate.withLock {
                 val message = try {
-                    DeviceBookImporter(app).importAll(uris) {
-                        status.value = ImportNotice(ids.incrementAndGet(), IMPORTING)
+                    DeviceBookImporter(app).importAll(uris) { progress ->
+                        status.value = ImportNotice(ids.incrementAndGet(), progress)
                     }
                 } catch (cancelled: CancellationException) {
-                    throw cancelled
+                    "Import cancelled."
                 } catch (error: Throwable) {
                     CrashLog.record(File(app.filesDir, "crash.log"), Thread.currentThread(), error)
                     when (error) {

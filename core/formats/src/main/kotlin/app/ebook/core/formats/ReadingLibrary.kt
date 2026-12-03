@@ -21,6 +21,7 @@ data class LoadedReading(
     val chapters: List<LoadedChapter>,
     val pages: List<File>,
     val contentRoot: File,
+    val pageCount: Int = pages.size,
 )
 
 /** App-private shelf. [Book.sourceUri] stays the SAF URI; the reading copy lives under [root]. */
@@ -148,13 +149,21 @@ class ReadingLibrary(private val root: File) {
         doomed.forEach { remove(it) }
     }
 
-    fun updateText(book: Book, speakable: String, pageRelativePaths: List<String>? = null) {
+    fun updateText(
+        book: Book,
+        speakable: String,
+        pageRelativePaths: List<String>? = null,
+        pageCount: Int? = null,
+    ) {
         val dir = book.readingCopyPath?.let(::File) ?: return
         File(dir, "speakable.txt").writeText(speakable)
-        if (pageRelativePaths != null) {
+        if (pageRelativePaths != null || pageCount != null) {
             val meta = readMeta(dir).toMutableMap()
-            meta["mode"] = ReadMode.PAGES.name
-            meta["pages"] = pageRelativePaths
+            if (pageRelativePaths != null) {
+                meta["mode"] = ReadMode.PAGES.name
+                meta["pages"] = pageRelativePaths
+            }
+            if (pageCount != null) meta["pageCount"] = pageCount
             writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
         }
         bumpContent()
@@ -225,6 +234,8 @@ class ReadingLibrary(private val root: File) {
             LoadedChapter(map["title"].jsonString().ifBlank { book.title }, file.readText(), file.parentFile ?: dir)
         }
         val pages = meta["pages"].jsonList().map { File(dir, it.jsonString()) }.filter { it.isFile }
+        val declared = (meta["pageCount"] as? Long)?.toInt() ?: (meta["pageCount"] as? Int)
+        val pageCount = (declared ?: pages.size).coerceAtLeast(pages.size)
         return LoadedReading(
             title = meta["title"].jsonString().ifBlank { book.title },
             authors = meta["authors"].jsonList().map { it.jsonString() },
@@ -235,6 +246,7 @@ class ReadingLibrary(private val root: File) {
             chapters = chapters,
             pages = pages,
             contentRoot = contentRoot,
+            pageCount = pageCount,
         )
     }
 

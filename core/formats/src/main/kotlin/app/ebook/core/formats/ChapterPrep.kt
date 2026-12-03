@@ -12,7 +12,7 @@ import java.io.File
 object ChapterPrep {
     data class Prepared(val linkedHtml: String, val plain: String, val elapsedNs: Long)
 
-    private const val PARSER_VERSION = 2
+    private const val PARSER_VERSION = 3
 
     private val cache = object : LinkedHashMap<String, Prepared>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Prepared>?) = size > 32

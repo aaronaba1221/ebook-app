@@ -433,6 +433,11 @@ class MainActivity : ComponentActivity() {
                                 onDeleteBook = ::deleteBook,
                                 accepted = accepted,
                                 statusMessage = importMessage,
+                                onCancelImport = if (importMessage?.startsWith("Importing") == true) {
+                                    { ImportScheduler.cancel() }
+                                } else {
+                                    null
+                                },
                                 loaded = books != null,
                                 backdrop = {
                                     val fontScale = LocalDensity.current.fontScale
@@ -481,6 +486,12 @@ class MainActivity : ComponentActivity() {
                                     resumed = resumed,
                                 ),
                                 onDelete = openBook?.let { book -> { deleteBook(book) } },
+                                onEnsurePage = { page ->
+                                    val current = openBook
+                                    if (current != null) {
+                                        scope.launch(Dispatchers.IO) { importer.renderPdfPage(current, page) }
+                                    }
+                                },
                                 onReimport = openBook?.let { book ->
                                     {
                                         scope.launch {

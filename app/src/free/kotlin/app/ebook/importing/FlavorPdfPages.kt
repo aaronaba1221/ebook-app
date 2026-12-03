@@ -10,6 +10,17 @@ import java.io.File
  * rejects the prebuilt libpdfium.so. Exceptions propagate to the importer.
  */
 object FlavorPdfPages {
+    fun pageCount(pdf: File): Int = PlatformPdfPages.pageCount(pdf)
+
     fun render(pdf: File, pageDir: File, isActive: () -> Boolean = { true }): List<File> =
         PlatformPdfPages.render(pdf, pageDir, isActive)
+
+    fun renderRange(
+        pdf: File,
+        pageDir: File,
+        start: Int,
+        endExclusive: Int,
+        isActive: () -> Boolean = { true },
+        onPage: (Int) -> Unit = {},
+    ): List<File> = PlatformPdfPages.renderRange(pdf, pageDir, start, endExclusive, isActive, onPage)
 }

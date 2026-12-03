@@ -51,6 +51,7 @@ fun LibraryScreen(
     accepted: AcceptedFileTypes.Catalog,
     modifier: Modifier = Modifier,
     statusMessage: String? = null,
+    onCancelImport: (() -> Unit)? = null,
     loaded: Boolean = true,
     backdrop: @Composable () -> Unit = {},
 ) {
@@ -100,7 +101,14 @@ fun LibraryScreen(
                 }
             }
             if (!statusMessage.isNullOrBlank()) {
-                item { Text(statusMessage, style = MaterialTheme.typography.bodyLarge) }
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(statusMessage, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        if (onCancelImport != null && statusMessage.startsWith("Importing")) {
+                            TextButton(onClick = onCancelImport) { Text("Cancel") }
+                        }
+                    }
+                }
             }
             item { Button(onClick = onImport) { Text("Import a book") } }
             item { TextButton(onClick = { showTypes = true }) { Text("Accepted file types") } }

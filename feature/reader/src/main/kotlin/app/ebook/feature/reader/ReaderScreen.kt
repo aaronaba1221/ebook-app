@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,7 @@ import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.ReadMode
 import app.ebook.core.model.Book
+import java.io.File
 import app.ebook.core.model.TextRange
 import app.ebook.ui.theme.ArtThemes
 import app.ebook.ui.theme.HighlightSettings
@@ -112,6 +114,7 @@ fun ReaderScreen(
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
     onReimport: (() -> Unit)? = null,
+    onEnsurePage: (Int) -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -126,7 +129,7 @@ fun ReaderScreen(
     }
     val colors = ReaderPalettes.of(chrome.pageTheme)
     val fontScale = LocalDensity.current.fontScale
-    val pageMode = reading.mode == ReadMode.PAGES && reading.pages.isNotEmpty()
+    val pageMode = reading.mode == ReadMode.PAGES && reading.pageCount > 0
     val showArt = ReaderBackgroundMath.showArt(chrome.backgroundStrength, fontScale, pageMode)
     var idle by remember { mutableStateOf(true) }
     LaunchedEffect(idle, chrome.resumed, chrome.speaking) {
@@ -195,7 +198,7 @@ fun ReaderScreen(
                         Text("Fixed layout", style = MaterialTheme.typography.labelLarge, color = Color(colors.text))
                     }
                     if (pageMode) {
-                        PageReader(reading, Modifier.weight(1f)) { idle = false }
+                        PageReader(reading, book, Modifier.weight(1f), onEnsurePage) { idle = false }
                     } else if (reading.chapters.isNotEmpty()) {
                         ChapterReader(
                             reading = reading,
@@ -332,11 +335,32 @@ private fun ChapterReader(
         ReadAloudMarks.page(linked, css)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "${chapter.title} (${index + 1} of ${reading.chapters.size})",
-            style = MaterialTheme.typography.titleMedium,
-            color = Color(textColor),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            TextButton(
+                onClick = {
+                    if (index > 0) {
+                        onIndex(index - 1)
+                        onActivity()
+                    }
+                },
+                enabled = index > 0,
+            ) { Text("‹") }
+            Text(
+                "${chapter.title} (${index + 1} of ${reading.chapters.size})",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(textColor),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    if (index < reading.chapters.lastIndex) {
+                        onIndex(index + 1)
+                        onActivity()
+                    }
+                },
+                enabled = index < reading.chapters.lastIndex,
+            ) { Text("›") }
+        }
         if (pageHtml == null) {
             Text("Opening chapter…", modifier = Modifier.weight(1f), color = Color(textColor))
         } else {
@@ -355,20 +379,6 @@ private fun ChapterReader(
                 onScroll = onScroll,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = {
-                if (index > 0) {
-                    onIndex(index - 1)
-                    onActivity()
-                }
-            }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = {
-                if (index < reading.chapters.lastIndex) {
-                    onIndex(index + 1)
-                    onActivity()
-                }
-            }, enabled = index < reading.chapters.lastIndex) { Text("Next") }
         }
     }
 }
@@ -479,31 +489,49 @@ private class ChapterWebHolder {
 private const val PREP_LOG = "ChapterPrep"
 
 @Composable
-private fun PageReader(reading: LoadedReading, modifier: Modifier, onTurn: () -> Unit) {
-    var index by remember(reading.pages) { mutableIntStateOf(0) }
-    val page = reading.pages[index.coerceIn(0, reading.pages.lastIndex)]
-    val bitmap by produceState<Bitmap?>(null, page.path) {
-        value = withContext(Dispatchers.IO) { decodeSampled(page.path, 1600) }
+private fun PageReader(
+    reading: LoadedReading,
+    book: Book?,
+    modifier: Modifier,
+    onEnsurePage: (Int) -> Unit,
+    onTurn: () -> Unit,
+) {
+    val count = reading.pageCount.coerceAtLeast(1)
+    var index by remember(reading.contentRoot, count) { mutableIntStateOf(0) }
+    val safe = index.coerceIn(0, count - 1)
+    val pageFile = pdfPageFile(book, reading, safe)
+    var tick by remember(pageFile.path) { mutableIntStateOf(0) }
+    LaunchedEffect(pageFile.path, tick) {
+        if (!pageFile.isFile) onEnsurePage(safe)
+    }
+    val bitmap by produceState<Bitmap?>(null, pageFile.path, tick, pageFile.length()) {
+        value = withContext(Dispatchers.IO) {
+            if (!pageFile.isFile) null else decodeSampled(pageFile.path, 1600)
+        }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Page ${index + 1} of ${reading.pages.size}", style = MaterialTheme.typography.titleMedium)
+        Text("Page ${safe + 1} of $count", style = MaterialTheme.typography.titleMedium)
         val image = bitmap
         if (image != null) {
             Image(
                 bitmap = image.asImageBitmap(),
-                contentDescription = "Page ${index + 1}",
+                contentDescription = "Page ${safe + 1}",
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         } else {
             Text("Loading page…", modifier = Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { if (index > 0) { index--; onTurn() } }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = { if (index < reading.pages.lastIndex) { index++; onTurn() } }, enabled = index < reading.pages.lastIndex) {
-                Text("Next")
-            }
+            TextButton(onClick = { if (safe > 0) { index = safe - 1; onTurn() } }, enabled = safe > 0) { Text("‹") }
+            TextButton(onClick = { if (safe < count - 1) { index = safe + 1; tick++; onTurn() } }, enabled = safe < count - 1) { Text("›") }
         }
     }
+}
+
+private fun pdfPageFile(book: Book?, reading: LoadedReading, index: Int): File {
+    reading.pages.firstOrNull { it.name == "page-%04d.png".format(index + 1) }?.let { return it }
+    val root = book?.readingCopyPath?.let(::File) ?: reading.contentRoot
+    return File(root, "pages/page-%04d.png".format(index + 1))
 }
 
 private fun decodeSampled(path: String, maxSide: Int): Bitmap? {
