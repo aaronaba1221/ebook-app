@@ -508,10 +508,9 @@ class MainActivity : ComponentActivity() {
                                     if (movedChapter) chapterIndex = place.chapter
                                     if (place.scrollY >= 0) pendingScroll = place.scrollY
                                     val active = speaking || playbackChapter >= 0
-                                    if (!active) return@onSpeakPlace
-                                    if (movedChapter) {
+                                    if (active && movedChapter) {
                                         pendingNarration = place
-                                    } else {
+                                    } else if (active) {
                                         val text = if (pageMode) {
                                             reading?.speakableText.orEmpty().ifBlank { reportedPlain }.ifBlank { chapterPlain }
                                         } else {

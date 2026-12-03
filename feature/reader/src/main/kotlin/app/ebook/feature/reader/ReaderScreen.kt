@@ -501,7 +501,8 @@ private fun ChapterPage(
                 holder.ignoreScrollUntilMs = android.os.SystemClock.uptimeMillis() + 300L
                 web.post {
                     val y = if (scrollY == ReaderNav.SCROLL_END) {
-                        val max = ((web.contentHeight * web.scale) - web.height).toInt().coerceAtLeast(0)
+                        val density = web.resources.displayMetrics.density
+                        val max = ((web.contentHeight * density) - web.height).toInt().coerceAtLeast(0)
                         onScroll(max)
                         max
                     } else {
@@ -533,7 +534,8 @@ private fun ChapterPage(
 
 private fun reportMetrics(web: WebView, onMetrics: (Int, Int) -> Unit) {
     val viewport = web.height.coerceAtLeast(1)
-    val content = (web.contentHeight * web.scale).toInt().coerceAtLeast(viewport)
+    val density = web.resources.displayMetrics.density
+    val content = (web.contentHeight * density).toInt().coerceAtLeast(viewport)
     onMetrics(viewport, content)
 }
 
