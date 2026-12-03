@@ -617,11 +617,12 @@ class MainActivity : ComponentActivity() {
                                                         playbackNotice = cue.message
                                                     } else {
                                                         playbackNotice = null
-                                                        chapterTitle = "Page ${page + 1}"
+                                                        val pageTitle = "Page ${page + 1}"
+                                                        chapterTitle = pageTitle
                                                         chapterPlain = cue.text
                                                         reportedPlain = cue.text
-                                                        reportedTitle = chapterTitle
-                                                        readAloud(cue.text, chapterTitle, savedChar.takeIf { it > 0 })
+                                                        reportedTitle = pageTitle
+                                                        readAloud(cue.text, pageTitle, savedChar.takeIf { it > 0 })
                                                         val following = PdfPageSpeech.nextPage(page, reading?.pageCount ?: 0)
                                                         if (following != null) {
                                                             withContext(Dispatchers.IO) { importer.pageSpeech(book, following) }
