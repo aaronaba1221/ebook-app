@@ -51,6 +51,8 @@ fun ReadiumEpub(
     onToggleChrome: () -> Unit,
     onFailure: (String, Boolean) -> Unit,
     highlightOffset: Int = 0,
+    voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
+    onRejoinVoice: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -65,6 +67,8 @@ fun ReadiumEpub(
     val containerId = remember { View.generateViewId() }
     var host by remember { mutableStateOf<FragmentContainerView?>(null) }
     var fragment by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
+    var userMoved by remember { mutableStateOf(false) }
+    var following by remember { mutableStateOf(false) }
 
     LaunchedEffect(file.absolutePath) {
         when (val opened = ReadiumBooks.open(context, file)) {
@@ -102,14 +106,23 @@ fun ReadiumEpub(
         Row(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxHeight().weight(ReaderGestures.EDGE_FRACTION).clickable {
+                    userMoved = true
                     fragment?.goBackward(animated = true)
                 },
             )
             Box(
                 Modifier.fillMaxHeight().weight(1f - 2 * ReaderGestures.EDGE_FRACTION).clickable(onClick = onToggleChrome),
-            )
+            ) {
+                if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
+                    androidx.compose.material3.TextButton(
+                        onClick = onRejoinVoice,
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
+                    ) { Text("Back to voice") }
+                }
+            }
             Box(
                 Modifier.fillMaxHeight().weight(ReaderGestures.EDGE_FRACTION).clickable {
+                    userMoved = true
                     fragment?.goForward(animated = true)
                 },
             )
@@ -149,10 +162,24 @@ fun ReadiumEpub(
             if (!seen) {
                 seen = true
                 onMoved(ours)
+            } else if (following) {
+                following = false
+                onMoved(ours)
+            } else if (userMoved) {
+                userMoved = false
+                onTurned(ours, ReadiumNarration.text(spans))
             } else {
                 onTurned(ours, ReadiumNarration.text(spans))
             }
         }
+    }
+
+    LaunchedEffect(fragment, spans, highlightOffset, voiceFollow) {
+        val nav = fragment ?: return@LaunchedEffect
+        if (voiceFollow != ReaderSession.VoiceFollow.FOLLOWING || spans.isEmpty()) return@LaunchedEffect
+        val span = spans.firstOrNull { highlightOffset in it.range } ?: spans.firstOrNull() ?: return@LaunchedEffect
+        following = true
+        nav.go(span.locator, false)
     }
 
     LaunchedEffect(fragment, spans, theme, highlightOffset) {

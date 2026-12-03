@@ -99,13 +99,13 @@ class ReadAloudDisclosurePreferencesTest {
         assertFalse(prefs.continueWhileTurning.first())
     }
 
-    @Test fun readiumNavigatorDefaultsOffAndPersists() = runBlocking {
+    @Test fun previousReaderDefaultsOffAndPersists() = runBlocking {
         val store = PreferenceDataStoreFactory.create(
             produceFile = { File(tmp, "readium.preferences_pb") },
         )
         val prefs = ReadAloudDisclosurePreferences(store)
-        assertFalse(prefs.readiumNavigator.first())
-        prefs.setReadiumNavigator(true)
-        assertTrue(prefs.readiumNavigator.first())
+        assertFalse(prefs.usePreviousReader.first())
+        prefs.setUsePreviousReader(true)
+        assertTrue(prefs.usePreviousReader.first())
     }
 }

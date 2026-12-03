@@ -29,9 +29,13 @@ class ReaderSession(
         val continueWhenTurning: Boolean = false,
         val layout: ReaderLayout = ReaderLayout.PAGED,
         val chromeVisible: Boolean = true,
-        val readiumNavigator: Boolean = false,
+        val legacyReader: Boolean = false,
+        val voiceFollow: VoiceFollow = VoiceFollow.FOLLOWING,
         val pendingSeek: Boolean = false,
     )
+
+    /** FOLLOWING turns the page with the voice. A manual turn sets DETACHED until Play or Back to voice. */
+    enum class VoiceFollow { FOLLOWING, DETACHED }
 
     enum class Play { IDLE, PLAYING, PAUSED }
 
@@ -51,8 +55,13 @@ class ReaderSession(
         states.value = states.value.copy(layout = layout, touched = true)
     }
 
-    fun setReadiumNavigator(enabled: Boolean) {
-        states.value = states.value.copy(readiumNavigator = enabled)
+    /** The previous WebView reader. Off by default, so text books open in Readium. */
+    fun setLegacyReader(enabled: Boolean) {
+        states.value = states.value.copy(legacyReader = enabled)
+    }
+
+    fun rejoinVoice() {
+        states.value = states.value.copy(voiceFollow = VoiceFollow.FOLLOWING)
     }
 
     fun setZoom(zoom: Float) {
@@ -122,6 +131,7 @@ class ReaderSession(
                 touched = true,
                 ready = true,
                 pendingSeek = false,
+                voiceFollow = VoiceFollow.DETACHED,
             )
             TurnWhileSpeaking.PAUSE -> {
                 speech.pause()
@@ -131,14 +141,27 @@ class ReaderSession(
                     touched = true,
                     ready = true,
                     pendingSeek = false,
+                    voiceFollow = VoiceFollow.DETACHED,
                 )
             }
             TurnWhileSpeaking.SEEK -> {
                 if (text.isBlank()) {
-                    states.value = current.copy(locator = parked, touched = true, ready = true, pendingSeek = true)
+                    states.value = current.copy(
+                        locator = parked,
+                        touched = true,
+                        ready = true,
+                        pendingSeek = true,
+                        voiceFollow = VoiceFollow.DETACHED,
+                    )
                 } else {
                     speech.seekTo(app.ebook.core.model.SeekTo(parked.sentenceIndex(), parked.charOffset()))
-                    states.value = current.copy(locator = parked, touched = true, ready = true, pendingSeek = false)
+                    states.value = current.copy(
+                        locator = parked,
+                        touched = true,
+                        ready = true,
+                        pendingSeek = false,
+                        voiceFollow = VoiceFollow.DETACHED,
+                    )
                 }
             }
         }
@@ -157,7 +180,12 @@ class ReaderSession(
         val current = states.value
         val request = SpeechRequest(source, text, title, current.locator)
         if (!speech.start(source, request)) return
-        states.value = current.copy(play = Play.PLAYING, pendingSeek = false, ready = true)
+        states.value = current.copy(
+            play = Play.PLAYING,
+            pendingSeek = false,
+            ready = true,
+            voiceFollow = VoiceFollow.FOLLOWING,
+        )
     }
 
     fun pause() {

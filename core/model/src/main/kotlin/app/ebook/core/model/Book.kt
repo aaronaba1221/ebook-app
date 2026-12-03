@@ -31,6 +31,15 @@ enum class BookFormat(val mimeTypes: Set<String>) {
     }
 }
 
+/** Text formats that open in the Readium navigator. Fixed pages stay on our own viewer. */
+fun BookFormat.readsAsText(): Boolean = when (this) {
+    BookFormat.EPUB, BookFormat.MOBI, BookFormat.AZW3, BookFormat.FB2,
+    BookFormat.TXT, BookFormat.HTML, BookFormat.MARKDOWN, BookFormat.RTF,
+    BookFormat.DOCX, BookFormat.XPS,
+    -> true
+    else -> false
+}
+
 /** A book in the library. [sourceUri] is a persisted SAF content URI string. */
 data class Book(
     val id: String,

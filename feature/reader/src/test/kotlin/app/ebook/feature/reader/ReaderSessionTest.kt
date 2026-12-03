@@ -132,8 +132,26 @@ class ReaderSessionTest {
         val (session, _) = session()
         assertFalse(session.state.value.continueWhenTurning)
         assertEquals(ReaderLayout.PAGED, session.state.value.layout)
-        assertFalse(session.state.value.readiumNavigator)
+        assertFalse(session.state.value.legacyReader)
+        assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
         assertFalse(ReaderGestures.VOLUME_KEYS_TURN_PAGES)
+    }
+
+    @Test fun aManualTurnDetachesAndPlayOrBackToVoiceRejoins() {
+        val (session, engine) = session()
+        session.restore(Locator.reflowStart())
+        session.play(NarrationSource.PLAY_BUTTON, text, null)
+        assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
+        session.turn(PageTurn.EDGE_TAP, nextPage(), text)
+        assertEquals(ReaderSession.VoiceFollow.DETACHED, session.state.value.voiceFollow)
+        assertEquals(1, engine.starts.size)
+        session.rejoinVoice()
+        assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
+        assertEquals(1, engine.starts.size)
+        session.turn(PageTurn.SWIPE, Locator.reflowStart(), text)
+        assertEquals(ReaderSession.VoiceFollow.DETACHED, session.state.value.voiceFollow)
+        session.play(NarrationSource.PLAY_BUTTON, text, null)
+        assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
     }
 
     @Test fun theFakeClockDrivesTheHighlightOffset() {

@@ -148,6 +148,8 @@ fun ReaderScreen(
     onReadiumText: (String) -> Unit = {},
     onReadiumFailed: (String, Boolean) -> Unit = { _, _ -> },
     highlightOffset: Int = 0,
+    voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
+    onRejoinVoice: () -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -296,6 +298,8 @@ fun ReaderScreen(
                             onToggleChrome = onToggleChrome,
                             onFailure = onReadiumFailed,
                             highlightOffset = highlightOffset,
+                            voiceFollow = voiceFollow,
+                            onRejoinVoice = onRejoinVoice,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                     } else if (reading.chapters.isNotEmpty()) {

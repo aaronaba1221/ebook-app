@@ -52,6 +52,7 @@ import app.ebook.core.model.placeMediaType
 import app.ebook.core.model.NarrationRuns
 import app.ebook.core.model.NarrationSource
 import app.ebook.core.model.PageTurn
+import app.ebook.core.model.readsAsText
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.ListenStart
 import app.ebook.feature.player.ReadAloudHost
@@ -255,9 +256,9 @@ class MainActivity : FragmentActivity() {
             val liveSpeed by (transport?.speed ?: idleSpeed).collectAsState()
             val savedSpeed by disclosure.playbackSpeed.collectAsState(initial = PlaybackRate.TRACK)
             val continueWhileTurning by disclosure.continueWhileTurning.collectAsState(initial = false)
-            val readiumNavigator by disclosure.readiumNavigator.collectAsState(initial = false)
+            val usePreviousReader by disclosure.usePreviousReader.collectAsState(initial = false)
             LaunchedEffect(continueWhileTurning) { session.setContinueWhenTurning(continueWhileTurning) }
-            LaunchedEffect(readiumNavigator) { session.setReadiumNavigator(readiumNavigator) }
+            LaunchedEffect(usePreviousReader) { session.setLegacyReader(usePreviousReader) }
             fun parked(chapter: Int, scrollY: Int, fraction: Float, charOffset: Int): Locator {
                 val format = openBook?.format ?: BookFormat.EPUB
                 return turnedLocator(format, chapter, scrollY, fraction, charOffset, session.state.value.locator.zoom())
@@ -668,7 +669,7 @@ class MainActivity : FragmentActivity() {
                                 chromeVisible = place.chromeVisible,
                                 onToggleChrome = { session.toggleChrome() },
                                 readiumFile = openBook?.takeIf {
-                                    place.readiumNavigator && it.format == BookFormat.EPUB && place.ready
+                                    place.ready && !place.legacyReader && it.format.readsAsText()
                                 }?.readingCopyPath?.let { java.io.File(it, "book.epub") }?.takeIf { it.isFile },
                                 initialLocator = place.locator,
                                 onReadiumMoved = { locator -> session.notePlace(locator, touch = false) },
@@ -681,8 +682,10 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onReadiumFailed = { message, restricted ->
                                     playbackNotice = message
-                                    if (restricted) session.setReadiumNavigator(false)
+                                    if (!restricted) session.setLegacyReader(true)
                                 },
+                                voiceFollow = place.voiceFollow,
+                                onRejoinVoice = { session.rejoinVoice() },
                                 highlightOffset = chapterPlan.utterances.getOrNull(sentenceIndex)?.let { utterance ->
                                     val word = (transport?.highlight ?: idleHighlight).value?.word
                                     if (word == null) place.locator.charOffset()
