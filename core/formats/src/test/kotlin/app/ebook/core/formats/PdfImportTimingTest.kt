@@ -27,6 +27,7 @@ class PdfImportTimingTest {
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         assertEquals(300, sketch.pageCount)
         assertEquals(3, openable)
+        assertEquals("Importing 12/340", PdfImportPlan.label(12, 340))
         assertTrue(elapsedMs < 2_000, "first openable decision took ${elapsedMs}ms")
         println("pdf-openable ms=$elapsedMs pages=$openable of ${sketch.pageCount}")
     }

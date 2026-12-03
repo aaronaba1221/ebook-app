@@ -65,7 +65,8 @@ class DeviceBookImporter(private val context: Context) {
         installCodecs()
     }
 
-    fun books(): List<Book> = library.books().filterNot { it.importing }
+    /** Includes a book that is still importing so the shelf can show page progress. */
+    fun books(): List<Book> = library.books()
 
     fun dropUnfinished() = library.removeUnfinished()
 
@@ -220,7 +221,6 @@ class DeviceBookImporter(private val context: Context) {
                         }
                         val ready = library.markReady(book)
                         placeholder = ready
-                        onStatus("Importing…")
                         if (outcome.document.needsPlatformPdf) {
                             pdfBackground.launch {
                                 try {
@@ -337,8 +337,10 @@ class DeviceBookImporter(private val context: Context) {
                 while (isActive) {
                     delay(5_000)
                     if (PdfImportPlan.stalled(last.get(), System.currentTimeMillis())) {
+                        val message = "This PDF made no progress for 60 seconds."
                         logImport("pdf stalled bytes=${source.length()} ${PdfRenderTrace.last}")
-                        throw IllegalStateException("This PDF made no progress for 60 seconds.")
+                        onStatus(message)
+                        throw IllegalStateException(message)
                     }
                 }
             }

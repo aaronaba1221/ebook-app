@@ -75,36 +75,50 @@ fun LibraryScreen(
                 }
             }
             items(content.books, key = { it.id }) { book ->
+                val progress = statusMessage?.takeIf { book.importing && it.startsWith("Importing") }
                 Row(
                     Modifier.fillMaxWidth().combinedClickable(
-                        onClick = { onOpenBook(book) },
-                        onLongClick = { menuFor = book.id },
+                        onClick = { if (!book.importing) onOpenBook(book) },
+                        onLongClick = { if (!book.importing) menuFor = book.id },
                     ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(book.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    TextButton(
-                        onClick = { menuFor = book.id },
-                        modifier = Modifier.semantics { contentDescription = "Delete ${book.title}" },
-                    ) { Text("⋮") }
-                    DropdownMenu(expanded = menuFor == book.id, onDismissRequest = { menuFor = null }) {
-                        Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                onClick = {
-                                    menuFor = null
-                                    confirm = book
-                                },
-                            )
+                    Column(Modifier.weight(1f)) {
+                        Text(book.title, style = MaterialTheme.typography.bodyLarge)
+                        if (progress != null) {
+                            Text(progress, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (progress != null && onCancelImport != null) {
+                        TextButton(onClick = onCancelImport) { Text("Cancel") }
+                    } else {
+                        TextButton(
+                            onClick = { menuFor = book.id },
+                            modifier = Modifier.semantics { contentDescription = "Delete ${book.title}" },
+                        ) { Text("⋮") }
+                        DropdownMenu(expanded = menuFor == book.id, onDismissRequest = { menuFor = null }) {
+                            Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete") },
+                                    onClick = {
+                                        menuFor = null
+                                        confirm = book
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (!statusMessage.isNullOrBlank()) {
+            val banner = statusMessage?.takeIf { message ->
+                message.isNotBlank() && content.books.none { it.importing && message.startsWith("Importing") }
+            }
+            if (banner != null) {
+                val text = banner
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(statusMessage, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (onCancelImport != null && statusMessage.startsWith("Importing")) {
+                        Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        if (onCancelImport != null && text.startsWith("Importing")) {
                             TextButton(onClick = onCancelImport) { Text("Cancel") }
                         }
                     }
