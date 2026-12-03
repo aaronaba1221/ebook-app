@@ -31,11 +31,11 @@ import kotlin.math.min
  * one is still correct.
  */
 internal object PlatformPdfPages {
-    fun pageCount(pdf: File): Int = PdfRenderGate.call(pdf) {
-        open(pdf).use { renderer ->
-            PdfRenderTrace.last = "framework:${renderer.pageCount} bytes=${pdf.length()}"
-            renderer.pageCount
-        }
+    fun pageCount(pdf: File): Int = PdfRenderGate.call(pdf) { pageCountNow(pdf) }
+
+    internal fun pageCountNow(pdf: File): Int = open(pdf).use { renderer ->
+        PdfRenderTrace.last = "framework:${renderer.pageCount} bytes=${pdf.length()}"
+        renderer.pageCount
     }
 
     fun render(
@@ -56,6 +56,17 @@ internal object PlatformPdfPages {
         isActive: () -> Boolean = { true },
         onPage: (Int) -> Unit = {},
     ): List<File> = PdfRenderGate.call(pdf) {
+        renderRangeNow(pdf, pageDir, start, endExclusive, isActive, onPage)
+    }
+
+    internal fun renderRangeNow(
+        pdf: File,
+        pageDir: File,
+        start: Int,
+        endExclusive: Int,
+        isActive: () -> Boolean = { true },
+        onPage: (Int) -> Unit = {},
+    ): List<File> {
         pageDir.mkdirs()
         open(pdf).use { renderer ->
             val last = minOf(endExclusive, renderer.pageCount)
@@ -80,8 +91,11 @@ internal object PlatformPdfPages {
     }
 
     /** One page at the width the screen asked for. The bitmap is not written to disk. */
-    fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? = PdfRenderGate.call(pdf) {
-        if (index < 0) {
+    fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? =
+        PdfRenderGate.call(pdf) { renderBitmapNow(pdf, index, targetWidthPx) }
+
+    internal fun renderBitmapNow(pdf: File, index: Int, targetWidthPx: Int): Bitmap? {
+        return if (index < 0) {
             null
         } else {
             open(pdf).use { renderer ->
@@ -151,14 +165,16 @@ internal fun pdfFitScales(pageWidth: Int, pageHeight: Int, bitmapWidth: Int, bit
 internal object PdfRenderGate {
     private val threads = ConcurrentHashMap<String, ExecutorService>()
 
-    fun <T> call(pdf: File, block: () -> T): T {
+    fun <T> call(pdf: File, timeoutMs: Long = PdfImportPlan.WATCHDOG_MS, block: () -> T): T {
         val key = pdf.absolutePath
         val exec = threads.computeIfAbsent(key) { Executors.newSingleThreadExecutor() }
         val future = exec.submit<T> { block() }
         return try {
-            future.get(PdfImportPlan.WATCHDOG_MS, TimeUnit.MILLISECONDS)
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (timedOut: TimeoutException) {
+            future.cancel(true)
             threads.remove(key, exec)
+            exec.shutdownNow()
             PdfRenderTrace.last = "stalled:${pdf.length()}"
             throw IllegalStateException("This PDF made no progress for 60 seconds.")
         } catch (failed: ExecutionException) {

@@ -14,10 +14,16 @@ import java.io.File
  * and reports no pages; that empty list is what the reader shows as "no pages yet."
  */
 object FlavorPdfPages {
-    fun pageCount(pdf: File): Int = try {
-        pdfiumPageCount(pdf)
-    } catch (_: Exception) {
-        PlatformPdfPages.pageCount(pdf)
+    fun pageCount(pdf: File): Int = PdfRenderGate.call(pdf) {
+        try {
+            pdfiumPageCount(pdf)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: InterruptedException) {
+            throw InterruptedException("PDF page count cancelled")
+        } catch (_: Exception) {
+            PlatformPdfPages.pageCountNow(pdf)
+        }
     }
 
     fun render(pdf: File, pageDir: File, isActive: () -> Boolean = { true }): List<File> {
@@ -32,7 +38,7 @@ object FlavorPdfPages {
         endExclusive: Int,
         isActive: () -> Boolean = { true },
         onPage: (Int) -> Unit = {},
-    ): List<File> {
+    ): List<File> = PdfRenderGate.call(pdf) {
         val pdfium = try {
             renderPdfium(pdf, pageDir, isActive, start, endExclusive, onPage)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -41,11 +47,14 @@ object FlavorPdfPages {
             PdfRenderTrace.last = "pdfium-failed:${error.javaClass.simpleName}:${error.message}"
             emptyList()
         }
-        if (pdfium.isNotEmpty() || endExclusive <= start) return pdfium
-        return PlatformPdfPages.renderRange(pdf, pageDir, start, endExclusive, isActive, onPage)
+        if (pdfium.isNotEmpty() || endExclusive <= start) {
+            pdfium
+        } else {
+            PlatformPdfPages.renderRangeNow(pdf, pageDir, start, endExclusive, isActive, onPage)
+        }
     }
 
-    fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? {
+    fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? = PdfRenderGate.call(pdf) {
         val drawn = try {
             renderPdfiumBitmap(pdf, index, targetWidthPx)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -54,7 +63,7 @@ object FlavorPdfPages {
             PdfRenderTrace.last = "pdfium-failed:${error.javaClass.simpleName}:${error.message}"
             null
         }
-        return drawn ?: PlatformPdfPages.renderBitmap(pdf, index, targetWidthPx)
+        drawn ?: PlatformPdfPages.renderBitmapNow(pdf, index, targetWidthPx)
     }
 
     private fun pdfiumPageCount(pdf: File): Int {
