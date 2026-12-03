@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +65,8 @@ import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.ReadMode
 import app.ebook.core.model.Book
+import app.ebook.core.model.Locator
+import app.ebook.core.model.PageTurn
 import app.ebook.core.model.TextRange
 import app.ebook.ui.theme.ArtThemes
 import app.ebook.ui.theme.HighlightSettings
@@ -131,9 +134,19 @@ fun ReaderScreen(
     onScroll: (Int) -> Unit = {},
     onReimport: (() -> Unit)? = null,
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap? = { _, _ -> null },
-    onSpeakPlace: (ReaderNav.Place) -> Unit = {},
+    onSpeakPlace: (ReaderNav.Place, PageTurn) -> Unit = { _, _ -> },
     zoom: Float = 1f,
     onZoom: (Float) -> Unit = {},
+    layout: ReaderLayout = ReaderLayout.PAGED,
+    onLayout: (ReaderLayout) -> Unit = {},
+    chromeVisible: Boolean = true,
+    onToggleChrome: () -> Unit = {},
+    readiumFile: java.io.File? = null,
+    initialLocator: Locator? = null,
+    onReadiumMoved: (Locator) -> Unit = {},
+    onReadiumTurned: (Locator, String) -> Unit = { _, _ -> },
+    onReadiumText: (String) -> Unit = {},
+    onReadiumFailed: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -223,11 +236,10 @@ fun ReaderScreen(
                         val page = chapterIndex.coerceIn(0, count - 1)
                         var chromeOn by remember(book?.id) { mutableStateOf(true) }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            val turnPage = { delta: Int ->
+                            val turnPage = { delta: Int, kind: PageTurn ->
                                 val next = ReaderNav.step(page, count, delta)
                                 if (next != null) {
-                                    onChapterIndex(next)
-                                    onSpeakPlace(ReaderNav.Place(next, 0, 0f))
+                                    onSpeakPlace(ReaderNav.Place(next, 0, 0f), kind)
                                     idle = false
                                 }
                             }
@@ -239,7 +251,14 @@ fun ReaderScreen(
                                 onLoadPage = onLoadPage,
                                 onZoom = onZoom,
                                 onToggleChrome = { chromeOn = !chromeOn },
-                                onTurn = turnPage,
+                                onEdge = { zone ->
+                                    when (zone) {
+                                        ReaderGestures.Zone.PREVIOUS -> turnPage(-1, PageTurn.EDGE_TAP)
+                                        ReaderGestures.Zone.NEXT -> turnPage(1, PageTurn.EDGE_TAP)
+                                        ReaderGestures.Zone.CENTER -> { chromeOn = !chromeOn }
+                                    }
+                                },
+                                onTurn = { delta -> turnPage(delta, PageTurn.SWIPE) },
                             )
                             if (chromeOn) {
                                 PageChrome(
@@ -249,7 +268,7 @@ fun ReaderScreen(
                                     playback = playback,
                                     canTurnBack = page > 0,
                                     canTurnForward = page < count - 1,
-                                    onTurn = turnPage,
+                                    onTurn = { delta -> turnPage(delta, PageTurn.CHEVRON) },
                                     text = Color(colors.text),
                                     onBack = onBack,
                                     onDelete = if (onDelete != null && book != null) {
@@ -261,6 +280,22 @@ fun ReaderScreen(
                                 )
                             }
                         }
+                    } else if (readiumFile != null && initialLocator != null) {
+                        if (chromeVisible) {
+                            ScrollSwitch(layout, onLayout, Color(colors.text))
+                        }
+                        ReadiumEpub(
+                            file = readiumFile,
+                            initial = initialLocator,
+                            theme = chrome.pageTheme,
+                            scroll = layout == ReaderLayout.SCROLL,
+                            onReady = onReadiumText,
+                            onMoved = onReadiumMoved,
+                            onTurned = onReadiumTurned,
+                            onToggleChrome = onToggleChrome,
+                            onFailure = onReadiumFailed,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
                     } else if (reading.chapters.isNotEmpty()) {
                         ChapterReader(
                             reading = reading,
@@ -277,6 +312,10 @@ fun ReaderScreen(
                             scrollY = scrollY,
                             onScroll = onScroll,
                             onSpeakPlace = onSpeakPlace,
+                            layout = layout,
+                            chromeVisible = chromeVisible,
+                            onLayout = onLayout,
+                            onToggleChrome = onToggleChrome,
                         )
                     } else {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -289,7 +328,7 @@ fun ReaderScreen(
                             }
                         }
                     }
-                    if (!pageMode) {
+                    if (!pageMode && chromeVisible) {
                         ReaderPlaybackBar(playback, Color(colors.text))
                         Button(onClick = onBack) { Text("Back") }
                     }
@@ -365,20 +404,24 @@ private fun ChapterReader(
     onActivity: () -> Unit,
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
-    onSpeakPlace: (ReaderNav.Place) -> Unit = {},
+    onSpeakPlace: (ReaderNav.Place, PageTurn) -> Unit = { _, _ -> },
+    layout: ReaderLayout = ReaderLayout.PAGED,
+    chromeVisible: Boolean = true,
+    onLayout: (ReaderLayout) -> Unit = {},
+    onToggleChrome: () -> Unit = {},
 ) {
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
     val tooLarge = chapter.html.length > 240_000
     var viewport by androidx.compose.runtime.remember { mutableIntStateOf(1) }
     var contentHeight by androidx.compose.runtime.remember { mutableIntStateOf(1) }
     var lastTurnMs by androidx.compose.runtime.remember { mutableLongStateOf(0L) }
-    fun go(delta: Int) {
+    fun go(delta: Int, kind: PageTurn) {
         val now = android.os.SystemClock.uptimeMillis()
         if (!ReaderNav.acceptTurn(now, lastTurnMs)) return
         val place = ReaderNav.turn(index, reading.chapters.size, scrollY, viewport, contentHeight, delta) ?: return
         lastTurnMs = now
         onScroll(place.scrollY)
-        onSpeakPlace(place)
+        onSpeakPlace(place, kind)
         onActivity()
     }
     val colorHex = "#%06X".format(textColor and 0xFFFFFF)
@@ -414,9 +457,10 @@ private fun ChapterReader(
         ReadAloudMarks.page(linked, css)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (chromeVisible) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             TextButton(
-                onClick = { go(-1) },
+                onClick = { go(-1, PageTurn.CHEVRON) },
                 enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, -1),
             ) { Text("‹") }
             Text(
@@ -426,9 +470,11 @@ private fun ChapterReader(
                 modifier = Modifier.weight(1f),
             )
             TextButton(
-                onClick = { go(1) },
+                onClick = { go(1, PageTurn.CHEVRON) },
                 enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, 1),
             ) { Text("›") }
+            ScrollSwitch(layout, onLayout, Color(textColor))
+        }
         }
         if (tooLarge) {
             Text("This section is too large to open.", modifier = Modifier.weight(1f), color = Color(textColor))
@@ -452,7 +498,15 @@ private fun ChapterReader(
                     viewport = view.coerceAtLeast(1)
                     contentHeight = height.coerceAtLeast(1)
                 },
-                onSwipe = ::go,
+                onSwipe = { go(it, PageTurn.SWIPE) },
+                paged = layout == ReaderLayout.PAGED,
+                onZone = { zone ->
+                    when (zone) {
+                        ReaderGestures.Zone.PREVIOUS -> go(-1, PageTurn.EDGE_TAP)
+                        ReaderGestures.Zone.NEXT -> go(1, PageTurn.EDGE_TAP)
+                        ReaderGestures.Zone.CENTER -> onToggleChrome()
+                    }
+                },
                 resumed = chrome.resumed,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
@@ -483,6 +537,8 @@ private fun ChapterPage(
     onScroll: (Int) -> Unit = {},
     onMetrics: (viewport: Int, content: Int) -> Unit = { _, _ -> },
     onSwipe: (Int) -> Unit = {},
+    paged: Boolean = true,
+    onZone: (ReaderGestures.Zone) -> Unit = {},
     resumed: Boolean = true,
     modifier: Modifier,
 ) {
@@ -518,6 +574,12 @@ private fun ChapterPage(
                             holder.downY = event.y
                             false
                         }
+                        android.view.MotionEvent.ACTION_MOVE -> {
+                            if (!holder.paged) return@setOnTouchListener false
+                            val dx = event.x - holder.downX
+                            val dy = event.y - holder.downY
+                            kotlin.math.abs(dy) > kotlin.math.abs(dx)
+                        }
                         android.view.MotionEvent.ACTION_UP -> {
                             val dx = event.x - holder.downX
                             val dy = event.y - holder.downY
@@ -525,6 +587,10 @@ private fun ChapterPage(
                             if (delta != null && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
                                 holder.onSwipe(delta)
                                 true
+                            } else if (kotlin.math.abs(dx) < 24f && kotlin.math.abs(dy) < 24f && width > 0) {
+                                val zone = ReaderGestures.zone(event.x / width)
+                                holder.onZone(zone)
+                                zone != ReaderGestures.Zone.CENTER
                             } else {
                                 false
                             }
@@ -538,6 +604,8 @@ private fun ChapterPage(
         update = { web ->
             holder.web = web
             holder.onSwipe = onSwipe
+            holder.onZone = onZone
+            holder.paged = paged
             val client = web.webViewClient as? LocalChapterClient
             client?.onWord = { offset -> onWord(chapterTitle, plain, offset) }
             if (web.tag != pageHtml) {
@@ -615,6 +683,8 @@ private class ChapterWebHolder {
     var downX: Float = 0f
     var downY: Float = 0f
     var onSwipe: (Int) -> Unit = {}
+    var onZone: (ReaderGestures.Zone) -> Unit = {}
+    var paged: Boolean = true
 }
 
 private const val PREP_LOG = "ChapterPrep"
@@ -734,6 +804,7 @@ private fun PageReader(
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
     onZoom: (Float) -> Unit,
     onToggleChrome: () -> Unit,
+    onEdge: (ReaderGestures.Zone) -> Unit = {},
     onTurn: (Int) -> Unit,
 ) {
     val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
@@ -805,7 +876,10 @@ private fun PageReader(
                         pan = Offset.Zero
                         onZoom(PageZoom.doubleTap(zoom))
                     },
-                    onTap = { onToggleChrome() },
+                    onTap = { offset ->
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        onEdge(ReaderGestures.zone(offset.x / width))
+                    },
                 )
             }
             .pointerInput(safe, count, zoom) {
@@ -842,6 +916,17 @@ private fun PageReader(
         } else {
             Text("Loading page…", modifier = Modifier.align(Alignment.Center))
         }
+    }
+}
+
+@Composable
+private fun ScrollSwitch(layout: ReaderLayout, onLayout: (ReaderLayout) -> Unit, text: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Scroll", color = text, style = MaterialTheme.typography.labelLarge)
+        Switch(
+            checked = layout == ReaderLayout.SCROLL,
+            onCheckedChange = { onLayout(if (it) ReaderLayout.SCROLL else ReaderLayout.PAGED) },
+        )
     }
 }
 

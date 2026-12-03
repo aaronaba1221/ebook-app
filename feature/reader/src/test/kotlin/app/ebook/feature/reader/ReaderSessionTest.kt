@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.reader
+
+import app.ebook.core.model.BookFormat
+import app.ebook.core.model.LegacyReadingPosition
+import app.ebook.core.model.Locator
+import app.ebook.core.model.LocatorMigration
+import app.ebook.core.model.NarrationSource
+import app.ebook.core.model.PageTurn
+import app.ebook.core.model.SentenceStep
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class ReaderSessionTest {
+    private val text = "One sentence. Two sentence. Three sentence."
+    private val sentences = listOf(0 until 13, 14 until 27, 28 until 44)
+
+    private fun session(clock: ManualClock = ManualClock()): Pair<ReaderSession, FakeTts> {
+        val engine = FakeTts()
+        return ReaderSession(SpeechController(engine), clock) to engine
+    }
+
+    private fun nextPage() = Locator.reflow(href = "spine/1.xhtml", progression = 0.0)
+        .withResume(0, 0)
+
+    @Test fun aPageTurnNeverStartsSpeech() {
+        val (session, engine) = session()
+        session.restore(Locator.reflowStart().withResume(4, 0, text))
+        session.play(NarrationSource.PLAY_BUTTON, text, "Chapter")
+        assertEquals(1, engine.starts.size)
+        for (kind in PageTurn.entries) {
+            session.turn(kind, nextPage(), text)
+            session.setContinueWhenTurning(true)
+            session.notePlayback(true)
+            session.turn(kind, nextPage(), text)
+            session.setContinueWhenTurning(false)
+        }
+        assertEquals(1, engine.starts.size)
+        assertTrue(engine.starts.single().source == NarrationSource.PLAY_BUTTON)
+    }
+
+    @Test fun turningWhileSpeakingPausesWhenTheSettingIsOffAndSeeksWhenItIsOn() {
+        val (paused, pauseEngine) = session()
+        paused.restore(Locator.reflowStart())
+        paused.play(NarrationSource.PLAY_BUTTON, text, null)
+        paused.setContinueWhenTurning(false)
+        paused.turn(PageTurn.EDGE_TAP, nextPage(), text)
+        assertEquals(1, pauseEngine.pauses)
+        assertTrue(pauseEngine.seeks.isEmpty())
+        assertEquals(ReaderSession.Play.PAUSED, paused.state.value.play)
+        assertEquals("spine/1.xhtml", paused.state.value.locator.href)
+        assertEquals(0, paused.state.value.locator.charOffset())
+        assertEquals(1, pauseEngine.starts.size)
+
+        val (seeking, seekEngine) = session()
+        seeking.restore(Locator.reflowStart())
+        seeking.play(NarrationSource.MEDIA_KEY, text, null)
+        seeking.setContinueWhenTurning(true)
+        seeking.turn(PageTurn.SWIPE, nextPage(), text)
+        assertEquals(0, seekEngine.pauses)
+        assertEquals(1, seekEngine.seeks.size)
+        assertEquals(ReaderSession.Play.PLAYING, seeking.state.value.play)
+        assertEquals("spine/1.xhtml", seekEngine.seeks.single().locator.href)
+        assertEquals(1, seekEngine.starts.size)
+
+        val (idle, idleEngine) = session()
+        idle.restore(Locator.reflowStart())
+        idle.setContinueWhenTurning(true)
+        idle.turn(PageTurn.CHEVRON, nextPage(), text)
+        assertTrue(idleEngine.starts.isEmpty())
+        assertTrue(idleEngine.seeks.isEmpty())
+        assertEquals(0, idleEngine.pauses)
+        assertEquals(ReaderSession.Play.IDLE, idle.state.value.play)
+    }
+
+    @Test fun aSeekAcrossChaptersWaitsForTheNewTextAndStillDoesNotStart() {
+        val (session, engine) = session()
+        session.restore(Locator.reflowStart())
+        session.play(NarrationSource.PLAY_BUTTON, text, "One")
+        session.setContinueWhenTurning(true)
+        session.turn(PageTurn.CHEVRON, Locator.reflow(href = "spine/3.xhtml", progression = 0.5), "")
+        assertTrue(session.state.value.pendingSeek)
+        assertEquals(1, engine.starts.size)
+        assertTrue(engine.seeks.isEmpty())
+        session.onTextReady("abcdef", "Three")
+        assertFalse(session.state.value.pendingSeek)
+        assertEquals(1, engine.seeks.size)
+        assertEquals(1, engine.starts.size)
+        assertEquals(3, engine.seeks.single().locator.charOffset())
+    }
+
+    @Test fun thePlayBarSkipsASentenceAndDoesNotStartSpeech() {
+        val (session, engine) = session()
+        session.restore(Locator.reflowStart().withResume(0, 0, text))
+        session.skipSentence(forward = true, sentences = sentences, text = text)
+        assertTrue(engine.starts.isEmpty())
+        assertTrue(engine.skips.isEmpty())
+        assertEquals(1, session.state.value.locator.sentenceIndex())
+        assertEquals(14, session.state.value.locator.charOffset())
+
+        session.play(NarrationSource.PLAY_BUTTON, text, null)
+        session.skipSentence(forward = true, sentences = sentences, text = text)
+        session.skipSentence(forward = false, sentences = sentences, text = text)
+        assertEquals(listOf(SentenceStep.FORWARD, SentenceStep.BACK), engine.skips)
+        assertEquals(1, engine.starts.size)
+        assertEquals(1, session.state.value.locator.sentenceIndex())
+        assertEquals("spine/0.xhtml", session.state.value.locator.href)
+    }
+
+    @Test fun aLocatorRoundTripsThroughTheSession() {
+        val migrated = LocatorMigration.fromLegacy(
+            LegacyReadingPosition(2, 480, 120, 4, 2.5f),
+            BookFormat.EPUB,
+            maxScroll = 960,
+        )
+        val (session, _) = session()
+        session.restore(migrated)
+        val copy = Locator.parse(session.state.value.locator.json())
+        assertEquals(migrated, copy)
+        assertEquals(2, session.state.value.locator.chapterIndex())
+        assertEquals(480, session.state.value.locator.scrollY())
+        assertEquals(0.5, session.state.value.locator.progression)
+        session.noteScroll(240, 960)
+        assertEquals(0.25, session.state.value.locator.progression)
+        assertEquals(240, session.state.value.locator.scrollY())
+    }
+
+    @Test fun continueReadingAloudDefaultsOffAndTheLayoutDefaultsToPages() {
+        val (session, _) = session()
+        assertFalse(session.state.value.continueWhenTurning)
+        assertEquals(ReaderLayout.PAGED, session.state.value.layout)
+        assertFalse(session.state.value.readiumNavigator)
+        assertFalse(ReaderGestures.VOLUME_KEYS_TURN_PAGES)
+    }
+
+    @Test fun theFakeClockDrivesTheHighlightOffset() {
+        val clock = ManualClock()
+        val (session, _) = session(clock)
+        assertEquals(0, session.highlightOffset(0, 1_000, 10))
+        clock.advance(500)
+        assertEquals(5, session.highlightOffset(0, 1_000, 10))
+        clock.advance(5_000)
+        assertEquals(9, session.highlightOffset(0, 1_000, 10))
+    }
+}

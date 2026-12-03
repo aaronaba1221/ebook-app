@@ -3,6 +3,8 @@
 package app.ebook.core.formats
 
 import app.ebook.core.model.BookFormat
+import app.ebook.core.model.Locator
+import app.ebook.core.model.ReadingLocator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -35,6 +37,17 @@ class ChapterAndShelfTest {
         assertFalse(head.contains("ebook://word/"))
         assertFalse(linked.substringAfter("<style>").substringBefore("</style>").contains("ebook-word"))
         assertEquals(plain, ChapterDocuments.parse(linked).plain)
+    }
+
+    @Test fun aBookLocatorSurvivesAReload() {
+        val root = File(tmp, "places")
+        val library = ReadingLibrary(root)
+        library.add("content://books/placed", doc(1), "placed", 1L)
+        val json = Locator.fixed(pageIndex = 4, inPageOffset = 18, mediaType = "application/pdf").json()
+        library.rememberPlace("placed", json)
+        val again = ReadingLibrary(root)
+        assertEquals(ReadingLocator(json), again.books().single().lastLocator)
+        assertEquals(json, Locator.parse(again.books().single().lastLocator!!.json)!!.json())
     }
 
     @Test fun shelfSeesABookAddedByAnotherLibraryInstance() {

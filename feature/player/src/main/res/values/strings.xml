@@ -35,6 +35,7 @@
     <string name="read_aloud_settings_voice_supporting">Books are read by an AI-generated synthetic voice, cloned with the speaker\'s consent.</string>
     <string name="read_aloud_settings_other_apps">Other apps can use it too, from your phone’s text-to-speech settings, where it’s listed as “Narrator (AI cloned voice).”</string>
     <string name="read_aloud_continue_when_turning">Continue reading aloud when turning pages</string>
+    <string name="readium_navigator_switch">Readium navigator for EPUB (experimental)</string>
     <string name="read_aloud_settings_use_bundled_voice">Use the narrator (AI cloned voice)</string>
     <string name="read_aloud_settings_use_bundled_voice_off">This app uses the device voice. It’s still listed as “Narrator (AI cloned voice).” Other apps that ask for it are told it isn’t available.</string>
     <string name="read_aloud_settings_delete_voice">Remove the voice from this device</string>

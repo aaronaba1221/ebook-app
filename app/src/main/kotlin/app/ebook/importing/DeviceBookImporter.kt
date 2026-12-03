@@ -70,6 +70,9 @@ class DeviceBookImporter(private val context: Context) {
     /** Includes a book that is still importing so the shelf can show page progress. */
     fun books(): List<Book> = library.books()
 
+    /** Stores the migrated locator on the shelf row as well as in the position DataStore. */
+    fun rememberPlace(bookId: String, locatorJson: String) = library.rememberPlace(bookId, locatorJson)
+
     fun dropUnfinished() = library.removeUnfinished()
 
     fun load(book: Book): LoadedReading? {

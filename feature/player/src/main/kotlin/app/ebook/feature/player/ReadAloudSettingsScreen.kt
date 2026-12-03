@@ -55,6 +55,7 @@ fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val state by prefs.state.collectAsState(initial = BundledVoiceState())
     val readAloud = remember { context.readAloudDisclosurePreferences() }
     val continueWhileTurning by readAloud.continueWhileTurning.collectAsState(initial = false)
+    val readiumNavigator by readAloud.readiumNavigator.collectAsState(initial = false)
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -84,6 +85,24 @@ fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
             Switch(checked = continueWhileTurning, onCheckedChange = null)
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = readiumNavigator,
+                    role = Role.Switch,
+                ) { checked ->
+                    scope.launch { readAloud.setReadiumNavigator(checked) }
+                }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.readium_navigator_switch),
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+            Switch(checked = readiumNavigator, onCheckedChange = null)
         }
         Text("Voice", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
         Text(

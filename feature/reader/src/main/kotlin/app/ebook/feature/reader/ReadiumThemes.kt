@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.reader
+
+import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.preferences.Color
+import org.readium.r2.navigator.preferences.ColumnCount
+import org.readium.r2.navigator.preferences.Spread
+import org.readium.r2.navigator.preferences.Theme
+import app.ebook.ui.theme.PageTheme
+import app.ebook.ui.theme.ReaderPalettes
+
+/** Our page theme, injected as Readium preferences. Pagination is the default; scroll is the switch. */
+object ReadiumThemes {
+    fun preferences(theme: PageTheme, scroll: Boolean): EpubPreferences {
+        val colors = ReaderPalettes.of(theme)
+        val readiumTheme = when (theme) {
+            PageTheme.LIGHT -> Theme.LIGHT
+            PageTheme.SEPIA -> Theme.SEPIA
+            PageTheme.DARK -> Theme.DARK
+        }
+        return EpubPreferences(
+            backgroundColor = Color(colors.page),
+            textColor = Color(colors.text),
+            theme = readiumTheme,
+            scroll = scroll,
+            columnCount = ColumnCount.ONE,
+            spread = Spread.NEVER,
+            publisherStyles = false,
+        )
+    }
+}

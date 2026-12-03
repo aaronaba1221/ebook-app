@@ -4,8 +4,8 @@ package app.ebook
 
 import android.os.Bundle
 import android.os.StrictMode
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
@@ -25,6 +25,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,11 +43,16 @@ import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.PdfPageSpeech
 import app.ebook.core.formats.ReadingLibrary
 import app.ebook.core.model.Book
+import app.ebook.core.model.BookFormat
+import app.ebook.core.model.Locator
+import app.ebook.core.model.LocatorMigration
 import app.ebook.core.model.NarrationGate
+import app.ebook.core.model.isFixedPage
+import app.ebook.core.model.placeMediaType
 import app.ebook.core.model.NarrationRuns
 import app.ebook.core.model.NarrationSource
+import app.ebook.core.model.PageTurn
 import app.ebook.core.model.SentenceStep
-import app.ebook.core.model.TurnWhileSpeaking
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.ListenStart
 import app.ebook.feature.player.ReadAloudHost
@@ -54,7 +60,12 @@ import app.ebook.feature.player.ReadAloudStart
 import app.ebook.feature.player.ReadAloudTextRequests
 import app.ebook.feature.reader.ChapterAdvance
 import app.ebook.feature.reader.ReaderChrome
+import app.ebook.feature.reader.ReaderLayout
 import app.ebook.feature.reader.ReaderMark
+import app.ebook.feature.reader.ReaderSession
+import app.ebook.feature.reader.SpeechController
+import app.ebook.feature.reader.SystemReaderClock
+import app.ebook.feature.reader.turnedLocator
 import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.bundledVoicePreferences
@@ -95,7 +106,7 @@ import kotlinx.coroutines.launch
  * Single activity. Navigation is a plain back-stack of route strings until navigation-compose
  * is added. The launcher start destination is [Routes.LIBRARY].
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (BuildConfig.DEBUG) {
@@ -179,43 +190,50 @@ class MainActivity : ComponentActivity() {
             val idleSentence = remember { kotlinx.coroutines.flow.MutableStateFlow(0) }
             val speaking by (transport?.isPlaying ?: idlePlaying).collectAsState()
             val sentenceIndex by (transport?.sentenceIndex ?: idleSentence).collectAsState()
-            var chapterIndex by rememberSaveable(openBookId) { mutableIntStateOf(0) }
+            val bridge = remember { BridgeTts() }
             val positions = remember { context.readingPositionStore() }
-            var pendingScroll by rememberSaveable(openBookId) { mutableIntStateOf(0) }
-            var savedChar by rememberSaveable(openBookId) { mutableIntStateOf(0) }
-            var savedSentence by rememberSaveable(openBookId) { mutableIntStateOf(0) }
-            var pageZoom by rememberSaveable(openBookId) { mutableFloatStateOf(1f) }
-            var positionReady by remember(openBookId) { mutableStateOf(false) }
-            var placeTouched by remember(openBookId) { mutableStateOf(false) }
-            LaunchedEffect(openBookId) {
-                val id = openBookId ?: return@LaunchedEffect
-                val saved = positions.read(id)
-                if (saved != null && !placeTouched) {
-                    chapterIndex = saved.chapter
-                    pendingScroll = saved.scrollY
-                    savedChar = saved.charOffset
-                    savedSentence = saved.sentenceIndex
-                    pageZoom = saved.zoom
+            val session = viewModel(key = openBookId ?: "shelf") {
+                ReaderSession(SpeechController(bridge), SystemReaderClock())
+            }
+            val place by session.state.collectAsState()
+            val chapterIndex = place.locator.chapterIndex()
+            val pendingScroll = place.locator.scrollY()
+            val savedChar = place.locator.charOffset()
+            val savedSentence = place.locator.sentenceIndex()
+            val pageZoom = place.locator.zoom()
+            LaunchedEffect(openBook?.id, openBook?.format, openBook?.lastLocator) {
+                val book = openBook ?: return@LaunchedEffect
+                if (place.touched) return@LaunchedEffect
+                val locator = LocatorMigration.resolve(
+                    positions.storedText(book.id),
+                    book.lastLocator?.json,
+                    book.format,
+                ) ?: if (book.format.isFixedPage()) {
+                    Locator.fixed(0, 0, book.format.placeMediaType())
+                } else {
+                    Locator.reflowStart()
                 }
-                positionReady = true
+                session.restore(locator)
+                val parked = session.state.value.locator
+                positions.writeLocator(book.id, parked)
+                withContext(Dispatchers.IO) { importer.rememberPlace(book.id, parked.json()) }
             }
-            LaunchedEffect(positionReady, openBookId, chapterIndex, sentenceIndex, pendingScroll, chapterPlan, pageZoom) {
-                if (!positionReady || pendingScroll < 0) return@LaunchedEffect
+            LaunchedEffect(place.ready, place.locator, openBookId) {
+                if (!place.ready || pendingScroll < 0) return@LaunchedEffect
                 val id = openBookId ?: return@LaunchedEffect
-                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
-                positions.write(
-                    id,
-                    ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex, pageZoom),
-                )
+                positions.writeLocator(id, place.locator)
             }
-            var pendingNarration by remember(openBookId) { mutableStateOf<app.ebook.feature.reader.ReaderNav.Place?>(null) }
+            LaunchedEffect(speaking, sentenceIndex, chapterPlan) {
+                if (!speaking) return@LaunchedEffect
+                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: return@LaunchedEffect
+                session.noteSpoken(sentenceIndex, offset)
+            }
             var playbackChapter by remember(openBookId) { mutableIntStateOf(-1) }
             LaunchedEffect(speaking) {
                 if (!speaking) playbackChapter = -1
             }
             val narrationRuns = remember(openBookId) { NarrationRuns() }
             var pdfSpeech by remember(openBookId) { mutableStateOf<Job?>(null) }
-            var pendingSeek by remember(openBookId) { mutableStateOf(false) }
             var requestedNext by remember(openBookId) { mutableIntStateOf(-1) }
             var reportedIndex by remember { mutableIntStateOf(-1) }
             var reportedTitle by remember { mutableStateOf("") }
@@ -238,6 +256,13 @@ class MainActivity : ComponentActivity() {
             val liveSpeed by (transport?.speed ?: idleSpeed).collectAsState()
             val savedSpeed by disclosure.playbackSpeed.collectAsState(initial = PlaybackRate.TRACK)
             val continueWhileTurning by disclosure.continueWhileTurning.collectAsState(initial = false)
+            val readiumNavigator by disclosure.readiumNavigator.collectAsState(initial = false)
+            LaunchedEffect(continueWhileTurning) { session.setContinueWhenTurning(continueWhileTurning) }
+            LaunchedEffect(readiumNavigator) { session.setReadiumNavigator(readiumNavigator) }
+            fun parked(chapter: Int, scrollY: Int, fraction: Float, charOffset: Int): Locator {
+                val format = openBook?.format ?: BookFormat.EPUB
+                return turnedLocator(format, chapter, scrollY, fraction, charOffset, session.state.value.locator.zoom())
+            }
             val dismissed by produceState<Boolean?>(null, disclosure) {
                 disclosure.explainerDismissed.collect { value = it }
             }
@@ -346,10 +371,7 @@ class MainActivity : ComponentActivity() {
                         val cue = PdfPageSpeech.play(listOf(text), 0)
                         if (cue.text.isNotBlank()) {
                             playbackNotice = if (skipped > 0) PdfPageSpeech.EMPTY_MESSAGE else null
-                            placeTouched = true
-                            chapterIndex = page
-                            savedChar = 0
-                            savedSentence = 0
+                            session.notePlace(parked(page, 0, 0f, 0))
                             val pageTitle = "Page ${page + 1}"
                             chapterTitle = pageTitle
                             chapterPlain = cue.text
@@ -364,8 +386,7 @@ class MainActivity : ComponentActivity() {
                         }
                         skipped++
                         playbackNotice = PdfPageSpeech.EMPTY_MESSAGE
-                        placeTouched = true
-                        chapterIndex = page
+                        session.notePlace(parked(page, 0, 0f, 0))
                         page++
                     }
                 }
@@ -442,23 +463,31 @@ class MainActivity : ComponentActivity() {
                 if (transport?.session()?.bookId != openBookId) return@LaunchedEffect
                 if (requestedNext == next) return@LaunchedEffect
                 requestedNext = next
-                chapterIndex = next
-                savedChar = 0
-                savedSentence = 0
+                val locator = parked(next, 0, 0f, 0)
                 if (pages) {
-                    speakPdf(next, NarrationSource.AUTO_FOLLOW)
-                } else if (prefetchedNext == next && prefetchedPlain.isNotBlank()) {
+                    session.follow(NarrationSource.AUTO_FOLLOW, locator, "page", "Page ${next + 1}")
+                } else {
+                    session.notePlace(locator)
+                }
+                if (!pages && prefetchedNext == next && prefetchedPlain.isNotBlank()) {
                     reportedIndex = next
                     reportedTitle = prefetchedTitle
                     reportedPlain = prefetchedPlain
                 }
             }
             LaunchedEffect(requestedNext, reportedIndex, reportedPlain) {
+                val pages = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+                if (pages) return@LaunchedEffect
                 val next = requestedNext
                 if (next < 0 || reportedIndex != next || reportedPlain.isBlank()) return@LaunchedEffect
                 chapterTitle = reportedTitle
                 chapterPlain = reportedPlain
-                readAloud(reportedPlain, reportedTitle, null, NarrationSource.AUTO_FOLLOW)
+                session.follow(
+                    NarrationSource.AUTO_FOLLOW,
+                    session.state.value.locator,
+                    reportedPlain,
+                    reportedTitle,
+                )
             }
             fun go(r: String) { stack = stack + r }
             fun back() { if (stack.size > 1) stack = stack.dropLast(1) }
@@ -476,16 +505,40 @@ class MainActivity : ComponentActivity() {
             LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
                 resumed = false
                 val id = openBookId ?: return@LifecycleEventEffect
-                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
+                val locator = session.state.value.locator
                 scope.launch {
-                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex, pageZoom))
+                    positions.writeLocator(id, locator)
+                    withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
                 }
             }
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 val id = openBookId ?: return@LifecycleEventEffect
-                val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
+                val locator = session.state.value.locator
                 scope.launch {
-                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex, pageZoom))
+                    positions.writeLocator(id, locator)
+                    withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
+                }
+            }
+            val pageModeNow = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+            bridge.onStart = { request ->
+                playbackChapter = request.locator.chapterIndex()
+                if (pageModeNow) speakPdf(request.locator.pageIndex(), request.source)
+                else readAloud(request.text, request.title, request.locator.charOffset().takeIf { it > 0 }, request.source)
+            }
+            bridge.onPause = {
+                pdfSpeech?.cancel()
+                transport?.pause()
+                playbackChapter = -1
+            }
+            bridge.onSeek = { request ->
+                playbackChapter = request.locator.chapterIndex()
+                if (pageModeNow) speakPdf(request.locator.pageIndex(), null)
+                else readAloud(request.text, request.title, request.locator.charOffset().takeIf { it > 0 }, null)
+            }
+            bridge.onSkip = { step ->
+                when (step) {
+                    SentenceStep.BACK -> transport?.previous()
+                    SentenceStep.FORWARD -> transport?.next()
                 }
             }
             Crossfade(
@@ -549,7 +602,7 @@ class MainActivity : ComponentActivity() {
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
                                     chapterPlain = plain
-                                    readAloud(plain, title, offset, NarrationSource.TAP_WORD)
+                                    session.tapWord(plain, offset, title)
                                 },
                                 onBack = ::back,
                                 reading = reading,
@@ -570,41 +623,19 @@ class MainActivity : ComponentActivity() {
                                     else withContext(Dispatchers.IO) { importer.pageImage(current, page, width) }
                                 },
                                 zoom = pageZoom,
-                                onZoom = { value ->
-                                    placeTouched = true
-                                    pageZoom = value
-                                },
-                                onSpeakPlace = { place ->
-                                    placeTouched = true
+                                onZoom = { value -> session.setZoom(value) },
+                                onSpeakPlace = { turned, kind ->
                                     val pageMode = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
-                                    val movedChapter = !pageMode && place.chapter != chapterIndex
-                                    if (movedChapter) chapterIndex = place.chapter
-                                    if (place.scrollY >= 0) pendingScroll = place.scrollY
+                                    val movedChapter = turned.chapter != chapterIndex
                                     val text = reportedPlain.ifBlank { chapterPlain }
-                                    savedChar = NarrationGate.resumeChar(text.length, place.fraction)
-                                    savedSentence = 0
-                                    when (NarrationGate.onPageTurn(speaking, continueWhileTurning)) {
-                                        TurnWhileSpeaking.MOVE -> {
-                                            pdfSpeech?.cancel()
-                                            pendingNarration = null
-                                            pendingSeek = false
-                                        }
-                                        TurnWhileSpeaking.PAUSE -> {
-                                            pdfSpeech?.cancel()
-                                            pendingNarration = null
-                                            pendingSeek = false
-                                            transport?.pause()
-                                            playbackChapter = -1
-                                        }
-                                        TurnWhileSpeaking.SEEK -> if (pageMode) {
-                                            speakPdf(place.chapter, null)
-                                        } else if (movedChapter || text.isBlank()) {
-                                            pendingNarration = place
-                                            pendingSeek = true
-                                        } else {
-                                            readAloud(text, reportedTitle.ifBlank { reading?.title }, savedChar, null)
-                                        }
+                                    val char = NarrationGate.resumeChar(text.length, turned.fraction)
+                                    val next = parked(turned.chapter, turned.scrollY, turned.fraction, char)
+                                    val spoken = when {
+                                        pageMode -> "page"
+                                        movedChapter || text.isBlank() -> ""
+                                        else -> text
                                     }
+                                    session.turn(kind, next, spoken)
                                 },
                                 onReimport = openBook?.let { book ->
                                     {
@@ -618,29 +649,39 @@ class MainActivity : ComponentActivity() {
                                 },
                                 chapterIndex = chapterIndex,
                                 onChapterIndex = { next ->
-                                    placeTouched = true
-                                    if (next != chapterIndex) {
-                                        chapterIndex = next
-                                        savedChar = 0
-                                        savedSentence = 0
-                                    }
+                                    if (next != chapterIndex) session.notePlace(parked(next, 0, 0f, 0))
                                 },
                                 scrollY = pendingScroll,
-                                onScroll = { y -> pendingScroll = y },
+                                onScroll = { y -> session.noteScroll(y, null) },
                                 onChapterReady = { index, title, plain ->
                                     reportedIndex = index
                                     reportedTitle = title
                                     reportedPlain = plain
                                     chapterTitle = title
                                     chapterPlain = plain
-                                    val pending = pendingNarration
-                                    if (pending != null && pending.chapter == index && pendingSeek) {
-                                        pendingNarration = null
-                                        pendingSeek = false
-                                        val offset = NarrationGate.resumeChar(plain.length, pending.fraction)
-                                        savedChar = offset
-                                        readAloud(plain, title, offset, null)
+                                    if (session.state.value.pendingSeek && session.state.value.locator.chapterIndex() == index) {
+                                        session.onTextReady(plain, title)
                                     }
+                                },
+                                layout = place.layout,
+                                onLayout = { session.setLayout(it) },
+                                chromeVisible = place.chromeVisible,
+                                onToggleChrome = { session.toggleChrome() },
+                                readiumFile = openBook?.takeIf {
+                                    place.readiumNavigator && it.format == BookFormat.EPUB && place.ready
+                                }?.readingCopyPath?.let { java.io.File(it, "book.epub") }?.takeIf { it.isFile },
+                                initialLocator = place.locator,
+                                onReadiumMoved = { locator -> session.notePlace(locator, touch = false) },
+                                onReadiumTurned = { locator, text -> session.turn(PageTurn.SWIPE, locator, text) },
+                                onReadiumText = { text ->
+                                    if (text.isNotBlank()) {
+                                        chapterPlain = text
+                                        reportedPlain = text
+                                    }
+                                },
+                                onReadiumFailed = { message, restricted ->
+                                    playbackNotice = message
+                                    if (restricted) session.setReadiumNavigator(false)
                                 },
                                 marks = marks,
                                 notice = playbackNotice ?: missingCopy,
@@ -649,35 +690,30 @@ class MainActivity : ComponentActivity() {
                                     speed = if (transport == null) savedSpeed else liveSpeed,
                                     enabled = transport != null,
                                     onPlayPause = {
-                                        val controls = transport
                                         val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
-                                        if (speaking && controls != null) {
-                                            pdfSpeech?.cancel()
-                                            controls.pause()
-                                            playbackChapter = -1
+                                        if (speaking) {
+                                            session.pause()
                                         } else if (pdf) {
-                                            speakPdf(chapterIndex, NarrationSource.PLAY_BUTTON)
+                                            session.play(NarrationSource.PLAY_BUTTON, "page", "Page ${chapterIndex + 1}")
                                         } else {
                                             val text = reportedPlain.ifBlank { chapterPlain }
                                             val title = reportedTitle.ifBlank { chapterTitle }
                                             if (text.isBlank()) {
                                                 playbackNotice = "This book has no readable text."
                                             } else {
-                                                readAloud(text, title, savedChar.takeIf { it > 0 }, NarrationSource.PLAY_BUTTON)
+                                                session.play(NarrationSource.PLAY_BUTTON, text, title)
                                             }
                                         }
                                     },
                                     onPrevious = {
-                                        when (NarrationGate.playBar(forward = false)) {
-                                            SentenceStep.BACK -> transport?.previous()
-                                            SentenceStep.FORWARD -> transport?.next()
-                                        }
+                                        val text = reportedPlain.ifBlank { chapterPlain }
+                                        val sentences = chapterPlan.utterances.map { it.sourceRange.start until it.sourceRange.end }
+                                        session.skipSentence(forward = false, sentences, text)
                                     },
                                     onNext = {
-                                        when (NarrationGate.playBar(forward = true)) {
-                                            SentenceStep.BACK -> transport?.previous()
-                                            SentenceStep.FORWARD -> transport?.next()
-                                        }
+                                        val text = reportedPlain.ifBlank { chapterPlain }
+                                        val sentences = chapterPlan.utterances.map { it.sourceRange.start until it.sourceRange.end }
+                                        session.skipSentence(forward = true, sentences, text)
                                     },
                                     onSpeed = { value ->
                                         transport?.setSpeed(value)

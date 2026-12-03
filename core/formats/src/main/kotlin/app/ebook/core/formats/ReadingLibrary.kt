@@ -4,6 +4,7 @@ package app.ebook.core.formats
 
 import app.ebook.core.model.Book
 import app.ebook.core.model.BookFormat
+import app.ebook.core.model.ReadingLocator
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
@@ -78,9 +79,19 @@ class ReadingLibrary(private val root: File) {
                     addedAtEpochMs = (map["addedAtEpochMs"] as? Long) ?: (map["addedAtEpochMs"] as? Int)?.toLong() ?: 0L,
                     readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
                     importing = map["importing"] == true,
+                    lastLocator = map["lastLocator"].jsonString().ifBlank { null }?.let(::ReadingLocator),
                 )
             }.getOrNull()
         }
+    }
+
+    /** Rewrites [Book.lastLocator] for one shelf row. The value is locator JSON. */
+    fun rememberPlace(bookId: String, locatorJson: String) {
+        val current = books()
+        if (current.none { it.id == bookId }) return
+        save(current.map { book ->
+            if (book.id == bookId) book.copy(lastLocator = ReadingLocator(locatorJson)) else book
+        })
     }
 
     fun remove(book: Book) {
@@ -335,6 +346,7 @@ class ReadingLibrary(private val root: File) {
                 "addedAtEpochMs" to book.addedAtEpochMs,
                 "readingCopyPath" to book.readingCopyPath.orEmpty(),
                 "importing" to book.importing,
+                "lastLocator" to book.lastLocator?.json.orEmpty(),
             )
         }
         writeAtomic(indexFile, MiniJson.encode(payload))
