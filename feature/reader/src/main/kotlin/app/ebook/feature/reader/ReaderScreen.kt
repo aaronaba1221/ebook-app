@@ -361,6 +361,7 @@ private fun ChapterReader(
     onSpeakPlace: (ReaderNav.Place) -> Unit = {},
 ) {
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
+    val tooLarge = chapter.html.length > 240_000
     var viewport by androidx.compose.runtime.remember { mutableIntStateOf(1) }
     var contentHeight by androidx.compose.runtime.remember { mutableIntStateOf(1) }
     var lastTurnMs by androidx.compose.runtime.remember { mutableLongStateOf(0L) }
@@ -382,7 +383,9 @@ private fun ChapterReader(
         transparent,
         colorHex,
     ) {
-        value = withContext(Dispatchers.IO) {
+        value = if (tooLarge) {
+            null
+        } else withContext(Dispatchers.IO) {
             val result = ChapterPrep.prepare(chapter.html, chapter.baseDir, reading.contentRoot, transparent, colorHex)
             if (result.elapsedNs > 0L) {
                 Log.i(PREP_LOG, "chapter prep ${result.elapsedNs / 1_000_000}ms chars=${chapter.html.length}")
@@ -420,7 +423,9 @@ private fun ChapterReader(
                 enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, 1),
             ) { Text("›") }
         }
-        if (pageHtml == null) {
+        if (tooLarge) {
+            Text("This section is too large to open.", modifier = Modifier.weight(1f), color = Color(textColor))
+        } else if (pageHtml == null) {
             Text("Opening chapter…", modifier = Modifier.weight(1f), color = Color(textColor))
         } else {
             ChapterPage(

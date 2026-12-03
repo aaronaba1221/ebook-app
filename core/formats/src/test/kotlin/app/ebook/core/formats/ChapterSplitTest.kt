@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.core.formats
+
+import app.ebook.core.model.BookFormat
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.file.Path
+
+class ChapterSplitTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test fun aLargeTextFileIsSplitIntoBoundedSections() {
+        val body = buildString {
+            append("START-A\n\n")
+            append("alpha ".repeat(20_000))
+            append("\n\nSTART-B\n\n")
+            append("beta ".repeat(20_000))
+        }
+        assertTrue(body.length > ChapterSplit.MAX_CHARS)
+        val imported = EbookImporter.read(file("big.txt", body), "big.txt") as ImportResult.Ok
+        val saved = ReadingLibrary(File(temp.toFile(), "lib")).let { library ->
+            val book = library.add("content://books/big", imported.document, "big", 1L)
+            library.load(book)!!
+        }
+        assertTrue(saved.chapters.size > 1, "chapters=${saved.chapters.size}")
+        assertTrue(saved.chapters.all { it.html.length <= 240_000 })
+        assertTrue(saved.chapters.first().html.contains("START-A"))
+        assertTrue(saved.chapters.any { it.html.contains("START-B") })
+        assertTrue(saved.chapters.none { it.html.contains("START-A") && it.html.contains("START-B") })
+    }
+
+    @Test fun htmlAndEpubHeadingsStaySeparateSections() {
+        val html = "<html><head><title>Notes</title></head><body>" +
+            "<h1>Chapter 1</h1><p>${"one ".repeat(5_000)}</p>" +
+            "<h1>Chapter 2</h1><p>${"two ".repeat(5_000)}</p></body></html>"
+        val htmlBook = EbookImporter.read(file("notes.html", html), "notes.html") as ImportResult.Ok
+        assertTrue(htmlBook.document.speakableText.contains("Chapter 1"))
+        assertTrue(htmlBook.document.speakableText.contains("Chapter 2"))
+        val epub = epubWithChapter(
+            "Chapter 1\n\n" + "one ".repeat(30_000) + "\n\nChapter 2\n\n" + "two ".repeat(30_000),
+        )
+        val epubBook = EbookImporter.read(file("long.epub", epub), "long.epub") as ImportResult.Ok
+        assertEquals(BookFormat.EPUB, epubBook.document.format)
+        val loaded = ReadingLibrary(File(temp.toFile(), "epub")).let { library ->
+            library.load(library.add("content://books/epub", epubBook.document, "epub", 2L))!!
+        }
+        assertTrue(loaded.chapters.size > 1)
+        assertTrue(loaded.chapters.all { htmlToText(it.html).length <= ChapterSplit.MAX_CHARS + 2_000 })
+    }
+
+    @Test fun eachTextAndImageFormatOpensAFirstPage() {
+        val txt = EbookImporter.read(file("a.txt", "Hello plain."), "a.txt") as ImportResult.Ok
+        val html = EbookImporter.read(file("a.html", "<html><body><p>Hello html.</p></body></html>"), "a.html") as ImportResult.Ok
+        val rtf = EbookImporter.read(file("a.rtf", "{\\rtf1 Hello rtf.}"), "a.rtf") as ImportResult.Ok
+        val md = EbookImporter.read(file("a.md", "# Title\n\nHello markdown."), "a.md") as ImportResult.Ok
+        val fb2 = """
+            <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+              <description><title-info><book-title>Fb</book-title></title-info></description>
+              <body><section><title><p>One</p></title><p>Hello fiction.</p></section></body>
+            </FictionBook>
+        """.trimIndent()
+        val fiction = EbookImporter.read(file("a.fb2", fb2), "a.fb2") as ImportResult.Ok
+        val docx = zipBytes(
+            listOf(
+                "word/document.xml" to "<document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Hello office.</w:t></w:r></w:p></w:body></document>".toByteArray(),
+            ),
+        )
+        val office = EbookImporter.read(file("a.docx", docx), "a.docx") as ImportResult.Ok
+        val comic = zipBytes(listOf("1.png" to pngBytes()))
+        val cbz = EbookImporter.read(file("a.cbz", comic), "a.cbz") as ImportResult.Ok
+        val epub = EbookImporter.read(file("a.epub", epubWithChapter("Hello epub.")), "a.epub") as ImportResult.Ok
+        val library = ReadingLibrary(File(temp.toFile(), "all"))
+        listOf(txt, html, rtf, md, fiction, office, epub).forEachIndexed { index, result ->
+            val loaded = library.load(library.add("content://b/$index", result.document, "id-$index", index.toLong()))!!
+            assertTrue(loaded.chapters.isNotEmpty(), result.document.format.name)
+            assertTrue(htmlToText(loaded.chapters.first().html).isNotBlank(), result.document.format.name)
+        }
+        val pages = library.load(library.add("content://b/cbz", cbz.document, "cbz", 9L))!!
+        assertEquals(1, pages.pageCount)
+        assertEquals(ReadMode.PAGES, pages.mode)
+    }
+
+    private fun file(name: String, text: String) = file(name, text.toByteArray())
+
+    private fun file(name: String, bytes: ByteArray): File =
+        File(temp.toFile(), name).apply { parentFile?.mkdirs(); writeBytes(bytes) }
+}

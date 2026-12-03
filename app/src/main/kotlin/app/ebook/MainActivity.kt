@@ -519,7 +519,7 @@ class MainActivity : ComponentActivity() {
                                 onLoadPage = { page, width ->
                                     val current = openBook
                                     if (current == null) null
-                                    else withContext(Dispatchers.IO) { importer.pageBitmap(current, page, width) }
+                                    else withContext(Dispatchers.IO) { importer.pageImage(current, page, width) }
                                 },
                                 zoom = pageZoom,
                                 onZoom = { value ->

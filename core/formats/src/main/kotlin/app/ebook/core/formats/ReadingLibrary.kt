@@ -312,6 +312,7 @@ class ReadingLibrary(private val root: File) {
             "needsImageOcr" to document.needsImageOcr,
             "chapters" to chapterMeta,
             "pages" to pageMeta,
+            "pageCount" to (if (document.pageCount > 0) document.pageCount else pageMeta.size),
         )
         writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
     }

@@ -126,6 +126,84 @@ class DeviceBookImporter(private val context: Context) {
         text
     }
 
+    /**
+     * One comic or DjVu page, or a PDF page. Image bytes are decoded for this
+     * index only. An oversized bitmap is reported as a failure instead of a crash.
+     */
+    fun pageImage(book: Book, index: Int, targetWidthPx: Int): android.graphics.Bitmap? {
+        if (index < 0) return null
+        val dir = book.readingCopyPath?.let(::File) ?: return null
+        val listed = library.load(book)?.pages?.getOrNull(index)
+        if (listed != null && listed.isFile) return decodeImageFile(listed, targetWidthPx)
+        val source = File(dir, "source.bin")
+        if (!source.isFile || book.format != BookFormat.CBZ) return pageBitmap(book, index, targetWidthPx)
+        val name = EbookImporter.comicPageNames(source).getOrNull(index) ?: return null
+        val temp = File.createTempFile("page-", ".img", context.cacheDir)
+        return try {
+            java.util.zip.ZipFile(source).use { zip ->
+                val entry = zip.getEntry(name) ?: return null
+                zip.getInputStream(entry).use { input -> temp.outputStream().use { input.copyTo(it) } }
+            }
+            decodeImageFile(temp, targetWidthPx)
+        } catch (error: OutOfMemoryError) {
+            PdfBitmapCache.evictAll()
+            logImport("image page $index ran out of memory", error)
+            null
+        } catch (error: Exception) {
+            logImport("image page $index failed", error)
+            null
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun decodeImageFile(file: File, targetWidthPx: Int): android.graphics.Bitmap? {
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+            var sample = 1
+            val target = targetWidthPx.coerceAtLeast(1)
+            while (bounds.outWidth / sample > target * 2 && bounds.outWidth / sample > 1) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+            android.graphics.BitmapFactory.decodeFile(file.path, opts)
+        } catch (error: OutOfMemoryError) {
+            PdfBitmapCache.evictAll()
+            logImport("image decode ran out of memory", error)
+            null
+        }
+    }
+
+    private fun stageImagePages(book: Book, document: ImportedDocument, source: File): String? {
+        if (document.format != BookFormat.CBZ && document.format != BookFormat.CBR && document.format != BookFormat.DJVU) {
+            return null
+        }
+        val dir = book.readingCopyPath?.let(::File) ?: return "The imported copy is missing."
+        return try {
+            when (document.format) {
+                BookFormat.CBZ -> {
+                    val count = EbookImporter.comicPageNames(source).size
+                    if (count <= 0) return "That CBZ archive has no page images."
+                    library.updateText(book, document.speakableText, emptyList(), count)
+                    null
+                }
+                else -> {
+                    val pageDir = File(dir, "pages")
+                    val files = EbookImporter.stageFixedPages(source, document.format, pageDir)
+                    if (files.isEmpty()) return "That file has no pages."
+                    val paths = files.map { file ->
+                        file.relativeTo(dir).path.replace('\\', '/')
+                    }
+                    library.updateText(book, document.speakableText, paths, files.size)
+                    null
+                }
+            }
+        } catch (error: OutOfMemoryError) {
+            "That file is too large to import."
+        } catch (error: Exception) {
+            error.message ?: "Couldn't import that file."
+        }
+    }
+
     /** Screen-sized page. Cached. Not written into the book, so import does not wait on it. */
     fun pageBitmap(book: Book, index: Int, targetWidthPx: Int): android.graphics.Bitmap? {
         if (book.format != BookFormat.PDF || index < 0 || targetWidthPx <= 0) return null
@@ -233,6 +311,12 @@ class DeviceBookImporter(private val context: Context) {
                         moveIntoPlace(temp, source)
                         syncFile(source)
                         logImport("copied source bytes=${source.length()} name=$name")
+                        val staged = stageImagePages(book, outcome.document, source)
+                        if (staged != null) {
+                            library.remove(book)
+                            placeholder = null
+                            return staged
+                        }
                         val job = coroutineContext[Job]
                         val blocked = publishForReading(book, outcome.document, source, onStatus) { job?.isActive != false }
                         if (blocked != null) {

@@ -9,6 +9,28 @@ import java.io.File
 
 /** Extracts a clear CBR with junrar. No password is ever supplied. */
 internal object CbrConvert {
+    /** Writes page images to [dest]. Callers show one file at a time. */
+    fun extract(file: File, dest: File): List<File> {
+        dest.mkdirs()
+        Junrar.extract(file, dest)
+        return imageFiles(dest)
+    }
+
+    private fun imageFiles(dest: File): List<File> {
+        val root = dest.canonicalFile
+        return dest.walkTopDown()
+            .filter { it.isFile }
+            .mapNotNull { image ->
+                val canonical = image.canonicalFile
+                val inside = canonical == root || canonical.path.startsWith(root.path + File.separator)
+                if (!inside) return@mapNotNull null
+                val ext = image.extension.lowercase()
+                if (ext !in setOf("jpg", "jpeg", "png", "gif", "webp")) null else image
+            }
+            .sortedWith { a, b -> naturalCompare(a.invariantSeparatorsPath, b.invariantSeparatorsPath) }
+            .toList()
+    }
+
     fun convert(file: File): ImportResult {
         val head = file.inputStream().use { input ->
             val buffer = ByteArray(1024 * 1024)
@@ -32,28 +54,20 @@ internal object CbrConvert {
                 }
                 return ImportResult.Rejected(error.message ?: "Could not read that CBR archive.", drm = false)
             }
-            val root = dest.canonicalFile
-            val images = dest.walkTopDown()
-                .filter { it.isFile }
-                .mapNotNull { image ->
-                    val canonical = image.canonicalFile
-                    val inside = canonical == root || canonical.path.startsWith(root.path + File.separator)
-                    if (!inside) return@mapNotNull null
-                    val ext = image.extension.lowercase()
-                    if (ext !in setOf("jpg", "jpeg", "png", "gif", "webp")) return@mapNotNull null
-                    image.invariantSeparatorsPath to image.readBytes()
-                }
-                .sortedWith { a, b -> naturalCompare(a.first, b.first) }
-                .toList()
+            val images = imageFiles(dest)
             if (images.isEmpty()) {
                 return ImportResult.Rejected("That CBR archive has no page images.", drm = false)
             }
             return ImportResult.Ok(
-                pageImagesDocument(
-                    BookFormat.CBR,
-                    file.nameWithoutExtension,
-                    "",
-                    images.map { it.second to it.first.substringAfterLast('.') },
+                ImportedDocument(
+                    format = BookFormat.CBR,
+                    title = file.nameWithoutExtension,
+                    authors = emptyList(),
+                    fixedLayout = true,
+                    mode = ReadMode.PAGES,
+                    speakableText = "",
+                    epubBytes = null,
+                    pageCount = images.size,
                 ),
             )
         } finally {

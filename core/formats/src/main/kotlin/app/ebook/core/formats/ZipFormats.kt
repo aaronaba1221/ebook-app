@@ -7,6 +7,15 @@ import java.io.File
 import java.util.zip.ZipFile
 
 internal object ZipFormats {
+    fun imageNames(file: File): List<String> = ZipFile(file).use { zip ->
+        zip.entries().asSequence()
+            .filter { !it.isDirectory }
+            .map { it.name.replace('\\', '/') }
+            .filter { isPageImage(it) }
+            .sortedWith(::naturalCompare)
+            .toList()
+    }
+
     fun convertDocx(file: File): ImportResult {
         ZipFile(file).use { zip ->
             val names = zip.entries().asSequence().map { it.name.replace('\\', '/') }.toList()
@@ -43,8 +52,9 @@ internal object ZipFormats {
             }
             if (title.isBlank()) title = file.nameWithoutExtension
             val text = plain.toString().trim()
-            val chapter = EpubChapter(title, xhtmlDocument(title, body.toString().ifBlank { "<p></p>" }), text)
-            return ImportResult.Ok(document(BookFormat.DOCX, title, authors, text, listOf(chapter)))
+            val chapters = chaptersFromHtml(title, body.toString().ifBlank { "<p></p>" })
+            val spoken = chapters.joinToString("\n\n") { it.text }.ifBlank { text }
+            return ImportResult.Ok(document(BookFormat.DOCX, title, authors, spoken, chapters))
         }
     }
 
@@ -67,16 +77,13 @@ internal object ZipFormats {
             root.descendants("section")
         }
         val chapters = if (sections.isEmpty()) {
-            val text = htmlToText(root.textDeep())
-            listOf(EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(text)), text))
+            chaptersFromPlain(title, htmlToText(root.textDeep()))
         } else {
-            sections.mapIndexed { index, section ->
+            sections.flatMapIndexed { index, section ->
                 val heading = section.children("title").firstOrNull()?.textDeep()?.trim().orEmpty()
                     .ifBlank { "Section ${index + 1}" }
                 val paras = section.descendants("p").map { it.textDeep().trim() }.filter { it.isNotEmpty() }
-                val text = paras.joinToString("\n\n")
-                val html = "<h1>${xmlEscape(heading)}</h1>\n" + paras.joinToString("\n") { "<p>${xmlEscape(it)}</p>" }
-                EpubChapter(heading, xhtmlDocument(heading, html), text)
+                chaptersFromPlain(heading, paras.joinToString("\n\n"))
             }
         }
         val speakable = chapters.joinToString("\n\n") { chapter ->
@@ -104,21 +111,18 @@ internal object ZipFormats {
                 title = tag(xml, "Title").ifBlank { title }
                 summary = tag(xml, "Summary")
             }
-            val chapters = images.mapIndexed { index, name ->
-                val bytes = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
-                val href = "images/page-${index + 1}.${name.substringAfterLast('.', "img").lowercase()}"
-                val pageTitle = "Page ${index + 1}"
-                val html = """<h1>${xmlEscape(pageTitle)}</h1><p><img src="$href" alt="${xmlEscape(pageTitle)}"/></p>"""
-                EpubChapter(
-                    pageTitle,
-                    xhtmlDocument(pageTitle, html),
-                    "",
-                    listOf(EpubBinary(href, mediaType(href), bytes)),
-                )
-            }
             val speakable = summary.trim()
             return ImportResult.Ok(
-                document(BookFormat.CBZ, title, emptyList(), speakable, chapters, fixedLayout = true, mode = ReadMode.PAGES),
+                ImportedDocument(
+                    format = BookFormat.CBZ,
+                    title = title,
+                    authors = emptyList(),
+                    fixedLayout = true,
+                    mode = ReadMode.PAGES,
+                    speakableText = speakable,
+                    epubBytes = null,
+                    pageCount = images.size,
+                ),
             )
         }
     }

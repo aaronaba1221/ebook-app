@@ -48,8 +48,8 @@ internal object MobiConvert {
         val title = used.fullName.ifBlank { palmName(bytes) }.ifBlank { file.nameWithoutExtension }
         val format = if (used.mobiType == 248 || header.kf8Record != null) BookFormat.AZW3 else BookFormat.MOBI
         val authors = used.authors
-        val chapter = EpubChapter(title, xhtmlDocument(title, html), plain, images)
-        val epub = EpubPackage.write(EpubSpec(title, authors, listOf(chapter)))
+        val chapters = boundedKindleChapters(title, plain, images)
+        val epub = EpubPackage.write(EpubSpec(title, authors, chapters))
         return ImportResult.Ok(
             ImportedDocument(
                 format = format,
@@ -76,9 +76,21 @@ internal object MobiConvert {
                 val images = imageBinaries(records, 0)
                 val (html, plain) = chapterHtml(decoded.body, images)
                 val title = decoded.title.ifBlank { file.nameWithoutExtension }
-                val chapter = EpubChapter(title, xhtmlDocument(title, html), plain, images)
-                ImportResult.Ok(document(BookFormat.AZW3, title, decoded.authors, plain, listOf(chapter)))
+                val chapters = boundedKindleChapters(title, plain, images)
+                ImportResult.Ok(document(BookFormat.AZW3, title, decoded.authors, plain, chapters))
             }
+        }
+    }
+
+    private fun boundedKindleChapters(title: String, plain: String, images: List<EpubBinary>): List<EpubChapter> {
+        val sections = chaptersFromPlain(title, plain)
+        if (sections.size <= 1) {
+            val only = sections.firstOrNull()
+            val body = only?.text ?: plain
+            return listOf(EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(body)), body, images))
+        }
+        return sections.mapIndexed { index, chapter ->
+            chapter.copy(images = if (index == 0) images else emptyList())
         }
     }
 
@@ -121,8 +133,8 @@ internal object MobiConvert {
             is NativeBook.Text -> {
                 val title = decoded.title.ifBlank { file.nameWithoutExtension }
                 val (html, plain) = markupChapter(decoded.body)
-                val chapter = EpubChapter(title, xhtmlDocument(title, html), plain)
-                ImportResult.Ok(document(BookFormat.AZW3, title, decoded.authors, plain, listOf(chapter)))
+                val chapters = boundedKindleChapters(title, plain, emptyList())
+                ImportResult.Ok(document(BookFormat.AZW3, title, decoded.authors, plain, chapters))
             }
         }
     }

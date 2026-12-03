@@ -153,10 +153,8 @@ class EbookImporterTest {
         assertEquals("Night Market", result.document.title)
         assertEquals(ReadMode.PAGES, result.document.mode)
         assertTrue(result.document.speakableText.contains("A quiet dock."))
-        val parsed = EpubPackage.read(file("comic.epub", result.document.epubBytes!!))
-        assertEquals(listOf("Page 1", "Page 2"), parsed.chapters.map { it.title })
-        assertTrue(parsed.chapters[0].xhtml.contains("page-1"))
-        assertTrue(parsed.chapters[1].xhtml.contains("page-2"))
+        assertEquals(2, result.document.pageCount)
+        assertEquals(listOf("2.png", "10.png"), EbookImporter.comicPageNames(file("comic.cbz", bytes)))
     }
 
     @Test fun passwordRarIsProtectedAndAClearRarIsNotExtracted() {
