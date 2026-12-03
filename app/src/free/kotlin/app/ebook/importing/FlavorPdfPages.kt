@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.importing
 
+import android.graphics.Bitmap
 import java.io.File
 
 /**
@@ -23,4 +24,7 @@ object FlavorPdfPages {
         isActive: () -> Boolean = { true },
         onPage: (Int) -> Unit = {},
     ): List<File> = PlatformPdfPages.renderRange(pdf, pageDir, start, endExclusive, isActive, onPage)
+
+    fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? =
+        PlatformPdfPages.renderBitmap(pdf, index, targetWidthPx)
 }

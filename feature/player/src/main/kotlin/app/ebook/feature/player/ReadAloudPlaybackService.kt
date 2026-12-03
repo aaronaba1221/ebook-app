@@ -36,6 +36,27 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
 
 /**
+ * Android 12 through 16 refuse a foreground start from the background, a missing
+ * service type, or a start that does not call startForeground in time. Those
+ * exceptions are looked up by name so minSdk 26 does not reference the newer types.
+ */
+fun foregroundStartBlocked(error: Throwable): Boolean {
+    var current: Throwable? = error
+    while (current != null) {
+        val name = current.javaClass.name
+        if (name == "android.app.ForegroundServiceStartNotAllowedException" ||
+            name == "android.app.ServiceStartNotAllowedException" ||
+            name == "android.app.ForegroundServiceDidNotStartInTimeException" ||
+            name == "android.app.MissingForegroundServiceTypeException"
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
+}
+
+/**
  * In-app read-aloud foreground service hosted as a Media3 1.11.1 [MediaSessionService]
  * (FGS type `mediaPlayback`, DESIGN.md §7).
  *
@@ -133,7 +154,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
         return try {
             super.onStartCommand(intent, flags, startId)
         } catch (error: RuntimeException) {
-            if (error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException") {
+            if (foregroundStartBlocked(error)) {
                 Log.w(TAG, "playback service could not enter the foreground", error)
                 stopSelf()
                 START_NOT_STICKY
@@ -317,7 +338,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
                 waiter.await()
             } catch (error: RuntimeException) {
                 synchronized(waiters) { waiters.remove(waiter) }
-                if (error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException") {
+                if (foregroundStartBlocked(error)) {
                     waiter.completeExceptionally(error)
                 }
                 throw error

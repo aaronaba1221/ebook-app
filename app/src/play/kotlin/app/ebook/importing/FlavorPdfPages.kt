@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.importing
 
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import androidx.core.graphics.createBitmap
@@ -42,6 +43,18 @@ object FlavorPdfPages {
         }
         if (pdfium.isNotEmpty() || endExclusive <= start) return pdfium
         return PlatformPdfPages.renderRange(pdf, pageDir, start, endExclusive, isActive, onPage)
+    }
+
+    fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? {
+        val drawn = try {
+            renderPdfiumBitmap(pdf, index, targetWidthPx)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            PdfRenderTrace.last = "pdfium-failed:${error.javaClass.simpleName}:${error.message}"
+            null
+        }
+        return drawn ?: PlatformPdfPages.renderBitmap(pdf, index, targetWidthPx)
     }
 
     private fun pdfiumPageCount(pdf: File): Int {
@@ -107,6 +120,36 @@ object FlavorPdfPages {
                 onPage(index + 1)
             }
             written
+        } finally {
+            runCatching { document.close() }
+            runCatching { fd.close() }
+        }
+    }
+
+    private fun renderPdfiumBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? {
+        if (index < 0) return null
+        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
+        val document = try {
+            PdfiumCore().newDocument(fd)
+        } catch (error: Exception) {
+            runCatching { fd.close() }
+            throw error
+        }
+        return try {
+            if (index >= document.getPageCount()) return null
+            val page = document.openPage(index) ?: return null
+            page.use { drawn ->
+                val size = pdfScreenSize(drawn.getPageWidthPoint(), drawn.getPageHeightPoint(), targetWidthPx)
+                val bitmap = try {
+                    createBitmap(size.first, size.second, android.graphics.Bitmap.Config.ARGB_8888)
+                } catch (error: OutOfMemoryError) {
+                    PdfBitmapCache.evictAll()
+                    return null
+                }
+                bitmap.eraseColor(Color.WHITE)
+                drawn.renderPageBitmap(bitmap, 0, 0, size.first, size.second, true, false, Color.WHITE, Color.WHITE)
+                bitmap
+            }
         } finally {
             runCatching { document.close() }
             runCatching { fd.close() }

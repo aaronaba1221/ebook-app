@@ -21,4 +21,10 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "failed")
+        showStandardStreams = true
+    }
+}

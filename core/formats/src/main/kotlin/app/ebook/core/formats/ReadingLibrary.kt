@@ -22,6 +22,8 @@ data class LoadedReading(
     val pages: List<File>,
     val contentRoot: File,
     val pageCount: Int = pages.size,
+    val pageWidthPt: Int = 0,
+    val pageHeightPt: Int = 0,
 )
 
 /** App-private shelf. [Book.sourceUri] stays the SAF URI; the reading copy lives under [root]. */
@@ -154,16 +156,20 @@ class ReadingLibrary(private val root: File) {
         speakable: String,
         pageRelativePaths: List<String>? = null,
         pageCount: Int? = null,
+        pageWidthPt: Int? = null,
+        pageHeightPt: Int? = null,
     ) {
         val dir = book.readingCopyPath?.let(::File) ?: return
         File(dir, "speakable.txt").writeText(speakable)
-        if (pageRelativePaths != null || pageCount != null) {
+        if (pageRelativePaths != null || pageCount != null || pageWidthPt != null || pageHeightPt != null) {
             val meta = readMeta(dir).toMutableMap()
             if (pageRelativePaths != null) {
                 meta["mode"] = ReadMode.PAGES.name
                 meta["pages"] = pageRelativePaths
             }
             if (pageCount != null) meta["pageCount"] = pageCount
+            if (pageWidthPt != null) meta["pageWidthPt"] = pageWidthPt
+            if (pageHeightPt != null) meta["pageHeightPt"] = pageHeightPt
             writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
         }
         bumpContent()
@@ -199,7 +205,7 @@ class ReadingLibrary(private val root: File) {
         val marker = File(dir, ".pdf-render-failed")
         if (force) marker.delete() else if (marker.isFile) return false
         val loaded = load(book) ?: return false
-        if (loaded.pages.isNotEmpty()) return true
+        if (loaded.pageCount > 0 || loaded.pages.isNotEmpty()) return true
         if (!loaded.fixedLayout) return false
         val source = File(dir, "source.bin")
         if (!source.isFile || source.length() <= 0L) return false
@@ -210,6 +216,11 @@ class ReadingLibrary(private val root: File) {
             return false
         }
         if (rendered.isEmpty()) {
+            val counted = load(book)?.pageCount ?: 0
+            if (counted > 0) {
+                marker.delete()
+                return true
+            }
             marker.writeText("no pages")
             return false
         }
@@ -247,6 +258,8 @@ class ReadingLibrary(private val root: File) {
             pages = pages,
             contentRoot = contentRoot,
             pageCount = pageCount,
+            pageWidthPt = (meta["pageWidthPt"] as? Long)?.toInt() ?: (meta["pageWidthPt"] as? Int) ?: 0,
+            pageHeightPt = (meta["pageHeightPt"] as? Long)?.toInt() ?: (meta["pageHeightPt"] as? Int) ?: 0,
         )
     }
 

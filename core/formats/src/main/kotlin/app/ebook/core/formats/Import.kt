@@ -27,6 +27,8 @@ data class ImportedDocument(
     val needsImageOcr: Boolean = false,
 )
 
+data class PdfOutline(val pageCount: Int, val widthPt: Int, val heightPt: Int)
+
 sealed class ImportResult {
     data class Ok(val document: ImportedDocument) : ImportResult()
     data class Rejected(val message: String, val drm: Boolean) : ImportResult()
@@ -231,7 +233,11 @@ object EbookImporter {
     private fun readPdf(file: File, name: String): ImportResult {
         if (pdfEncrypted(file)) return ImportResult.Rejected(Messages.pdfEncrypted, drm = true)
         val title = name.substringBeforeLast('.').ifBlank { "PDF" }
-        val sketch = PdfSketch.read(file)
+        val sketch = if (file.length() <= PdfImportPlan.INLINE_TEXT_BYTES) {
+            PdfSketch.read(file)
+        } else {
+            PdfSketch.Sketch(PdfSketch.outline(file).pageCount, "")
+        }
         if (sketch.text.isNotBlank()) {
             val chapter = EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(sketch.text)), sketch.text)
             return ImportResult.Ok(
@@ -260,6 +266,15 @@ object EbookImporter {
             ),
         )
     }
+
+    /** Page count and the first page's point size, without rendering or inflating the file. */
+    fun pdfOutline(file: File): PdfOutline {
+        val outline = PdfSketch.outline(file)
+        return PdfOutline(outline.pageCount, outline.widthPt, outline.heightPt)
+    }
+
+    /** Text layer, read off the import path for a large PDF. Empty when the file has no literal text. */
+    fun pdfText(file: File): String = if (pdfEncrypted(file)) "" else PdfSketch.read(file).text
 
     internal fun pdfEncrypted(file: File): Boolean {
         val head = sample(file, 8 * 1024).toString(Charsets.ISO_8859_1)

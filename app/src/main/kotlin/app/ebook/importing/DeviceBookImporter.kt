@@ -104,28 +104,34 @@ class DeviceBookImporter(private val context: Context) {
         }
     }
 
-    fun renderPdfPage(book: Book, index: Int): File? {
-        if (book.format != BookFormat.PDF || index < 0) return null
-        val dir = book.readingCopyPath?.let(::File) ?: return null
-        val out = File(dir, "pages/page-%04d.png".format(index + 1))
-        if (out.isFile && out.length() > 0L) return out
-        val source = File(dir, "source.bin")
+    /** Screen-sized page. Cached. Not written into the book, so import does not wait on it. */
+    fun pageBitmap(book: Book, index: Int, targetWidthPx: Int): android.graphics.Bitmap? {
+        if (book.format != BookFormat.PDF || index < 0 || targetWidthPx <= 0) return null
+        val key = "${book.id}:$index:$targetWidthPx"
+        PdfBitmapCache.get(key)?.let { return it }
+        val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return null
         if (!source.isFile) return null
-        val rendered = FlavorPdfPages.renderRange(source, File(dir, "pages"), index, index + 1, { true })
-        val file = rendered.firstOrNull() ?: return null
-        val loaded = library.load(book)
-        val names = (loaded?.pages.orEmpty().map { "pages/${it.name}" } + "pages/${file.name}").distinct()
-        library.updateText(book, loaded?.speakableText.orEmpty(), names, loaded?.pageCount)
-        return file
+        val bitmap = try {
+            FlavorPdfPages.renderBitmap(source, index, targetWidthPx)
+        } catch (error: Throwable) {
+            logImport("pdf page $index failed", error)
+            null
+        } ?: return null
+        PdfBitmapCache.put(key, bitmap)
+        return bitmap
     }
 
-    suspend fun importAll(uris: List<Uri>, onStatus: (String) -> Unit = {}): String? = withContext(Dispatchers.IO) {
+    suspend fun importAll(
+        uris: List<Uri>,
+        onStatus: (String) -> Unit = {},
+        track: (kotlinx.coroutines.Job) -> Unit = {},
+    ): String? = withContext(Dispatchers.IO) {
         installCodecs()
         val messages = mutableListOf<String>()
         var engines: List<OcrEngine>? = null
         try {
             for (uri in uris) {
-                val message = importOne(uri, onStatus) { page, index ->
+                val message = importOne(uri, onStatus, track) { page, index ->
                     val router = FlavorOcr.router(engines ?: FlavorPdfOcr.engines(context).also { engines = it })
                     recognize(router, page, index)
                 }
@@ -140,15 +146,17 @@ class DeviceBookImporter(private val context: Context) {
     private suspend fun importOne(
         uri: Uri,
         onStatus: (String) -> Unit,
+        track: (kotlinx.coroutines.Job) -> Unit,
         recognize: suspend (File, Int) -> String,
     ): String? {
         val name = displayName(uri)
-        val temp = File.createTempFile("import-", ".bin", context.cacheDir)
+        val temp = File(context.cacheDir, "import-${UUID.randomUUID()}.bin")
         var placeholder: Book? = null
         try {
             val input = context.contentResolver.openInputStream(uri)
                 ?: return "Couldn't read that file."
-            input.use { stream -> temp.outputStream().use { stream.copyTo(it) } }
+            val copied = input.use { stream -> copyOnce(stream, temp, contentLength(uri), onStatus) }
+            if (copied != null) return copied
             val persistError = runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }.exceptionOrNull()
@@ -200,7 +208,7 @@ class DeviceBookImporter(private val context: Context) {
                     val dir = File(path)
                     val source = File(dir, "source.bin")
                     return try {
-                        temp.copyTo(source, overwrite = true)
+                        moveIntoPlace(temp, source)
                         syncFile(source)
                         logImport("copied source bytes=${source.length()} name=$name")
                         val job = coroutineContext[Job]
@@ -222,15 +230,19 @@ class DeviceBookImporter(private val context: Context) {
                         val ready = library.markReady(book)
                         placeholder = ready
                         if (outcome.document.needsPlatformPdf) {
-                            pdfBackground.launch {
+                            track(pdfBackground.launch {
                                 try {
-                                    enrich(ready, outcome.document, source, recognize)
+                                    val extracted = outcome.document.speakableText.ifBlank { EbookImporter.pdfText(source) }
+                                    if (extracted.isNotBlank() && outcome.document.speakableText.isBlank()) {
+                                        library.updateText(ready, extracted, null, null)
+                                    }
+                                    if (extracted.isBlank()) enrich(ready, outcome.document, source, recognize)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Throwable) {
                                     logImport("pdf text pass failed id=${ready.id}", error)
                                 }
-                            }
+                            })
                             null
                         } else {
                             try {
@@ -314,9 +326,8 @@ class DeviceBookImporter(private val context: Context) {
     }
 
     /**
-     * Page files are written into meta before the row can be opened and before OCR.
-     * A renderer that throws or reports zero pages fails the import. The shelf must
-     * not keep a fixed-layout book with an empty page list.
+     * The row becomes openable when the page count is known. Pages are drawn later,
+     * one at a time, at screen size. A renderer that reports zero pages fails the import.
      */
     private suspend fun publishForReading(
         book: Book,
@@ -326,59 +337,38 @@ class DeviceBookImporter(private val context: Context) {
         running: () -> Boolean,
     ): String? {
         if (!document.needsPlatformPdf) return null
-        val path = book.readingCopyPath ?: return "The imported copy is missing."
         if (!source.isFile || source.length() <= 0L) {
-            logImport("pdf source missing before render bytes=${source.length()}")
+            logImport("pdf source missing before open bytes=${source.length()}")
             return "The imported copy is missing."
         }
-        val last = AtomicLong(System.currentTimeMillis())
-        return kotlinx.coroutines.coroutineScope {
-            val watch = launch {
-                while (isActive) {
-                    delay(5_000)
-                    if (PdfImportPlan.stalled(last.get(), System.currentTimeMillis())) {
-                        val message = "This PDF made no progress for 60 seconds."
-                        logImport("pdf stalled bytes=${source.length()} ${PdfRenderTrace.last}")
-                        onStatus(message)
-                        throw IllegalStateException(message)
-                    }
-                }
-            }
-            val count = try {
+        if (!running()) return "Import cancelled."
+        onStatus("Reading the page count…")
+        val outline = EbookImporter.pdfOutline(source)
+        var count = outline.pageCount
+        if (count <= 0) {
+            count = try {
                 FlavorPdfPages.pageCount(source)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Throwable) {
-                logImport("pdf page count failed bytes=${source.length()}", error)
-                throw error
-            }
-            if (count <= 0) {
-                logImport("pdf page count is 0 bytes=${source.length()} ${PdfRenderTrace.last}")
-                return@coroutineScope ImportMessages.PDF_NO_PAGES
-            }
-            val goal = PdfImportPlan.openableCount(count)
-            last.set(System.currentTimeMillis())
-            onStatus(PdfImportPlan.label(0, count))
-            try {
-                val rendered = FlavorPdfPages.renderRange(
-                    source,
-                    File(path, "pages"),
-                    0,
-                    goal,
-                    running,
-                ) { done ->
-                    last.set(System.currentTimeMillis())
-                    onStatus(PdfImportPlan.label(done, count))
-                }
-                if (rendered.isEmpty()) {
-                    logImport("pdf render produced no pages bytes=${source.length()} ${PdfRenderTrace.last}")
-                    return@coroutineScope ImportMessages.PDF_NO_PAGES
-                }
-                library.updateText(book, document.speakableText, rendered.map { "pages/${it.name}" }, count)
-                logImport("pdf openable ${rendered.size}/$count bytes=${source.length()} ${PdfRenderTrace.last}")
-                null
-            } finally {
-                watch.cancel()
+                logImport("pdf page count failed bytes=${source.length()} ${PdfRenderTrace.last}", error)
+                return error.message ?: ImportMessages.PDF_NO_PAGES
             }
         }
+        if (!PdfImportPlan.openable(count)) {
+            logImport("pdf page count is 0 bytes=${source.length()} ${PdfRenderTrace.last}")
+            return ImportMessages.PDF_NO_PAGES
+        }
+        library.updateText(
+            book,
+            document.speakableText,
+            emptyList(),
+            count,
+            outline.widthPt.takeIf { it > 0 },
+            outline.heightPt.takeIf { it > 0 },
+        )
+        logImport("pdf openable count=$count ${outline.widthPt}x${outline.heightPt} bytes=${source.length()}")
+        return null
     }
 
     private fun openablePdfPages(
@@ -388,13 +378,20 @@ class DeviceBookImporter(private val context: Context) {
         reason: String,
         isActive: () -> Boolean,
     ): List<File> {
-        val count = FlavorPdfPages.pageCount(source)
-        val goal = PdfImportPlan.openableCount(count)
-        val pages = renderPages(source, pageDir, reason, isActive, 0, goal)
-        if (pages.isNotEmpty()) {
-            library.updateText(book, library.load(book)?.speakableText.orEmpty(), pages.map { "pages/${it.name}" }, count)
-        }
-        return pages
+        if (!isActive()) return emptyList()
+        val outline = EbookImporter.pdfOutline(source)
+        if (!PdfImportPlan.openable(outline.pageCount)) return emptyList()
+        library.updateText(
+            book,
+            library.load(book)?.speakableText.orEmpty(),
+            emptyList(),
+            outline.pageCount,
+            outline.widthPt.takeIf { it > 0 },
+            outline.heightPt.takeIf { it > 0 },
+        )
+        logImport("pdf catalog reason=$reason count=${outline.pageCount} bytes=${source.length()}")
+        pageDir.mkdirs()
+        return emptyList()
     }
 
     private fun renderPages(
@@ -427,6 +424,99 @@ class DeviceBookImporter(private val context: Context) {
         else -> error.message?.takeIf { it.isNotBlank() } ?: "Couldn't import that file."
     }
 
+    private fun ocrImage(book: Book, index: Int): File? {
+        val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return null
+        if (!source.isFile) return null
+        val bitmap = try {
+            FlavorPdfPages.renderBitmap(source, index, 1280)
+        } catch (error: Throwable) {
+            logImport("ocr page $index failed", error)
+            null
+        } ?: return null
+        val out = File(context.cacheDir, "ocr-${book.id}-$index.png")
+        return try {
+            java.io.FileOutputStream(out).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 85, it) }
+            out
+        } catch (error: Throwable) {
+            out.delete()
+            logImport("ocr page $index encode failed", error)
+            null
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private suspend fun copyOnce(
+        input: java.io.InputStream,
+        dest: File,
+        total: Long,
+        onStatus: (String) -> Unit,
+    ): String? = kotlinx.coroutines.coroutineScope {
+        val last = AtomicLong(System.currentTimeMillis())
+        coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) runCatching { input.close() }
+        }
+        val watch = launch {
+            while (isActive) {
+                delay(5_000)
+                if (PdfImportPlan.stalled(last.get(), System.currentTimeMillis())) {
+                    logImport("copy stalled bytes=$total")
+                    runCatching { input.close() }
+                    onStatus("This file made no progress for 60 seconds.")
+                }
+            }
+        }
+        try {
+            dest.parentFile?.mkdirs()
+            java.io.FileOutputStream(dest).use { out ->
+                val buffer = ByteArray(PdfImportPlan.COPY_BUFFER)
+                var copied = 0L
+                var shown = ""
+                while (true) {
+                    if (!isActive) throw CancellationException("Import cancelled.")
+                    val read = try {
+                        input.read(buffer)
+                    } catch (error: java.io.IOException) {
+                        if (!isActive) throw CancellationException("Import cancelled.")
+                        if (PdfImportPlan.stalled(last.get(), System.currentTimeMillis())) {
+                            throw IllegalStateException("This file made no progress for 60 seconds.")
+                        }
+                        throw error
+                    }
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    copied += read
+                    last.set(System.currentTimeMillis())
+                    val label = PdfImportPlan.copyLabel(copied, total)
+                    if (label != shown) {
+                        shown = label
+                        onStatus(label)
+                    }
+                }
+                runCatching { out.fd.sync() }
+            }
+            null
+        } finally {
+            watch.cancel()
+        }
+    }
+
+    private fun contentLength(uri: Uri): Long {
+        val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null) ?: return -1L
+        cursor.use {
+            if (!it.moveToFirst()) return -1L
+            val index = it.getColumnIndex(OpenableColumns.SIZE)
+            return if (index >= 0) it.getLong(index) else -1L
+        }
+    }
+
+    private fun moveIntoPlace(from: File, to: File) {
+        to.parentFile?.mkdirs()
+        if (from.renameTo(to)) return
+        from.copyTo(to, overwrite = true)
+        from.delete()
+    }
+
     private fun syncFile(file: File) {
         runCatching { RandomAccessFile(file, "r").use { it.fd.sync() } }
     }
@@ -451,7 +541,8 @@ class DeviceBookImporter(private val context: Context) {
                     this.async(Dispatchers.IO) {
                         gate.acquire()
                         try {
-                            val image = renderPdfPage(book, index)
+                            if (!isActive) return@async index to null
+                            val image = ocrImage(book, index)
                             val text = if (image == null) {
                                 null
                             } else try {
@@ -460,6 +551,8 @@ class DeviceBookImporter(private val context: Context) {
                                 throw cancelled
                             } catch (_: Exception) {
                                 null
+                            } finally {
+                                image.delete()
                             }
                             index to text
                         } finally {

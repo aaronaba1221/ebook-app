@@ -41,9 +41,19 @@ object ImportScheduler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures)
     private val gate = Mutex()
     private var current: kotlinx.coroutines.Job? = null
+    private val backgroundLock = Any()
+    private val background = mutableListOf<kotlinx.coroutines.Job>()
+
+    /** OCR and text extraction started after the book is openable. [cancel] stops these too. */
+    fun track(job: kotlinx.coroutines.Job) {
+        synchronized(backgroundLock) { background += job }
+        job.invokeOnCompletion { synchronized(backgroundLock) { background.remove(job) } }
+    }
 
     fun cancel() {
         current?.cancel()
+        val jobs = synchronized(backgroundLock) { background.toList() }
+        jobs.forEach { it.cancel() }
     }
 
     fun enqueue(context: Context, uris: List<Uri>) {
@@ -52,9 +62,9 @@ object ImportScheduler {
         current = scope.launch {
             gate.withLock {
                 val message = try {
-                    DeviceBookImporter(app).importAll(uris) { progress ->
+                    DeviceBookImporter(app).importAll(uris, { progress ->
                         status.value = ImportNotice(ids.incrementAndGet(), progress)
-                    }
+                    }) { job -> track(job) }
                 } catch (cancelled: CancellationException) {
                     "Import cancelled."
                 } catch (error: Throwable) {

@@ -3,6 +3,7 @@
 package app.ebook.importing
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** The scale passed to PdfRenderer so a page is not drawn at 1:1 into a differently sized bitmap. */
@@ -14,6 +15,12 @@ class PdfFitScaleTest {
         val fit = pdfFitScales(612, 792, bitmap.first, bitmap.second)
         assertEquals(2f, fit.first)
         assertEquals(2f, fit.second)
+    }
+
+    @Test fun aScreenSizedPageDoesNotUseTheImportScale() {
+        val bitmap = pdfScreenSize(612, 792, 1080)
+        assertTrue(bitmap.first in 1000..1080)
+        assertTrue(bitmap.second in 1200..1600)
     }
 
     @Test fun aHugePageIsCappedOnTheLongSide() {

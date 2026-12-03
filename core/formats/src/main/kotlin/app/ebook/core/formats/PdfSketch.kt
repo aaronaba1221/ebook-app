@@ -4,6 +4,7 @@ package app.ebook.core.formats
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.zip.Inflater
 
 /**
@@ -13,6 +14,20 @@ import java.util.zip.Inflater
  */
 internal object PdfSketch {
     data class Sketch(val pageCount: Int, val text: String)
+
+    /** Page count and the first page's point size. Does not inflate streams or read the middle of a large file. */
+    data class Outline(val pageCount: Int, val widthPt: Int, val heightPt: Int)
+
+    fun outline(file: File): Outline {
+        if (!file.isFile || file.length() <= 0L) return Outline(0, 0, 0)
+        if (EbookImporter.pdfEncrypted(file)) return Outline(0, 0, 0)
+        val head = readAt(file, 0L, 512 * 1024)
+        val tailLen = minOf(file.length(), 256 * 1024L).toInt()
+        val tail = if (file.length() <= head.size) ByteArray(0) else readAt(file, file.length() - tailLen, tailLen)
+        val raw = head.toString(Charsets.ISO_8859_1) + tail.toString(Charsets.ISO_8859_1)
+        val box = mediaBox(raw)
+        return Outline(maxOf(maxCount(raw), pageObjects(raw)), box.first, box.second)
+    }
 
     private const val MAX_FILE = 12_000_000
     private const val MAX_STREAM = 1_000_000
@@ -46,6 +61,23 @@ internal object PdfSketch {
     /** A fixed-layout PDF with no pages and no text is the blank reader. Do not keep that row. */
     fun canShow(pageFiles: Int, chapterCount: Int, speakable: String): Boolean =
         pageFiles > 0 || chapterCount > 0 || speakable.isNotBlank()
+
+    private fun readAt(file: File, offset: Long, length: Int): ByteArray {
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(offset.coerceAtLeast(0L))
+            val buf = ByteArray(length)
+            val n = raf.read(buf)
+            return if (n <= 0) ByteArray(0) else buf.copyOf(n)
+        }
+    }
+
+    private fun mediaBox(raw: String): Pair<Int, Int> {
+        val match = Regex("/MediaBox\\s*\\[\\s*-?\\d+\\s+-?\\d+\\s+(\\d+)\\s+(\\d+)\\s*]").find(raw)
+            ?: return 612 to 792
+        val width = match.groupValues[1].toIntOrNull() ?: 612
+        val height = match.groupValues[2].toIntOrNull() ?: 792
+        return width.coerceAtLeast(1) to height.coerceAtLeast(1)
+    }
 
     private fun countSample(file: File): Int {
         val head = file.inputStream().use { input ->

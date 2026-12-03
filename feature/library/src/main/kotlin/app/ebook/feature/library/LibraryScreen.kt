@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.ebook.core.formats.AcceptedFileTypes
+import app.ebook.core.formats.PdfImportPlan
 import app.ebook.core.model.Book
 
 /** Shelf. Tap a row to open. The trailing control deletes that book after a confirm. */
@@ -75,7 +76,7 @@ fun LibraryScreen(
                 }
             }
             items(content.books, key = { it.id }) { book ->
-                val progress = statusMessage?.takeIf { book.importing && it.startsWith("Importing") }
+                val progress = statusMessage?.takeIf { book.importing && PdfImportPlan.busy(it) }
                 Row(
                     Modifier.fillMaxWidth().combinedClickable(
                         onClick = { if (!book.importing) onOpenBook(book) },
@@ -111,14 +112,14 @@ fun LibraryScreen(
                 }
             }
             val banner = statusMessage?.takeIf { message ->
-                message.isNotBlank() && content.books.none { it.importing && message.startsWith("Importing") }
+                message.isNotBlank() && content.books.none { it.importing && PdfImportPlan.busy(message) }
             }
             if (banner != null) {
                 val text = banner
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (onCancelImport != null && text.startsWith("Importing")) {
+                        if (onCancelImport != null && PdfImportPlan.busy(text)) {
                             TextButton(onClick = onCancelImport) { Text("Cancel") }
                         }
                     }

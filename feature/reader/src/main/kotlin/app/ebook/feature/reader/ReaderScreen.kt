@@ -4,7 +4,6 @@ package app.ebook.feature.reader
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.util.Log
 import android.webkit.WebResourceRequest
@@ -13,6 +12,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
@@ -43,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,7 +53,6 @@ import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.ReadMode
 import app.ebook.core.model.Book
-import java.io.File
 import app.ebook.core.model.TextRange
 import app.ebook.ui.theme.ArtThemes
 import app.ebook.ui.theme.HighlightSettings
@@ -60,6 +62,7 @@ import app.ebook.ui.theme.ReaderArtBackground
 import app.ebook.ui.theme.ReaderBackgroundMath
 import app.ebook.ui.theme.ReaderPalettes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -114,7 +117,8 @@ fun ReaderScreen(
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
     onReimport: (() -> Unit)? = null,
-    onEnsurePage: (Int) -> Unit = {},
+    onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap? = { _, _ -> null },
+    onSpeakPlace: (ReaderNav.Place) -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -198,7 +202,22 @@ fun ReaderScreen(
                         Text("Fixed layout", style = MaterialTheme.typography.labelLarge, color = Color(colors.text))
                     }
                     if (pageMode) {
-                        PageReader(reading, book, Modifier.weight(1f), onEnsurePage) { idle = false }
+                        val count = reading.pageCount
+                        val page = chapterIndex.coerceIn(0, count - 1)
+                        PageReader(
+                            index = page,
+                            count = count,
+                            modifier = Modifier.weight(1f),
+                            onLoadPage = onLoadPage,
+                            onTurn = { delta ->
+                                val next = ReaderNav.step(page, count, delta)
+                                if (next != null) {
+                                    onChapterIndex(next)
+                                    onSpeakPlace(ReaderNav.Place(next, 0, if (count <= 1) 0f else next.toFloat() / count))
+                                    idle = false
+                                }
+                            },
+                        )
                     } else if (reading.chapters.isNotEmpty()) {
                         ChapterReader(
                             reading = reading,
@@ -208,13 +227,13 @@ fun ReaderScreen(
                             transparent = showArt,
                             modifier = Modifier.weight(1f),
                             index = chapterIndex.coerceIn(0, reading.chapters.lastIndex),
-                            onIndex = onChapterIndex,
                             onChapterReady = onChapterReady,
                             marks = marks,
                             onWord = onWord,
                             onActivity = { idle = false },
                             scrollY = scrollY,
                             onScroll = onScroll,
+                            onSpeakPlace = onSpeakPlace,
                         )
                     } else {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -295,15 +314,27 @@ private fun ChapterReader(
     transparent: Boolean,
     modifier: Modifier,
     index: Int,
-    onIndex: (Int) -> Unit,
     onChapterReady: (index: Int, title: String, plain: String) -> Unit,
     marks: Flow<ReaderMark>,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onActivity: () -> Unit,
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
+    onSpeakPlace: (ReaderNav.Place) -> Unit = {},
 ) {
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
+    var viewport by androidx.compose.runtime.remember { mutableIntStateOf(1) }
+    var contentHeight by androidx.compose.runtime.remember { mutableIntStateOf(1) }
+    var lastTurnMs by androidx.compose.runtime.remember { mutableLongStateOf(0L) }
+    fun go(delta: Int) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!ReaderNav.acceptTurn(now, lastTurnMs)) return
+        val place = ReaderNav.turn(index, reading.chapters.size, scrollY, viewport, contentHeight, delta) ?: return
+        lastTurnMs = now
+        onScroll(place.scrollY)
+        onSpeakPlace(place)
+        onActivity()
+    }
     val colorHex = "#%06X".format(textColor and 0xFFFFFF)
     val prepared by produceState<ChapterPrep.Prepared?>(
         null,
@@ -337,13 +368,8 @@ private fun ChapterReader(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             TextButton(
-                onClick = {
-                    if (index > 0) {
-                        onIndex(index - 1)
-                        onActivity()
-                    }
-                },
-                enabled = index > 0,
+                onClick = { go(-1) },
+                enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, -1),
             ) { Text("‹") }
             Text(
                 "${chapter.title} (${index + 1} of ${reading.chapters.size})",
@@ -352,13 +378,8 @@ private fun ChapterReader(
                 modifier = Modifier.weight(1f),
             )
             TextButton(
-                onClick = {
-                    if (index < reading.chapters.lastIndex) {
-                        onIndex(index + 1)
-                        onActivity()
-                    }
-                },
-                enabled = index < reading.chapters.lastIndex,
+                onClick = { go(1) },
+                enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, 1),
             ) { Text("›") }
         }
         if (pageHtml == null) {
@@ -377,6 +398,12 @@ private fun ChapterReader(
                 onActivity = onActivity,
                 scrollY = scrollY,
                 onScroll = onScroll,
+                onMetrics = { view, height ->
+                    viewport = view.coerceAtLeast(1)
+                    contentHeight = height.coerceAtLeast(1)
+                },
+                onSwipe = ::go,
+                resumed = chrome.resumed,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -389,7 +416,7 @@ private fun ChapterReader(
  * are stripped before that load. There is no JavascriptInterface, no network, and
  * no file access, so the book cannot call into the app or fetch anything.
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 private fun ChapterPage(
     pageHtml: String,
@@ -404,6 +431,9 @@ private fun ChapterPage(
     onActivity: () -> Unit,
     scrollY: Int = 0,
     onScroll: (Int) -> Unit = {},
+    onMetrics: (viewport: Int, content: Int) -> Unit = { _, _ -> },
+    onSwipe: (Int) -> Unit = {},
+    resumed: Boolean = true,
     modifier: Modifier,
 ) {
     val holder = remember { ChapterWebHolder() }
@@ -423,28 +453,65 @@ private fun ChapterPage(
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
                 webViewClient = LocalChapterClient { offset -> onWord(chapterTitle, plain, offset) }
-                setOnScrollChangeListener { _, _, y, _, _ ->
+                setOnScrollChangeListener { view, _, y, _, _ ->
+                    val webView = view as WebView
+                    reportMetrics(webView, onMetrics)
                     if (android.os.SystemClock.uptimeMillis() < holder.ignoreScrollUntilMs) return@setOnScrollChangeListener
+                    holder.appliedScroll = y
                     onScroll(y)
                     onActivity()
+                }
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            holder.downX = event.x
+                            holder.downY = event.y
+                            false
+                        }
+                        android.view.MotionEvent.ACTION_UP -> {
+                            val dx = event.x - holder.downX
+                            val dy = event.y - holder.downY
+                            val delta = ReaderNav.swipeDelta(dx)
+                            if (delta != null && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                                holder.onSwipe(delta)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
                 }
                 holder.web = this
             }
         },
         update = { web ->
             holder.web = web
+            holder.onSwipe = onSwipe
             val client = web.webViewClient as? LocalChapterClient
             client?.onWord = { offset -> onWord(chapterTitle, plain, offset) }
             if (web.tag != pageHtml) {
                 web.tag = pageHtml
                 client?.ready = false
-                holder.restoredScroll = false
+                holder.appliedScroll = Int.MIN_VALUE
                 web.loadDataWithBaseURL(null, pageHtml, "text/html", "utf-8", null)
             }
-            if (!holder.restoredScroll && scrollY > 0) {
-                holder.restoredScroll = true
-                web.post { web.scrollTo(0, scrollY) }
+            if (holder.appliedScroll != scrollY) {
+                holder.appliedScroll = scrollY
+                holder.ignoreScrollUntilMs = android.os.SystemClock.uptimeMillis() + 300L
+                web.post {
+                    val y = if (scrollY == ReaderNav.SCROLL_END) {
+                        val max = ((web.contentHeight * web.scale) - web.height).toInt().coerceAtLeast(0)
+                        onScroll(max)
+                        max
+                    } else {
+                        scrollY
+                    }
+                    web.scrollTo(0, y)
+                    reportMetrics(web, onMetrics)
+                }
             }
+            if (resumed) web.onResume() else web.onPause()
             web.setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
         },
         modifier = modifier,
@@ -452,13 +519,22 @@ private fun ChapterPage(
     ChapterHighlight(marks, highlight, follow, holder)
     DisposableEffect(holder) {
         onDispose {
-            holder.web?.apply {
-                stopLoading()
-                destroy()
+            holder.web?.let { web ->
+                web.onPause()
+                web.stopLoading()
+                web.webViewClient = WebViewClient()
+                (web.parent as? android.view.ViewGroup)?.removeView(web)
+                web.destroy()
             }
             holder.web = null
         }
     }
+}
+
+private fun reportMetrics(web: WebView, onMetrics: (Int, Int) -> Unit) {
+    val viewport = web.height.coerceAtLeast(1)
+    val content = (web.contentHeight * web.scale).toInt().coerceAtLeast(viewport)
+    onMetrics(viewport, content)
 }
 
 /** Reads the playhead highlight so only this node recomposes while the voice is speaking. */
@@ -483,64 +559,78 @@ private fun ChapterHighlight(
 private class ChapterWebHolder {
     var web: WebView? = null
     var ignoreScrollUntilMs: Long = 0L
-    var restoredScroll: Boolean = false
+    var appliedScroll: Int = Int.MIN_VALUE
+    var downX: Float = 0f
+    var downY: Float = 0f
+    var onSwipe: (Int) -> Unit = {}
 }
 
 private const val PREP_LOG = "ChapterPrep"
 
 @Composable
 private fun PageReader(
-    reading: LoadedReading,
-    book: Book?,
+    index: Int,
+    count: Int,
     modifier: Modifier,
-    onEnsurePage: (Int) -> Unit,
-    onTurn: () -> Unit,
+    onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
+    onTurn: (Int) -> Unit,
 ) {
-    val count = reading.pageCount.coerceAtLeast(1)
-    var index by remember(reading.contentRoot, count) { mutableIntStateOf(0) }
-    val safe = index.coerceIn(0, count - 1)
-    val pageFile = pdfPageFile(book, reading, safe)
-    var tick by remember(pageFile.path) { mutableIntStateOf(0) }
-    LaunchedEffect(pageFile.path, tick) {
-        if (!pageFile.isFile) onEnsurePage(safe)
-    }
-    val bitmap by produceState<Bitmap?>(null, pageFile.path, tick, pageFile.length()) {
-        value = withContext(Dispatchers.IO) {
-            if (!pageFile.isFile) null else decodeSampled(pageFile.path, 1600)
+    val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
+    var widthPx by remember { mutableIntStateOf(0) }
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var lastTurnMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(safe, widthPx, count) {
+        val width = widthPx
+        if (width <= 0 || count <= 0) return@LaunchedEffect
+        bitmap = onLoadPage(safe, width)
+        for (neighbor in listOf(safe + 1, safe - 1, safe + 2, safe - 2)) {
+            if (!isActive || neighbor !in 0 until count) continue
+            onLoadPage(neighbor, width)
         }
+    }
+    fun go(delta: Int) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!ReaderNav.acceptTurn(now, lastTurnMs)) return
+        if (ReaderNav.step(safe, count, delta) == null) return
+        lastTurnMs = now
+        onTurn(delta)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Page ${safe + 1} of $count", style = MaterialTheme.typography.titleMedium)
         val image = bitmap
-        if (image != null) {
-            Image(
-                bitmap = image.asImageBitmap(),
-                contentDescription = "Page ${safe + 1}",
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-        } else {
-            Text("Loading page…", modifier = Modifier.weight(1f))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .onSizeChanged { widthPx = it.width }
+                .pointerInput(safe, count) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { _ -> drag = 0f },
+                        onHorizontalDrag = { _, amount -> drag += amount },
+                        onDragEnd = {
+                            val delta = ReaderNav.swipeDelta(drag)
+                            if (delta != null) go(delta)
+                            drag = 0f
+                        },
+                    )
+                },
+        ) {
+            if (image != null && !image.isRecycled) {
+                Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "Page ${safe + 1}",
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text("Loading page…")
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = { if (safe > 0) { index = safe - 1; onTurn() } }, enabled = safe > 0) { Text("‹") }
-            TextButton(onClick = { if (safe < count - 1) { index = safe + 1; tick++; onTurn() } }, enabled = safe < count - 1) { Text("›") }
+            TextButton(onClick = { go(-1) }, enabled = ReaderNav.canPrevious(safe)) { Text("‹") }
+            TextButton(onClick = { go(1) }, enabled = ReaderNav.canNext(safe, count)) { Text("›") }
         }
     }
-}
-
-private fun pdfPageFile(book: Book?, reading: LoadedReading, index: Int): File {
-    reading.pages.firstOrNull { it.name == "page-%04d.png".format(index + 1) }?.let { return it }
-    val root = book?.readingCopyPath?.let(::File) ?: reading.contentRoot
-    return File(root, "pages/page-%04d.png".format(index + 1))
-}
-
-private fun decodeSampled(path: String, maxSide: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    var sample = 1
-    while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
-    return BitmapFactory.decodeFile(path, opts)
 }
 
 private class LocalChapterClient(var onWord: (Int) -> Unit) : WebViewClient() {

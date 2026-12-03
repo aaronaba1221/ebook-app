@@ -95,13 +95,21 @@ class MainActivity : ComponentActivity() {
             StrictMode.setThreadPolicy(
                 StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
             )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().penaltyLog().build(),
+            )
         }
         enableEdgeToEdge()
         val repo = ThemeRepository(this)
         val themePrefs = themePreferences()
         setContent {
-            val themes = remember { repo.all() }
-            val artNeutral = remember { repo.artNeutralTable() }
+            var themes by remember { mutableStateOf<List<app.ebook.ui.theme.ArtThemeSpec>>(emptyList()) }
+            var artNeutral by remember { mutableStateOf<Map<String, app.ebook.ui.theme.ArtNeutralTheme>?>(null) }
+            LaunchedEffect(repo) {
+                val loaded = withContext(Dispatchers.IO) { repo.all() to repo.artNeutralTable() }
+                themes = loaded.first
+                artNeutral = loaded.second
+            }
             val settings by themePrefs.settings.collectAsState(initial = ThemeSettings())
             val scope = rememberCoroutineScope()
             val context = LocalContext.current
@@ -166,14 +174,15 @@ class MainActivity : ComponentActivity() {
             val sentenceIndex by (transport?.sentenceIndex ?: idleSentence).collectAsState()
             var chapterIndex by rememberSaveable(openBookId) { mutableIntStateOf(0) }
             val positions = remember { context.readingPositionStore() }
-            var pendingScroll by remember(openBookId) { mutableIntStateOf(0) }
-            var savedChar by remember(openBookId) { mutableIntStateOf(0) }
-            var savedSentence by remember(openBookId) { mutableIntStateOf(0) }
+            var pendingScroll by rememberSaveable(openBookId) { mutableIntStateOf(0) }
+            var savedChar by rememberSaveable(openBookId) { mutableIntStateOf(0) }
+            var savedSentence by rememberSaveable(openBookId) { mutableIntStateOf(0) }
             var positionReady by remember(openBookId) { mutableStateOf(false) }
+            var placeTouched by remember(openBookId) { mutableStateOf(false) }
             LaunchedEffect(openBookId) {
                 val id = openBookId ?: return@LaunchedEffect
                 val saved = positions.read(id)
-                if (saved != null) {
+                if (saved != null && !placeTouched) {
                     chapterIndex = saved.chapter
                     pendingScroll = saved.scrollY
                     savedChar = saved.charOffset
@@ -182,7 +191,7 @@ class MainActivity : ComponentActivity() {
                 positionReady = true
             }
             LaunchedEffect(positionReady, openBookId, chapterIndex, sentenceIndex, pendingScroll, chapterPlan) {
-                if (!positionReady) return@LaunchedEffect
+                if (!positionReady || pendingScroll < 0) return@LaunchedEffect
                 val id = openBookId ?: return@LaunchedEffect
                 val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
                 positions.write(
@@ -190,6 +199,7 @@ class MainActivity : ComponentActivity() {
                     ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex),
                 )
             }
+            var pendingNarration by remember(openBookId) { mutableStateOf<app.ebook.feature.reader.ReaderNav.Place?>(null) }
             var playbackChapter by remember(openBookId) { mutableIntStateOf(-1) }
             var requestedNext by remember(openBookId) { mutableIntStateOf(-1) }
             var reportedIndex by remember { mutableIntStateOf(-1) }
@@ -291,7 +301,7 @@ class MainActivity : ComponentActivity() {
                     }
                     } catch (error: Exception) {
                         withContext(Dispatchers.Main) {
-                            playbackNotice = if (error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException") {
+                            playbackNotice = if (app.ebook.feature.player.foregroundStartBlocked(error)) {
                                 "Playback can’t start from the background. Open the book and press Play."
                             } else {
                                 error.message ?: "Couldn't start the voice. The device voice will be used if you try again."
@@ -433,7 +443,7 @@ class MainActivity : ComponentActivity() {
                                 onDeleteBook = ::deleteBook,
                                 accepted = accepted,
                                 statusMessage = importMessage,
-                                onCancelImport = if (importMessage?.startsWith("Importing") == true) {
+                                onCancelImport = if (app.ebook.core.formats.PdfImportPlan.busy(importMessage)) {
                                     { ImportScheduler.cancel() }
                                 } else {
                                     null
@@ -486,10 +496,33 @@ class MainActivity : ComponentActivity() {
                                     resumed = resumed,
                                 ),
                                 onDelete = openBook?.let { book -> { deleteBook(book) } },
-                                onEnsurePage = { page ->
+                                onLoadPage = { page, width ->
                                     val current = openBook
-                                    if (current != null) {
-                                        scope.launch(Dispatchers.IO) { importer.renderPdfPage(current, page) }
+                                    if (current == null) null
+                                    else withContext(Dispatchers.IO) { importer.pageBitmap(current, page, width) }
+                                },
+                                onSpeakPlace = { place ->
+                                    placeTouched = true
+                                    val pageMode = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+                                    val movedChapter = !pageMode && place.chapter != chapterIndex
+                                    if (movedChapter) chapterIndex = place.chapter
+                                    if (place.scrollY >= 0) pendingScroll = place.scrollY
+                                    val active = speaking || playbackChapter >= 0
+                                    if (!active) return@onSpeakPlace
+                                    if (movedChapter) {
+                                        pendingNarration = place
+                                    } else {
+                                        val text = if (pageMode) {
+                                            reading?.speakableText.orEmpty().ifBlank { reportedPlain }.ifBlank { chapterPlain }
+                                        } else {
+                                            reportedPlain.ifBlank { chapterPlain }
+                                        }
+                                        if (text.isBlank()) {
+                                            pendingNarration = place
+                                        } else {
+                                            val offset = (text.length * place.fraction).toInt().coerceIn(0, (text.length - 1).coerceAtLeast(0))
+                                            readAloud(text, reportedTitle.ifBlank { reading?.title }, offset)
+                                        }
                                     }
                                 },
                                 onReimport = openBook?.let { book ->
@@ -504,10 +537,12 @@ class MainActivity : ComponentActivity() {
                                 },
                                 chapterIndex = chapterIndex,
                                 onChapterIndex = { next ->
-                                    chapterIndex = next
-                                    pendingScroll = 0
-                                    savedChar = 0
-                                    savedSentence = 0
+                                    placeTouched = true
+                                    if (next != chapterIndex) {
+                                        chapterIndex = next
+                                        savedChar = 0
+                                        savedSentence = 0
+                                    }
                                 },
                                 scrollY = pendingScroll,
                                 onScroll = { y -> pendingScroll = y },
@@ -518,6 +553,12 @@ class MainActivity : ComponentActivity() {
                                     if (playbackChapter < 0 || playbackChapter == index) {
                                         chapterTitle = title
                                         chapterPlain = plain
+                                    }
+                                    val pending = pendingNarration
+                                    if (pending != null && pending.chapter == index && (speaking || playbackChapter >= 0)) {
+                                        pendingNarration = null
+                                        val offset = (plain.length * pending.fraction).toInt().coerceIn(0, (plain.length - 1).coerceAtLeast(0))
+                                        readAloud(plain, title, offset)
                                     }
                                 },
                                 marks = if (playbackChapter < 0 || playbackChapter == chapterIndex) marks else kotlinx.coroutines.flow.flowOf(ReaderMark()),
