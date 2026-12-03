@@ -247,7 +247,12 @@ internal fun chaptersFromPlain(title: String, text: String): List<EpubChapter> =
 
 internal fun chaptersFromHtml(title: String, html: String): List<EpubChapter> =
     ChapterSplit.htmlSlices(title, html).flatMap { slice ->
-        ChapterSplit.splitMarkup(slice.title, slice.html).map { piece ->
-            EpubChapter(piece.title, xhtmlDocument(piece.title, piece.html), htmlToText(piece.html).trim())
+        ChapterSplit.splitMarkup(slice.title, slice.html).flatMap { piece ->
+            val text = htmlToText(piece.html).trim()
+            if (text.length <= ChapterSplit.MAX_CHARS) {
+                listOf(EpubChapter(piece.title, xhtmlDocument(piece.title, piece.html), text))
+            } else {
+                chaptersFromPlain(piece.title, text)
+            }
         }
     }
