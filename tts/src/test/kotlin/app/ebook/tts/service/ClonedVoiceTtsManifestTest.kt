@@ -28,11 +28,11 @@ class ClonedVoiceTtsManifestTest {
     @Test
     fun engineLabelIsAaronVoiceAndSampleTextNamesAnAiCopy() {
         val xml = moduleFile("src/main/res/values/strings.xml").readText()
-        assertTrue(xml.contains("""<string name="tts_engine_label">Aaron voice</string>"""))
+        assertTrue(xml.contains("""<string name="tts_engine_label">Narrator (AI cloned voice)</string>"""))
         assertFalse(xml.contains("Owner voice (candidate)"))
         assertTrue(
             xml.contains(
-                "<string name=\"tts_sample_text\">This is a sample of an AI copy of Aaron\u2019s voice.</string>",
+                "<string name=\"tts_sample_text\">This is a sample of the narrator, an AI-generated synthetic voice.</string>",
             ),
         )
         assertFalse(xml.contains("This is a sample of the owner voice."))

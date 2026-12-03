@@ -77,7 +77,7 @@ data class CandidateVoiceConfig(
             return CandidateVoiceConfig(
                 id = JsonFields.requireString(manifestText, "id"),
                 label = JsonFields.string(manifestText, "label") ?: "candidate",
-                displayName = JsonFields.string(manifestText, "display_name") ?: "Your voice (candidate)",
+                displayName = JsonFields.string(manifestText, "display_name") ?: "Narrator (AI cloned voice)",
                 status = JsonFields.string(manifestText, "status") ?: "candidate",
                 qualityClaims = JsonFields.boolean(manifestText, "quality_claims") ?: false,
                 base = JsonFields.requireString(manifestText, "base"),

@@ -15,7 +15,7 @@ class CandidateVoiceConfigTest {
         val config = CandidateVoiceConfig.load(dir)
         assertEquals("owner-voice-candidate", config.id)
         assertEquals("candidate", config.status)
-        assertEquals("Your voice (candidate)", config.displayName)
+        assertEquals("Narrator (AI cloned voice)", config.displayName)
         assertTrue(config.isCandidate)
         assertFalse(config.qualityClaims)
         assertEquals("en_US-hifi_tts_92-medium", config.base)

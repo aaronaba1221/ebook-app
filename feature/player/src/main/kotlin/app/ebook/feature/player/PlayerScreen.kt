@@ -56,6 +56,8 @@ fun PlayerScreen(
     bookId: String? = null,
 ) {
     val context = LocalContext.current
+    val reportEmail = stringResource(R.string.voice_report_email)
+    val reportSubject = stringResource(R.string.voice_report_subject)
     val bundled = remember { context.bundledVoicePreferences() }
     val bundledState by bundled.state.collectAsState(initial = BundledVoiceState())
     val voiceKind = if (bundledState.useBundled) ReadAloudVoiceKind.CLONED else ReadAloudVoiceKind.SYSTEM
@@ -101,6 +103,7 @@ fun PlayerScreen(
             status = "This book has no text to read."
             return
         }
+        if (!app.ebook.core.model.NarrationGate.startsSpeech(app.ebook.core.model.NarrationSource.PLAY_BUTTON)) return
         pendingPlay = false
         status = null
         scope.launch {
@@ -147,7 +150,7 @@ fun PlayerScreen(
             Text(chapterTitle, style = MaterialTheme.typography.titleMedium)
         }
         Text(
-            transport?.voiceLabel() ?: if (voiceKind == ReadAloudVoiceKind.CLONED) "AI voice" else "Device voice",
+            transport?.voiceLabel() ?: if (voiceKind == ReadAloudVoiceKind.CLONED) "Narrator (AI cloned voice)" else "Device voice",
             style = MaterialTheme.typography.bodyLarge,
         )
         if (showsAiVoiceDisclosure(voiceKind == ReadAloudVoiceKind.CLONED)) {
@@ -178,6 +181,18 @@ fun PlayerScreen(
                 transport?.stop()
                 status = null
             }, enabled = transport != null) { Text("Stop") }
+            TextButton(onClick = {
+                val sentence = requests?.utterances?.getOrNull(sentenceIndex)?.request?.text
+                @Suppress("DEPRECATION")
+                val version = runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull().orEmpty()
+                val body = VoiceReport.message(version, bookTitle, sentence)
+                val uri = android.net.Uri.parse(
+                    "mailto:$reportEmail?subject=${android.net.Uri.encode(reportSubject)}&body=${android.net.Uri.encode(body)}",
+                )
+                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, uri)) }
+            }) { Text("Report voice problem") }
             if (appliedSpeed != null) {
                 Text("Speed ${formatSpeed(appliedSpeed)}", style = MaterialTheme.typography.titleMedium)
                 Slider(

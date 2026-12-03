@@ -12,6 +12,8 @@ import java.io.File
 object ChapterPrep {
     data class Prepared(val linkedHtml: String, val plain: String, val elapsedNs: Long)
 
+    private const val PARSER_VERSION = 3
+
     private val cache = object : LinkedHashMap<String, Prepared>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Prepared>?) = size > 32
     }
@@ -23,7 +25,7 @@ object ChapterPrep {
         transparentPage: Boolean = false,
         textColorHex: String? = null,
     ): Prepared {
-        val key = html.length.toString() + ":" + html.hashCode() + ":" + baseDir.path + ":" +
+        val key = "$PARSER_VERSION:" + html.length.toString() + ":" + html.hashCode() + ":" + baseDir.path + ":" +
             sandbox.path + ":" + transparentPage + ":" + textColorHex
         synchronized(cache) { cache[key] }?.let { return it.copy(elapsedNs = 0L) }
         readDisk(sandbox, key)?.let { hit ->

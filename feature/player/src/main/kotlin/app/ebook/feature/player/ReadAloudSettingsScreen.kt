@@ -53,6 +53,8 @@ fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = remember { context.bundledVoicePreferences() }
     val state by prefs.state.collectAsState(initial = BundledVoiceState())
+    val readAloud = remember { context.readAloudDisclosurePreferences() }
+    val continueWhileTurning by readAloud.continueWhileTurning.collectAsState(initial = false)
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -65,6 +67,24 @@ fun ReadAloudSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         TextButton(onClick = onBack) { Text("Back") }
         Text("Read aloud", style = MaterialTheme.typography.headlineSmall)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = continueWhileTurning,
+                    role = Role.Switch,
+                ) { checked ->
+                    scope.launch { readAloud.setContinueWhileTurning(checked) }
+                }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.read_aloud_continue_when_turning),
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+            Switch(checked = continueWhileTurning, onCheckedChange = null)
+        }
         Text("Voice", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
         Text(
             text = stringResource(R.string.read_aloud_settings_voice_supporting),

@@ -12,9 +12,11 @@ class ImportWiringTest {
     @Test fun libraryImportLaunchesTheDocumentPickerAndPersistsTheGrant() {
         val source = file("src/main/kotlin/app/ebook/MainActivity.kt").readText()
         assertFalse(source.contains("onImport = {}"))
-        assertFalse(source.contains("emptyList()"))
+        assertFalse(source.contains("onImport = { emptyList"))
+        assertFalse(source.contains("importLauncher.launch(emptyList"))
         assertTrue(source.contains("ImportDocumentsContract"))
         assertTrue(source.contains("importLauncher.launch(true)"))
+        assertTrue(source.contains("takePersistableUriPermission") || source.contains("ImportScheduler.enqueue"))
         assertTrue(source.contains("ReaderScreen"))
         assertTrue(source.contains("bookText"))
     }
@@ -24,6 +26,10 @@ class ImportWiringTest {
         assertTrue(importer.contains("takePersistableUriPermission"))
         assertTrue(importer.contains("SecurityException") || importer.contains("SafImportPolicy"))
         assertTrue(importer.contains("PdfTextProbeFactory"))
+        assertTrue(importer.contains("pdf render begin"))
+        assertTrue(importer.contains("CrashLog"))
+        assertTrue(importer.contains("ImportMessages.PDF_NO_PAGES"))
+        assertTrue(importer.contains("importing = true"))
         assertTrue(importer.contains("OcrPageRouter") || importer.contains("FlavorOcr.router"))
         assertFalse(importer.contains("MANAGE_EXTERNAL_STORAGE"))
         assertFalse(importer.contains("READ_EXTERNAL_STORAGE"))

@@ -58,6 +58,7 @@ internal fun mobiBytes(
     encryption: Int = 0,
     mobiType: Int = 2,
     textLength: Int = text.size,
+    extraRecords: List<ByteArray> = emptyList(),
 ): ByteArray {
     val record0 = ByteArray(16 + 116)
     put16(record0, 0, compression)
@@ -71,19 +72,22 @@ internal fun mobiBytes(
     put32(record0, 28, 65001)
     val name = ByteArray(32)
     title.toByteArray().copyInto(name, endIndex = minOf(31, title.toByteArray().size))
-    val count = 2
+    val pieces = listOf(record0, text) + extraRecords
+    val count = pieces.size
     val recordList = 78
-    val record0At = recordList + count * 8
-    val record1At = record0At + record0.size
-    val out = ByteArray(record1At + text.size)
+    val offsets = IntArray(count)
+    var cursor = recordList + count * 8
+    pieces.forEachIndexed { index, bytes ->
+        offsets[index] = cursor
+        cursor += bytes.size
+    }
+    val out = ByteArray(cursor)
     name.copyInto(out)
     "BOOK".toByteArray().copyInto(out, 60)
     "MOBI".toByteArray().copyInto(out, 64)
     put16(out, 76, count)
-    put32(out, recordList, record0At)
-    put32(out, recordList + 8, record1At)
-    record0.copyInto(out, record0At)
-    text.copyInto(out, record1At)
+    offsets.forEachIndexed { index, at -> put32(out, recordList + index * 8, at) }
+    pieces.forEachIndexed { index, bytes -> bytes.copyInto(out, offsets[index]) }
     return out
 }
 

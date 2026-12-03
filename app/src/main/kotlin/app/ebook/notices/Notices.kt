@@ -36,10 +36,10 @@ object Notices {
                 "Provided \"as is\", without warranty.",
         ),
         Notice(
-            "Candidate cloned voice (run-5090)",
-            "Fine-tune of the Piper en_US-hifi_tts_92-medium base (CC BY 4.0 attribution above); user's own recordings",
-            "This is a candidate voice, not a quality-certified release. It was fine-tuned from " +
-                "en_US-hifi_tts_92-medium (see the previous notice) on the enrolling user's recordings. " +
+            "Narrator (AI cloned voice)",
+            "Fine-tune of the Piper en_US-hifi_tts_92-medium base (CC BY 4.0 attribution above); speaker's own recordings",
+            "This is an AI-generated synthetic voice, cloned with the speaker's consent. It is not a quality-certified release. " +
+                "It was fine-tuned from en_US-hifi_tts_92-medium (see the previous notice) on the speaker's recordings. " +
                 "The in-app consent record is unchanged. Shipped in both flavors as model.ort (sha256-pinned, " +
                 "installed at build time by scripts/sync-voice-model.sh) plus tokens.txt and clusters.json. " +
                 "Default length_scale 1.08. No UTMOS, WER or similarity figures are claimed here. " +

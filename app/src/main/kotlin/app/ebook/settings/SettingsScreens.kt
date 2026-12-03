@@ -50,13 +50,23 @@ import app.ebook.ui.theme.ArtThemeSpec
 import app.ebook.ui.theme.ThemePickerGrid
 
 @Composable
-fun SettingsScreen(onDisplay: () -> Unit, onReadAloud: () -> Unit, onNotices: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(
+    onDisplay: () -> Unit,
+    onReadAloud: () -> Unit,
+    onNotices: () -> Unit,
+    onBack: () -> Unit,
+    onPrivacy: () -> Unit = {},
+    onReportVoice: () -> Unit = {},
+) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         TextButton(onClick = onDisplay) { Text("Display") }
         TextButton(onClick = onReadAloud) { Text("Read aloud") }
         TextButton(onClick = onNotices) { Text("Open-source licences & credits") }
+        Text("About", style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = onPrivacy) { Text("Privacy policy") }
+        TextButton(onClick = onReportVoice) { Text("Report voice problem") }
     }
 }
 

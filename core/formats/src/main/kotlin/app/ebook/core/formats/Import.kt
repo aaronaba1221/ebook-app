@@ -8,6 +8,11 @@ import java.util.zip.ZipFile
 
 enum class ReadMode { REFLOW, PAGES }
 
+/** User-visible import failures the app shows when the core importer is not the one rejecting the file. */
+object ImportMessages {
+    const val PDF_NO_PAGES = "Couldn't open the pages in that PDF."
+}
+
 data class ImportedDocument(
     val format: BookFormat,
     val title: String,
@@ -20,7 +25,11 @@ data class ImportedDocument(
     val epubSource: File? = null,
     val needsPlatformPdf: Boolean = false,
     val needsImageOcr: Boolean = false,
+    /** Fixed-layout page count when the pages are read from the original file on demand. */
+    val pageCount: Int = 0,
 )
+
+data class PdfOutline(val pageCount: Int, val widthPt: Int, val heightPt: Int)
 
 sealed class ImportResult {
     data class Ok(val document: ImportedDocument) : ImportResult()
@@ -34,6 +43,7 @@ internal object Messages {
     const val kindleDrm = "This Kindle book is protected with Kindle DRM. This app does not remove DRM."
     const val huff = "This Kindle book is DRM-free but uses HUFF/CDIC compression, and the Kindle reader is not loaded. Nothing was decrypted."
     const val pdfEncrypted = "This PDF is encrypted. This app does not remove passwords or DRM."
+    const val pdfNoPages = ImportMessages.PDF_NO_PAGES
     const val officeEncrypted = "This document is encrypted. This app does not remove passwords or DRM."
     const val rarPassword = "This CBR archive is password-protected. This app does not bypass archive passwords."
     const val djvuUnavailable = "This is a DjVu file, and the DjVu reader is not loaded."
@@ -98,7 +108,15 @@ object SafImportPolicy {
 }
 
 object EbookImporter {
-    fun read(file: File, displayName: String? = null): ImportResult {
+    fun read(file: File, displayName: String? = null): ImportResult = try {
+        readOrThrow(file, displayName)
+    } catch (_: OutOfMemoryError) {
+        ImportResult.Rejected("That file is too large to import.", drm = false)
+    } catch (error: Exception) {
+        ImportResult.Rejected(error.message ?: Messages.unknown, drm = false)
+    }
+
+    private fun readOrThrow(file: File, displayName: String?): ImportResult {
         val head = file.inputStream().use { input ->
             val buf = ByteArray(64 * 1024)
             val n = input.read(buf)
@@ -120,9 +138,9 @@ object EbookImporter {
             Kind.TOPAZ -> ImportResult.Rejected(Messages.topaz, drm = false)
             Kind.KFX -> ImportResult.Rejected(Messages.kfx, drm = false)
             Kind.RTF -> readTextLike(file, name, BookFormat.RTF) { bytes -> rtfToText(bytes.toString(Charsets.UTF_8)) }
-            Kind.HTML -> readTextLike(file, name, BookFormat.HTML) { bytes -> htmlToText(decodeText(bytes)) }
+            Kind.HTML -> readHtml(file, name)
             Kind.MARKDOWN -> readMarkdown(file, name)
-            Kind.TXT -> readTextLike(file, name, BookFormat.TXT) { bytes -> decodeText(bytes).trim() }
+            Kind.TXT -> readStreamedText(file, name)
             Kind.DJVU -> readDjvu(file, name)
             Kind.IMAGE -> readImage(file, name, head)
             Kind.OLE_ENCRYPTED -> ImportResult.Rejected(Messages.officeEncrypted, drm = true)
@@ -192,9 +210,16 @@ object EbookImporter {
         val parsed = EpubPackage.read(file)
         when (parsed.protectedScheme) {
             null -> {
-                val chapters = parsed.chapters
+                val chapters = parsed.chapters.flatMap { chapter ->
+                    if (chapter.text.length <= ChapterSplit.MAX_CHARS && chapter.xhtml.length <= ChapterSplit.MAX_CHARS * 2) {
+                        listOf(EpubChapter(chapter.title, chapter.xhtml, chapter.text))
+                    } else {
+                        chaptersFromHtml(chapter.title, chapter.xhtml)
+                    }
+                }
                 val text = chapters.joinToString("\n\n") { it.text }.trim()
                 val title = parsed.title.ifBlank { name.substringBeforeLast('.') }
+                val rewritten = chapters.size != parsed.chapters.size
                 ImportResult.Ok(
                     ImportedDocument(
                         format = BookFormat.EPUB,
@@ -203,8 +228,12 @@ object EbookImporter {
                         fixedLayout = parsed.fixedLayout,
                         mode = if (parsed.fixedLayout && text.isBlank()) ReadMode.PAGES else ReadMode.REFLOW,
                         speakableText = text,
-                        epubBytes = null,
-                        epubSource = file,
+                        epubBytes = if (rewritten) {
+                            EpubPackage.write(EpubSpec(title, parsed.authors, chapters, parsed.fixedLayout))
+                        } else {
+                            null
+                        },
+                        epubSource = if (rewritten) null else file,
                     ),
                 )
             }
@@ -216,10 +245,31 @@ object EbookImporter {
 
     private fun readPdf(file: File, name: String): ImportResult {
         if (pdfEncrypted(file)) return ImportResult.Rejected(Messages.pdfEncrypted, drm = true)
+        val title = name.substringBeforeLast('.').ifBlank { "PDF" }
+        val sketch = if (file.length() <= PdfImportPlan.INLINE_TEXT_BYTES) {
+            PdfSketch.read(file)
+        } else {
+            PdfSketch.Sketch(PdfSketch.outline(file).pageCount, "")
+        }
+        if (sketch.text.isNotBlank()) {
+            val chapter = EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(sketch.text)), sketch.text)
+            return ImportResult.Ok(
+                document(
+                    BookFormat.PDF,
+                    title,
+                    emptyList(),
+                    sketch.text,
+                    listOf(chapter),
+                    fixedLayout = true,
+                    mode = ReadMode.PAGES,
+                    needsPlatformPdf = true,
+                ),
+            )
+        }
         return ImportResult.Ok(
             ImportedDocument(
                 format = BookFormat.PDF,
-                title = name.substringBeforeLast('.').ifBlank { "PDF" },
+                title = title,
                 authors = emptyList(),
                 fixedLayout = true,
                 mode = ReadMode.PAGES,
@@ -229,6 +279,27 @@ object EbookImporter {
             ),
         )
     }
+
+    /** Page count and the first page's point size, without rendering or inflating the file. */
+    fun pdfOutline(file: File): PdfOutline {
+        val outline = PdfSketch.outline(file)
+        return PdfOutline(outline.pageCount, outline.widthPt, outline.heightPt)
+    }
+
+    /** Text layer, read off the import path for a large PDF. Empty when the file has no literal text. */
+    fun pdfText(file: File): String = if (pdfEncrypted(file)) "" else PdfSketch.read(file).text
+
+    /** Image names inside a CBZ, in reading order. The bytes stay in the archive until a page is shown. */
+    fun comicPageNames(file: File): List<String> = ZipFormats.imageNames(file)
+
+    /** Copies CBR or DjVu pages onto disk so the reader can open one image at a time. */
+    fun stageFixedPages(source: File, format: app.ebook.core.model.BookFormat, pageDir: File): List<File> = when (format) {
+        app.ebook.core.model.BookFormat.CBR -> CbrConvert.extract(source, pageDir)
+        app.ebook.core.model.BookFormat.DJVU -> KindleCodecs.djvuPages?.invoke(source, pageDir).orEmpty()
+        else -> emptyList()
+    }
+
+    fun copyCbrPage(source: File, index: Int, dest: File): Boolean = CbrConvert.copyPage(source, index, dest)
 
     internal fun pdfEncrypted(file: File): Boolean {
         val head = sample(file, 8 * 1024).toString(Charsets.ISO_8859_1)
@@ -262,48 +333,63 @@ object EbookImporter {
     }.getOrElse { failed(it) }
 
     private fun readDjvu(file: File, name: String): ImportResult {
-        val renderer = KindleCodecs.djvuPages
+        val counter = KindleCodecs.djvuPageCount
             ?: return ImportResult.Rejected(Messages.djvuUnavailable, drm = false)
-        val dir = File(file.parentFile, file.name + "-djvu").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-        return try {
-            val pages = renderer(file, dir)
-            if (pages.isEmpty()) return ImportResult.Rejected("That DjVu file has no pages.", drm = false)
-            val images = pages.map { it.readBytes() to "png" }
-            ImportResult.Ok(
-                pageImagesDocument(
-                    BookFormat.DJVU,
-                    name.substringBeforeLast('.').ifBlank { "DjVu" },
-                    "",
-                    images,
-                    needsImageOcr = true,
-                ),
-            )
-        } catch (cancelled: java.util.concurrent.CancellationException) {
-            throw cancelled
+        val pages = try {
+            counter(file)
         } catch (error: Exception) {
-            ImportResult.Rejected(error.message ?: "Could not open that DjVu file.", drm = false)
-        } finally {
-            dir.deleteRecursively()
+            return ImportResult.Rejected(error.message ?: "Could not open that DjVu file.", drm = false)
         }
+        if (pages <= 0) return ImportResult.Rejected("That DjVu file has no pages.", drm = false)
+        return ImportResult.Ok(
+            ImportedDocument(
+                format = BookFormat.DJVU,
+                title = name.substringBeforeLast('.').ifBlank { "DjVu" },
+                authors = emptyList(),
+                fixedLayout = true,
+                mode = ReadMode.PAGES,
+                speakableText = "",
+                epubBytes = null,
+                needsImageOcr = true,
+                pageCount = pages,
+            ),
+        )
+    }
+
+    private fun readStreamedText(file: File, name: String): ImportResult {
+        val title = name.substringBeforeLast('.').ifBlank { "TXT" }
+        val sections = ChapterSplit.readPlain(file, title)
+        val chapters = sections.map { section ->
+            EpubChapter(section.title, xhtmlDocument(section.title, paragraphsToHtml(section.text)), section.text)
+        }
+        val text = chapters.joinToString("\n\n") { it.text }.trim()
+        return ImportResult.Ok(document(BookFormat.TXT, chapters.firstOrNull()?.title ?: title, emptyList(), text, chapters))
+    }
+
+    private fun readHtml(file: File, name: String): ImportResult {
+        val fallback = name.substringBeforeLast('.').ifBlank { "HTML" }
+        val slices = ChapterSplit.readHtml(file, fallback)
+        val titled = slices.firstOrNull()?.title?.takeIf { it.isNotBlank() } ?: fallback
+        val chapters = slices.flatMap { chaptersFromHtml(it.title, it.html) }
+        val text = chapters.joinToString("\n\n") { it.text }.trim()
+        return ImportResult.Ok(document(BookFormat.HTML, titled, emptyList(), text, chapters))
     }
 
     private fun readMarkdown(file: File, name: String): ImportResult {
         val markdown = decodeText(file.readBytes())
-        val (html, text) = markdownToHtml(markdown)
         val title = Regex("(?m)^#{1,6}\\s+(.+)$").find(markdown)?.groupValues?.get(1)?.trim()
             ?: name.substringBeforeLast('.')
-        val chapter = EpubChapter(title, xhtmlDocument(title, html), text)
-        return ImportResult.Ok(document(BookFormat.MARKDOWN, title, emptyList(), text, listOf(chapter)))
+        val (html, _) = markdownToHtml(markdown)
+        val chapters = chaptersFromHtml(title, html)
+        val text = chapters.joinToString("\n\n") { it.text }.trim()
+        return ImportResult.Ok(document(BookFormat.MARKDOWN, title, emptyList(), text, chapters))
     }
 
     private fun readTextLike(file: File, name: String, format: BookFormat, extract: (ByteArray) -> String): ImportResult {
         val text = extract(file.readBytes()).trim()
         val title = name.substringBeforeLast('.').ifBlank { format.name }
-        val chapter = EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(text)), text)
-        return ImportResult.Ok(document(format, title, emptyList(), text, listOf(chapter)))
+        val chapters = chaptersFromPlain(title, text)
+        return ImportResult.Ok(document(format, title, emptyList(), text, chapters))
     }
 
     private fun readImage(file: File, name: String, head: ByteArray): ImportResult {

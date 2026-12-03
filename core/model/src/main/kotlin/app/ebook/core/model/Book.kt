@@ -43,6 +43,8 @@ data class Book(
     val isDrmProtected: Boolean = false,
     /** App-private directory holding the reading copy. Null until import has written one. */
     val readingCopyPath: String? = null,
+    /** True while import or OCR is still running. The shelf does not open these rows. */
+    val importing: Boolean = false,
 )
 
 /**

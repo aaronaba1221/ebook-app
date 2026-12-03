@@ -5,7 +5,9 @@ package app.ebook.core.formats
 import app.ebook.core.model.Book
 import app.ebook.core.model.BookFormat
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 data class LoadedChapter(val title: String, val html: String, val baseDir: File)
 
@@ -19,6 +21,9 @@ data class LoadedReading(
     val chapters: List<LoadedChapter>,
     val pages: List<File>,
     val contentRoot: File,
+    val pageCount: Int = pages.size,
+    val pageWidthPt: Int = 0,
+    val pageHeightPt: Int = 0,
 )
 
 /** App-private shelf. [Book.sourceUri] stays the SAF URI; the reading copy lives under [root]. */
@@ -72,6 +77,7 @@ class ReadingLibrary(private val root: File) {
                     sourceUri = map["sourceUri"].jsonString(),
                     addedAtEpochMs = (map["addedAtEpochMs"] as? Long) ?: (map["addedAtEpochMs"] as? Int)?.toLong() ?: 0L,
                     readingCopyPath = map["readingCopyPath"].jsonString().ifBlank { null },
+                    importing = map["importing"] == true,
                 )
             }.getOrNull()
         }
@@ -92,7 +98,7 @@ class ReadingLibrary(private val root: File) {
         runCatching { target.deleteRecursively() }
     }
 
-    fun add(sourceUri: String, document: ImportedDocument, id: String, addedAtEpochMs: Long): Book {
+    fun add(sourceUri: String, document: ImportedDocument, id: String, addedAtEpochMs: Long, importing: Boolean = false): Book {
         val dir = File(root, "books/$id")
         dir.mkdirs()
         writeDocument(dir, document)
@@ -104,7 +110,9 @@ class ReadingLibrary(private val root: File) {
             sourceUri = sourceUri,
             addedAtEpochMs = addedAtEpochMs,
             readingCopyPath = dir.absolutePath,
+            importing = importing,
         )
+        if (importing) File(dir, ".importing").writeText("1")
         save(books().filterNot { it.sourceUri == sourceUri && sourceUri.isNotBlank() } + book)
         return book
     }
@@ -115,6 +123,7 @@ class ReadingLibrary(private val root: File) {
         if (dir.exists()) dir.deleteRecursively()
         dir.mkdirs()
         writeDocument(dir, document)
+        if (book.importing) File(dir, ".importing").writeText("1")
         val updated = book.copy(
             title = document.title,
             authors = document.authors,
@@ -124,15 +133,100 @@ class ReadingLibrary(private val root: File) {
         return updated
     }
 
-    fun updateText(book: Book, speakable: String, pageRelativePaths: List<String>? = null) {
+    /** The row can be opened. Called after OCR, or immediately when the book needs none. */
+    fun markReady(book: Book): Book {
+        val updated = book.copy(importing = false)
+        book.readingCopyPath?.let { File(it, ".importing").delete() }
+        save(books().map { if (it.id == updated.id) updated else it })
+        return updated
+    }
+
+    /** Drops rows left behind when import was killed before OCR finished. */
+    fun removeUnfinished() {
+        val doomed = books().filter { book ->
+            if (book.importing) return@filter true
+            val dir = book.readingCopyPath?.let(::File) ?: return@filter false
+            File(dir, ".importing").isFile
+        }
+        doomed.forEach { remove(it) }
+    }
+
+    fun updateText(
+        book: Book,
+        speakable: String,
+        pageRelativePaths: List<String>? = null,
+        pageCount: Int? = null,
+        pageWidthPt: Int? = null,
+        pageHeightPt: Int? = null,
+    ) {
         val dir = book.readingCopyPath?.let(::File) ?: return
         File(dir, "speakable.txt").writeText(speakable)
-        if (pageRelativePaths != null) {
+        if (pageRelativePaths != null || pageCount != null || pageWidthPt != null || pageHeightPt != null) {
             val meta = readMeta(dir).toMutableMap()
-            meta["mode"] = ReadMode.PAGES.name
-            meta["pages"] = pageRelativePaths
+            if (pageRelativePaths != null) {
+                meta["mode"] = ReadMode.PAGES.name
+                meta["pages"] = pageRelativePaths
+            }
+            if (pageCount != null) meta["pageCount"] = pageCount
+            if (pageWidthPt != null) meta["pageWidthPt"] = pageWidthPt
+            if (pageHeightPt != null) meta["pageHeightPt"] = pageHeightPt
             writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
         }
+        bumpContent()
+    }
+
+    /**
+     * Older imports saved a fixed-layout PDF with an empty page list and no importing
+     * marker, so [removeUnfinished] left them on the shelf. [render] reads source.bin.
+     * A book with `.pdf-render-failed` is skipped until [retryFixedPdf].
+     * Returns how many books gained pages.
+     */
+    fun repairEmptyFixedPages(render: (source: File, pageDir: File) -> List<File>): Int =
+        books().count { book ->
+            val hadPages = load(book)?.pages?.isNotEmpty() == true
+            repairFixedPdf(book, render = render) && !hadPages
+        }
+
+    /** Deletes the failure marker and tries once. */
+    fun retryFixedPdf(book: Book, render: (source: File, pageDir: File) -> List<File>): Boolean {
+        val dir = book.readingCopyPath?.let(::File) ?: return false
+        File(dir, ".pdf-render-failed").delete()
+        return repairFixedPdf(book, force = true, render = render)
+    }
+
+    fun repairFixedPdf(
+        book: Book,
+        force: Boolean = false,
+        render: (source: File, pageDir: File) -> List<File>,
+    ): Boolean {
+        if (book.importing || book.format != BookFormat.PDF) return false
+        val dir = book.readingCopyPath?.let(::File) ?: return false
+        if (File(dir, ".importing").isFile) return false
+        val marker = File(dir, ".pdf-render-failed")
+        if (force) marker.delete() else if (marker.isFile) return false
+        val loaded = load(book) ?: return false
+        if (loaded.pageCount > 0 || loaded.pages.isNotEmpty()) return true
+        if (!loaded.fixedLayout) return false
+        val source = File(dir, "source.bin")
+        if (!source.isFile || source.length() <= 0L) return false
+        val rendered = try {
+            render(source, File(dir, "pages"))
+        } catch (error: Throwable) {
+            marker.writeText(error.javaClass.name + ": " + (error.message ?: ""))
+            return false
+        }
+        if (rendered.isEmpty()) {
+            val counted = load(book)?.pageCount ?: 0
+            if (counted > 0) {
+                marker.delete()
+                return true
+            }
+            marker.writeText("no pages")
+            return false
+        }
+        updateText(book, loaded.speakableText, rendered.map { "pages/${it.name}" })
+        marker.delete()
+        return true
     }
 
     fun load(book: Book): LoadedReading? {
@@ -151,6 +245,8 @@ class ReadingLibrary(private val root: File) {
             LoadedChapter(map["title"].jsonString().ifBlank { book.title }, file.readText(), file.parentFile ?: dir)
         }
         val pages = meta["pages"].jsonList().map { File(dir, it.jsonString()) }.filter { it.isFile }
+        val declared = (meta["pageCount"] as? Long)?.toInt() ?: (meta["pageCount"] as? Int)
+        val pageCount = (declared ?: pages.size).coerceAtLeast(pages.size)
         return LoadedReading(
             title = meta["title"].jsonString().ifBlank { book.title },
             authors = meta["authors"].jsonList().map { it.jsonString() },
@@ -161,6 +257,9 @@ class ReadingLibrary(private val root: File) {
             chapters = chapters,
             pages = pages,
             contentRoot = contentRoot,
+            pageCount = pageCount,
+            pageWidthPt = (meta["pageWidthPt"] as? Long)?.toInt() ?: (meta["pageWidthPt"] as? Int) ?: 0,
+            pageHeightPt = (meta["pageHeightPt"] as? Long)?.toInt() ?: (meta["pageHeightPt"] as? Int) ?: 0,
         )
     }
 
@@ -213,6 +312,7 @@ class ReadingLibrary(private val root: File) {
             "needsImageOcr" to document.needsImageOcr,
             "chapters" to chapterMeta,
             "pages" to pageMeta,
+            "pageCount" to (if (document.pageCount > 0) document.pageCount else pageMeta.size),
         )
         writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
     }
@@ -234,6 +334,7 @@ class ReadingLibrary(private val root: File) {
                 "sourceUri" to book.sourceUri,
                 "addedAtEpochMs" to book.addedAtEpochMs,
                 "readingCopyPath" to book.readingCopyPath.orEmpty(),
+                "importing" to book.importing,
             )
         }
         writeAtomic(indexFile, MiniJson.encode(payload))
@@ -256,6 +357,22 @@ class ReadingLibrary(private val root: File) {
         private val locks = ConcurrentHashMap<String, Any>()
 
         private fun lockFor(key: String): Any = locks.getOrPut(key) { Any() }
+
+        private val generation = AtomicInteger(0)
+        private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+        fun contentGeneration(): Int = generation.get()
+
+        /** Fires after page metadata is written, including from the import thread. */
+        fun addContentListener(listener: () -> Unit): () -> Unit {
+            listeners += listener
+            return { listeners -= listener }
+        }
+
+        internal fun bumpContent() {
+            generation.incrementAndGet()
+            listeners.forEach { runCatching { it() } }
+        }
     }
 
     private fun writeAtomic(file: File, text: String) {

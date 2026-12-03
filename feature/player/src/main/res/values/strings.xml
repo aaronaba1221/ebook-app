@@ -6,7 +6,7 @@
       app.ebook.tts.ReadAloudMediaCopy — keep these literals in sync with that helper.
       Keep "AI voice" / "Device voice" first so truncated System UI still discloses the voice.
     -->
-    <string name="read_aloud_disclosure_ai_voice">AI voice</string>
+    <string name="read_aloud_disclosure_ai_voice">Narrator (AI cloned voice)</string>
     <string name="read_aloud_disclosure_device_voice">Device voice</string>
     <!-- %1$s is the disclosure, %2$s is the chapter title. Middle dot is U+00B7. -->
     <string name="read_aloud_media_subtitle_with_chapter">%1$s · %2$s</string>
@@ -22,26 +22,28 @@
       Scrolls at 200% font (no fixed heights). Button: Got it. A swipe does not
       set the flag.
     -->
-    <string name="read_aloud_explainer_headline">Read in your AI voice</string>
-    <string name="read_aloud_explainer_body">Books are read aloud by an AI copy of your voice. Your lock screen and media controls show “AI voice” so anyone listening knows it isn\'t a recording.</string>
+    <string name="read_aloud_explainer_headline">Narrator (AI cloned voice)</string>
+    <string name="read_aloud_explainer_body">Books are read by an AI-generated synthetic voice. It was cloned with the speaker\'s consent. Your lock screen and media controls show “Narrator (AI cloned voice)” so anyone listening knows it isn\'t a recording of a person.</string>
     <string name="read_aloud_explainer_got_it">Got it</string>
 
     <!--
-      Settings > Read aloud > Voice. Supporting line is Wren's copy (2026-11-29).
+      Settings > Read aloud > Voice.
       The other-apps line names the system engine and is shown only while the voice
-      is on. Off and removed lines name “Aaron voice” and say what other apps are told.
-      The in-app switch stays "Use your AI voice (candidate)".
-      No quality claims. Size is the shipping model.ort (64,160,824 bytes, about 64 MB).
+      is on. Off and removed lines use the same narrator name.
+      No quality claims. Size is the shipping model.ort (about 64 MB).
     -->
-    <string name="read_aloud_settings_voice_supporting">Books are read aloud by an AI copy of your voice.</string>
-    <string name="read_aloud_settings_other_apps">Other apps can use it too, from your phone’s text-to-speech settings, where it’s listed as “Aaron voice.”</string>
-    <string name="read_aloud_settings_use_bundled_voice">Use your AI voice (candidate)</string>
-    <string name="read_aloud_settings_use_bundled_voice_off">This app uses the device voice. It’s still listed as “Aaron voice.” Other apps that ask for it are told it isn’t available.</string>
+    <string name="read_aloud_settings_voice_supporting">Books are read by an AI-generated synthetic voice, cloned with the speaker\'s consent.</string>
+    <string name="read_aloud_settings_other_apps">Other apps can use it too, from your phone’s text-to-speech settings, where it’s listed as “Narrator (AI cloned voice).”</string>
+    <string name="read_aloud_continue_when_turning">Continue reading aloud when turning pages</string>
+    <string name="read_aloud_settings_use_bundled_voice">Use the narrator (AI cloned voice)</string>
+    <string name="read_aloud_settings_use_bundled_voice_off">This app uses the device voice. It’s still listed as “Narrator (AI cloned voice).” Other apps that ask for it are told it isn’t available.</string>
     <string name="read_aloud_settings_delete_voice">Remove the voice from this device</string>
-    <string name="read_aloud_settings_delete_voice_body">This deletes the on-device copy of the bundled AI voice (about 64 MB). You can restore it from the app later. The voice stays labelled a candidate.</string>
+    <string name="read_aloud_settings_delete_voice_body">This deletes the on-device copy of the narrator (about 64 MB). You can restore it from the app later. It is an AI-generated synthetic voice.</string>
     <string name="read_aloud_settings_delete_confirm">Remove</string>
     <string name="read_aloud_settings_delete_cancel">Cancel</string>
     <string name="read_aloud_settings_restore_voice">Restore the voice</string>
-    <string name="read_aloud_settings_voice_removed">The bundled AI voice has been removed from this device.</string>
-    <string name="read_aloud_settings_voice_removed_still_listed">It still appears in your phone’s text-to-speech list as “Aaron voice.” Other apps that ask for it are told it isn’t available.</string>
+    <string name="read_aloud_settings_voice_removed">The narrator has been removed from this device.</string>
+    <string name="read_aloud_settings_voice_removed_still_listed">It still appears in your phone’s text-to-speech list as “Narrator (AI cloned voice).” Other apps that ask for it are told it isn’t available.</string>
+    <string name="voice_report_email">aaronaba1221@gmail.com</string>
+    <string name="voice_report_subject">Ebook Reader voice problem</string>
 </resources>

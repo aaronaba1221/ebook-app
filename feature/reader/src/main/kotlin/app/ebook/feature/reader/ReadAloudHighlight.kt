@@ -57,7 +57,7 @@ object ReadAloudMarks {
         return """
             body{position:relative;}
             #ebook-line-band{display:none;position:absolute;left:0;right:0;pointer-events:none;z-index:0;background:$band;}
-            a.ebook-word{position:relative;z-index:1;color:inherit;text-decoration:none;transition:background-color $move linear,color $move linear;}
+            a.ebook-word,a.ebook-word:link,a.ebook-word:visited,a.ebook-word:hover,a.ebook-word:active{position:relative;z-index:1;color:inherit !important;text-decoration:none !important;transition:background-color $move linear,color $move linear;}
             a.ebook-word.sent{$sentence}
             a.ebook-word.mark{$word}
         """.trimIndent()
@@ -139,8 +139,19 @@ document.addEventListener("click", function(ev) {
 }, true);
 """
 
-    fun page(linked: String, css: String): String =
-        "<style>$css</style><div id=\"ebook-line-band\"></div><script>$SCRIPT</script>$linked"
+    fun page(linked: String, css: String): String {
+        val nonce = highlightNonce()
+        // Inlined chapter art is a data: URI. file: and http: stay blocked.
+        val policy = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'nonce-$nonce'"
+        return "<meta http-equiv=\"Content-Security-Policy\" content=\"$policy\">" +
+            "<style>$css</style><div id=\"ebook-line-band\"></div><script nonce=\"$nonce\">$SCRIPT</script>$linked"
+    }
+
+    internal fun highlightNonce(): String {
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     /** Numbers and booleans only, so the chapter text cannot change what runs. */
     fun highlightCall(wordStart: Int?, sentence: TextRange?, lineBand: Boolean, follow: Boolean): String {

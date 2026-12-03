@@ -16,6 +16,44 @@ plugins {
 
 val crashlyticsHook = providers.gradleProperty("crashlytics.enabled").orElse("false").get().toBoolean()
 
+fun gitOutput(vararg args: String): String {
+    val exec = providers.exec {
+        commandLine(listOf("git") + args)
+        workingDir(rootProject.projectDir)
+        isIgnoreExitValue = true
+    }
+    val output = exec.standardOutput.asText.get()
+    val error = exec.standardError.asText.get()
+    val exit = exec.result.get().exitValue
+    if (exit != 0) {
+        throw GradleException(
+            "git ${args.joinToString(" ")} exited $exit: ${error.ifBlank { output }.trim()}",
+        )
+    }
+    return output
+}
+
+fun gitCommitCount(): Int {
+    if (gitOutput("rev-parse", "--is-shallow-repository").trim() == "true") {
+        gitOutput("fetch", "--unshallow", "origin")
+    }
+    val text = gitOutput("rev-list", "--count", "HEAD").trim()
+    val count = text.toIntOrNull()
+        ?: throw GradleException("git rev-list --count HEAD returned '$text'")
+    if (count <= 1) {
+        throw GradleException(
+            "git rev-list --count HEAD returned $count. A shallow checkout cannot assign a monotonic versionCode. Use fetch-depth 0 or -PversionCodeOverride.",
+        )
+    }
+    return count
+}
+
+fun appVersionCode(): Int {
+    val override = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()
+    if (override != null && override > 0) return override
+    return gitCommitCount()
+}
+
 android {
     namespace = "app.ebook"
     compileSdk {
@@ -29,8 +67,8 @@ android {
         applicationId = "app.ebook.reader"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode()
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -38,6 +76,9 @@ android {
     productFlavors {
         create("play") {
             dimension = "distribution"
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
             // Opt-in crash reporting hook: present in play only, OFF unless built with -Pcrashlytics.enabled=true AND the
             // user opts in at runtime. Today it is a no-op stub either way.
             buildConfigField("boolean", "CRASH_REPORTING_AVAILABLE", crashlyticsHook.toString())
@@ -256,6 +297,8 @@ dependencies {
     implementation(project(":tts"))
     implementation(project(":ui:theme"))
     implementation(project(":ocr")) // flavor-aware: play -> ML Kit + Tesseract, free -> Tesseract only
+    // Play draws PDF pages with Pdfium. The free flavor keeps framework PdfRenderer and must not see this artifact.
+    "playImplementation"(libs.ocr.pdfiumandroid)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -266,10 +309,12 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.datastore.preferences)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.androidx.datastore.preferences.core)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
@@ -336,3 +381,21 @@ tasks.register<CheckNoGoogleSdks>("checkFreeClasspath") {
     playControl.set(graph("playReleaseRuntimeClasspath"))
 }
 tasks.named("check") { dependsOn("checkFreeClasspath") }
+
+tasks.register("checkReleaseVersionCode") {
+    group = "verification"
+    description = "Fails the release build when versionCode is missing or not greater than 2."
+    doLast {
+        val code = android.defaultConfig.versionCode
+            ?: throw GradleException("versionCode is unset")
+        println("versionCode=$code")
+        if (code <= 2) {
+            throw GradleException("versionCode $code must be greater than 2 (git rev-list --count HEAD, or -PversionCodeOverride)")
+        }
+    }
+}
+afterEvaluate {
+    tasks.matching { it.name == "assemblePlayRelease" || it.name == "assembleFreeRelease" }.configureEach {
+        dependsOn("checkReleaseVersionCode")
+    }
+}

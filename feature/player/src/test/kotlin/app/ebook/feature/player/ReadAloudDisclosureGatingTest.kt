@@ -52,58 +52,56 @@ class ReadAloudDisclosureGatingTest {
         assertFalse(showsAiVoiceDisclosure(null))
     }
 
-    @Test fun explainerAndMediaStringsMatchWrenCopy() {
+    @Test fun explainerAndMediaStringsMatchPublicDisclosure() {
         val xml = stringsXml().readText()
-        assertEquals("Read in your AI voice", stringValue(xml, "read_aloud_explainer_headline"))
+        assertEquals("Narrator (AI cloned voice)", stringValue(xml, "read_aloud_explainer_headline"))
         assertEquals(
-            "Books are read aloud by an AI copy of your voice. Your lock screen and media controls show “AI voice” so anyone listening knows it isn't a recording.",
+            "Books are read by an AI-generated synthetic voice. It was cloned with the speaker's consent. Your lock screen and media controls show “Narrator (AI cloned voice)” so anyone listening knows it isn't a recording of a person.",
             stringValue(xml, "read_aloud_explainer_body"),
         )
         assertEquals("Got it", stringValue(xml, "read_aloud_explainer_got_it"))
-        assertEquals("AI voice", stringValue(xml, "read_aloud_disclosure_ai_voice"))
+        assertEquals("Narrator (AI cloned voice)", stringValue(xml, "read_aloud_disclosure_ai_voice"))
         assertEquals(
-            "Books are read aloud by an AI copy of your voice.",
+            "Books are read by an AI-generated synthetic voice, cloned with the speaker's consent.",
             stringValue(xml, "read_aloud_settings_voice_supporting"),
         )
-        assertTrue(stringValue(xml, "read_aloud_settings_use_bundled_voice").contains("AI voice"))
+        assertTrue(stringValue(xml, "read_aloud_settings_use_bundled_voice").contains("narrator"))
+        assertFalse(stringValue(xml, "read_aloud_settings_use_bundled_voice").lowercase().contains("candidate"))
         assertFalse(stringValue(xml, "read_aloud_settings_use_bundled_voice").lowercase().contains("natural"))
         assertFalse(stringValue(xml, "read_aloud_settings_delete_voice_body").lowercase().contains("quality"))
+        assertFalse(xml.lowercase().contains("candidate"))
         assertEquals("Device voice", stringValue(xml, "read_aloud_disclosure_device_voice"))
         assertEquals("%1\$s · %2\$s", stringValue(xml, "read_aloud_media_subtitle_with_chapter"))
         assertEquals(
             "%1\$s, %2\$s",
             stringValue(xml, "read_aloud_media_content_description_with_chapter"),
         )
-        assertEquals(
-            "Books are read aloud by an AI copy of your voice.",
-            stringValue(xml, "read_aloud_settings_voice_supporting"),
-        )
     }
 
-    @Test fun settingsCopyNamesAaronVoiceWithoutQualityOrSizeClaims() {
+    @Test fun settingsCopyNamesTheNarratorWithoutQualityOrSizeClaims() {
         val xml = stringsXml().readText()
         assertEquals(
-            "Books are read aloud by an AI copy of your voice.",
+            "Books are read by an AI-generated synthetic voice, cloned with the speaker's consent.",
             stringValue(xml, "read_aloud_settings_voice_supporting"),
         )
         assertEquals(
-            "Other apps can use it too, from your phone\u2019s text-to-speech settings, where it\u2019s listed as \u201cAaron voice.\u201d",
+            "Other apps can use it too, from your phone’s text-to-speech settings, where it’s listed as “Narrator (AI cloned voice).”",
             stringValue(xml, "read_aloud_settings_other_apps"),
         )
         assertEquals(
-            "Use your AI voice (candidate)",
+            "Use the narrator (AI cloned voice)",
             stringValue(xml, "read_aloud_settings_use_bundled_voice"),
         )
         assertEquals(
-            "This app uses the device voice. It\u2019s still listed as \u201cAaron voice.\u201d Other apps that ask for it are told it isn\u2019t available.",
+            "This app uses the device voice. It’s still listed as “Narrator (AI cloned voice).” Other apps that ask for it are told it isn’t available.",
             stringValue(xml, "read_aloud_settings_use_bundled_voice_off"),
         )
         assertEquals(
-            "The bundled AI voice has been removed from this device.",
+            "The narrator has been removed from this device.",
             stringValue(xml, "read_aloud_settings_voice_removed"),
         )
         assertEquals(
-            "It still appears in your phone\u2019s text-to-speech list as \u201cAaron voice.\u201d Other apps that ask for it are told it isn\u2019t available.",
+            "It still appears in your phone’s text-to-speech list as “Narrator (AI cloned voice).” Other apps that ask for it are told it isn’t available.",
             stringValue(xml, "read_aloud_settings_voice_removed_still_listed"),
         )
         assertEquals("Restore the voice", stringValue(xml, "read_aloud_settings_restore_voice"))
@@ -112,6 +110,7 @@ class ReadAloudDisclosureGatingTest {
         assertFalse(deleteBody.contains("63.5"), deleteBody)
         assertFalse(xml.contains("Uses the device voice instead."))
         assertFalse(xml.contains("63.5"))
+        assertFalse(xml.lowercase().contains("candidate"))
         for (name in listOf(
             "read_aloud_settings_voice_supporting",
             "read_aloud_settings_other_apps",

@@ -39,7 +39,7 @@ class OwnerVoiceEngineTest {
         }
         assertTrue(ex.message!!.contains("ABI"))
         assertEquals(0, loads.get())
-        assertEquals("Your voice (candidate)", engine.displayName)
+        assertEquals("Narrator (AI cloned voice)", engine.displayName)
         assertEquals("owner-voice", engine.id)
     }
 

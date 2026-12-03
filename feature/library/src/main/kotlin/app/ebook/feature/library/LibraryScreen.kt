@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.ebook.core.formats.AcceptedFileTypes
+import app.ebook.core.formats.PdfImportPlan
 import app.ebook.core.model.Book
 
 /** Shelf. Tap a row to open. The trailing control deletes that book after a confirm. */
@@ -51,6 +52,7 @@ fun LibraryScreen(
     accepted: AcceptedFileTypes.Catalog,
     modifier: Modifier = Modifier,
     statusMessage: String? = null,
+    onCancelImport: (() -> Unit)? = null,
     loaded: Boolean = true,
     backdrop: @Composable () -> Unit = {},
 ) {
@@ -74,33 +76,54 @@ fun LibraryScreen(
                 }
             }
             items(content.books, key = { it.id }) { book ->
+                val progress = statusMessage?.takeIf { book.importing && PdfImportPlan.busy(it) }
                 Row(
                     Modifier.fillMaxWidth().combinedClickable(
-                        onClick = { onOpenBook(book) },
-                        onLongClick = { menuFor = book.id },
+                        onClick = { if (!book.importing) onOpenBook(book) },
+                        onLongClick = { if (!book.importing) menuFor = book.id },
                     ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(book.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    TextButton(
-                        onClick = { menuFor = book.id },
-                        modifier = Modifier.semantics { contentDescription = "Delete ${book.title}" },
-                    ) { Text("⋮") }
-                    DropdownMenu(expanded = menuFor == book.id, onDismissRequest = { menuFor = null }) {
-                        Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                onClick = {
-                                    menuFor = null
-                                    confirm = book
-                                },
-                            )
+                    Column(Modifier.weight(1f)) {
+                        Text(book.title, style = MaterialTheme.typography.bodyLarge)
+                        if (progress != null) {
+                            Text(progress, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (progress != null && onCancelImport != null) {
+                        TextButton(onClick = onCancelImport) { Text("Cancel") }
+                    } else {
+                        TextButton(
+                            onClick = { menuFor = book.id },
+                            modifier = Modifier.semantics { contentDescription = "Delete ${book.title}" },
+                        ) { Text("⋮") }
+                        DropdownMenu(expanded = menuFor == book.id, onDismissRequest = { menuFor = null }) {
+                            Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete") },
+                                    onClick = {
+                                        menuFor = null
+                                        confirm = book
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (!statusMessage.isNullOrBlank()) {
-                item { Text(statusMessage, style = MaterialTheme.typography.bodyLarge) }
+            val banner = statusMessage?.takeIf { message ->
+                message.isNotBlank() && content.books.none { it.importing && PdfImportPlan.busy(message) }
+            }
+            if (banner != null) {
+                val text = banner
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        if (onCancelImport != null && PdfImportPlan.busy(text)) {
+                            TextButton(onClick = onCancelImport) { Text("Cancel") }
+                        }
+                    }
+                }
             }
             item { Button(onClick = onImport) { Text("Import a book") } }
             item { TextButton(onClick = { showTypes = true }) { Text("Accepted file types") } }

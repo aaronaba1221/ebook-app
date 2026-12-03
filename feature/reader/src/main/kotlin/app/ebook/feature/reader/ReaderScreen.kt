@@ -4,7 +4,6 @@ package app.ebook.feature.reader
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.util.Log
 import android.webkit.WebResourceRequest
@@ -13,34 +12,51 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -57,6 +73,7 @@ import app.ebook.ui.theme.ReaderArtBackground
 import app.ebook.ui.theme.ReaderBackgroundMath
 import app.ebook.ui.theme.ReaderPalettes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -72,6 +89,8 @@ data class ReaderPlaybackBarState(
     val onPlayPause: () -> Unit = {},
     val onPrevious: () -> Unit = {},
     val onNext: () -> Unit = {},
+    val canPrevious: Boolean = true,
+    val canNext: Boolean = true,
     val onSpeed: (Float) -> Unit = {},
     val onOpenPlayer: () -> Unit = {},
 )
@@ -96,7 +115,6 @@ data class ReaderChrome(
 @Composable
 fun ReaderScreen(
     book: Book?,
-    onListen: (chapterTitle: String, plain: String) -> Unit,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -109,6 +127,13 @@ fun ReaderScreen(
     marks: Flow<ReaderMark> = flowOf(ReaderMark()),
     notice: String? = null,
     playback: ReaderPlaybackBarState = ReaderPlaybackBarState(),
+    scrollY: Int = 0,
+    onScroll: (Int) -> Unit = {},
+    onReimport: (() -> Unit)? = null,
+    onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap? = { _, _ -> null },
+    onSpeakPlace: (ReaderNav.Place) -> Unit = {},
+    zoom: Float = 1f,
+    onZoom: (Float) -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -123,7 +148,7 @@ fun ReaderScreen(
     }
     val colors = ReaderPalettes.of(chrome.pageTheme)
     val fontScale = LocalDensity.current.fontScale
-    val pageMode = reading.mode == ReadMode.PAGES && reading.pages.isNotEmpty()
+    val pageMode = reading.mode == ReadMode.PAGES && reading.pageCount > 0
     val showArt = ReaderBackgroundMath.showArt(chrome.backgroundStrength, fontScale, pageMode)
     var idle by remember { mutableStateOf(true) }
     LaunchedEffect(idle, chrome.resumed, chrome.speaking) {
@@ -155,17 +180,19 @@ fun ReaderScreen(
             ) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     var confirmDelete by remember { mutableStateOf(false) }
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            reading.title,
-                            style = MaterialTheme.typography.headlineMedium.let { style ->
-                                style.copy(fontSize = style.fontSize * 0.4f)
-                            },
-                            color = Color(colors.text),
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (onDelete != null && book != null) {
-                            TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                    if (!pageMode) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                reading.title,
+                                style = MaterialTheme.typography.headlineMedium.let { style ->
+                                    style.copy(fontSize = style.fontSize * 0.4f)
+                                },
+                                color = Color(colors.text),
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (onDelete != null && book != null) {
+                                TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                            }
                         }
                     }
                     if (confirmDelete && book != null) {
@@ -182,17 +209,58 @@ fun ReaderScreen(
                             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
                         )
                     }
-                    if (!notice.isNullOrBlank()) {
+                    if (!pageMode && !notice.isNullOrBlank()) {
                         Text(notice, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
                     }
-                    if (reading.authors.isNotEmpty()) {
+                    if (!pageMode && reading.authors.isNotEmpty()) {
                         Text(reading.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = Color(colors.text))
                     }
-                    if (reading.fixedLayout) {
+                    if (!pageMode && reading.fixedLayout) {
                         Text("Fixed layout", style = MaterialTheme.typography.labelLarge, color = Color(colors.text))
                     }
                     if (pageMode) {
-                        PageReader(reading, Modifier.weight(1f)) { idle = false }
+                        val count = reading.pageCount
+                        val page = chapterIndex.coerceIn(0, count - 1)
+                        var chromeOn by remember(book?.id) { mutableStateOf(true) }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            val turnPage = { delta: Int ->
+                                val next = ReaderNav.step(page, count, delta)
+                                if (next != null) {
+                                    onChapterIndex(next)
+                                    onSpeakPlace(ReaderNav.Place(next, 0, 0f))
+                                    idle = false
+                                }
+                            }
+                            PageReader(
+                                index = page,
+                                count = count,
+                                zoom = zoom,
+                                modifier = Modifier.fillMaxSize(),
+                                onLoadPage = onLoadPage,
+                                onZoom = onZoom,
+                                onToggleChrome = { chromeOn = !chromeOn },
+                                onTurn = turnPage,
+                            )
+                            if (chromeOn) {
+                                PageChrome(
+                                    title = reading.title,
+                                    pageLabel = "${page + 1} / $count",
+                                    notice = notice,
+                                    playback = playback,
+                                    canTurnBack = page > 0,
+                                    canTurnForward = page < count - 1,
+                                    onTurn = turnPage,
+                                    text = Color(colors.text),
+                                    onBack = onBack,
+                                    onDelete = if (onDelete != null && book != null) {
+                                        { confirmDelete = true }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     } else if (reading.chapters.isNotEmpty()) {
                         ChapterReader(
                             reading = reading,
@@ -202,18 +270,29 @@ fun ReaderScreen(
                             transparent = showArt,
                             modifier = Modifier.weight(1f),
                             index = chapterIndex.coerceIn(0, reading.chapters.lastIndex),
-                            onIndex = onChapterIndex,
                             onChapterReady = onChapterReady,
                             marks = marks,
                             onWord = onWord,
-                            onListen = onListen,
                             onActivity = { idle = false },
+                            scrollY = scrollY,
+                            onScroll = onScroll,
+                            onSpeakPlace = onSpeakPlace,
                         )
                     } else {
-                        Text("This book has no pages yet.", modifier = Modifier.weight(1f), color = Color(colors.text))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("This book has no pages yet.", color = Color(colors.text))
+                            if (onReimport != null) {
+                                Button(onClick = onReimport) { Text("Re-import") }
+                            }
+                            if (onDelete != null) {
+                                TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                            }
+                        }
                     }
-                    ReaderPlaybackBar(playback, Color(colors.text))
-                    Button(onClick = onBack) { Text("Back") }
+                    if (!pageMode) {
+                        ReaderPlaybackBar(playback, Color(colors.text))
+                        Button(onClick = onBack) { Text("Back") }
+                    }
                 }
             }
         }
@@ -280,14 +359,28 @@ private fun ChapterReader(
     transparent: Boolean,
     modifier: Modifier,
     index: Int,
-    onIndex: (Int) -> Unit,
     onChapterReady: (index: Int, title: String, plain: String) -> Unit,
     marks: Flow<ReaderMark>,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
-    onListen: (chapterTitle: String, plain: String) -> Unit,
     onActivity: () -> Unit,
+    scrollY: Int = 0,
+    onScroll: (Int) -> Unit = {},
+    onSpeakPlace: (ReaderNav.Place) -> Unit = {},
 ) {
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
+    val tooLarge = chapter.html.length > 240_000
+    var viewport by androidx.compose.runtime.remember { mutableIntStateOf(1) }
+    var contentHeight by androidx.compose.runtime.remember { mutableIntStateOf(1) }
+    var lastTurnMs by androidx.compose.runtime.remember { mutableLongStateOf(0L) }
+    fun go(delta: Int) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!ReaderNav.acceptTurn(now, lastTurnMs)) return
+        val place = ReaderNav.turn(index, reading.chapters.size, scrollY, viewport, contentHeight, delta) ?: return
+        lastTurnMs = now
+        onScroll(place.scrollY)
+        onSpeakPlace(place)
+        onActivity()
+    }
     val colorHex = "#%06X".format(textColor and 0xFFFFFF)
     val prepared by produceState<ChapterPrep.Prepared?>(
         null,
@@ -297,7 +390,9 @@ private fun ChapterReader(
         transparent,
         colorHex,
     ) {
-        value = withContext(Dispatchers.IO) {
+        value = if (tooLarge) {
+            null
+        } else withContext(Dispatchers.IO) {
             val result = ChapterPrep.prepare(chapter.html, chapter.baseDir, reading.contentRoot, transparent, colorHex)
             if (result.elapsedNs > 0L) {
                 Log.i(PREP_LOG, "chapter prep ${result.elapsedNs / 1_000_000}ms chars=${chapter.html.length}")
@@ -319,12 +414,25 @@ private fun ChapterReader(
         ReadAloudMarks.page(linked, css)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "${chapter.title} (${index + 1} of ${reading.chapters.size})",
-            style = MaterialTheme.typography.titleMedium,
-            color = Color(textColor),
-        )
-        if (pageHtml == null) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            TextButton(
+                onClick = { go(-1) },
+                enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, -1),
+            ) { Text("‹") }
+            Text(
+                "${chapter.title} (${index + 1} of ${reading.chapters.size})",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(textColor),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { go(1) },
+                enabled = ReaderNav.canTurn(index, reading.chapters.size, scrollY, viewport, contentHeight, 1),
+            ) { Text("›") }
+        }
+        if (tooLarge) {
+            Text("This section is too large to open.", modifier = Modifier.weight(1f), color = Color(textColor))
+        } else if (pageHtml == null) {
             Text("Opening chapter…", modifier = Modifier.weight(1f), color = Color(textColor))
         } else {
             ChapterPage(
@@ -338,23 +446,16 @@ private fun ChapterReader(
                 marks = marks,
                 onWord = onWord,
                 onActivity = onActivity,
+                scrollY = scrollY,
+                onScroll = onScroll,
+                onMetrics = { view, height ->
+                    viewport = view.coerceAtLeast(1)
+                    contentHeight = height.coerceAtLeast(1)
+                },
+                onSwipe = ::go,
+                resumed = chrome.resumed,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = {
-                if (index > 0) {
-                    onIndex(index - 1)
-                    onActivity()
-                }
-            }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = { onListen(chapter.title, ready?.plain.orEmpty()) }, enabled = !ready?.plain.isNullOrBlank()) { Text("Listen") }
-            Button(onClick = {
-                if (index < reading.chapters.lastIndex) {
-                    onIndex(index + 1)
-                    onActivity()
-                }
-            }, enabled = index < reading.chapters.lastIndex) { Text("Next") }
         }
     }
 }
@@ -365,7 +466,7 @@ private fun ChapterReader(
  * are stripped before that load. There is no JavascriptInterface, no network, and
  * no file access, so the book cannot call into the app or fetch anything.
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 private fun ChapterPage(
     pageHtml: String,
@@ -378,6 +479,11 @@ private fun ChapterPage(
     marks: Flow<ReaderMark>,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
     onActivity: () -> Unit,
+    scrollY: Int = 0,
+    onScroll: (Int) -> Unit = {},
+    onMetrics: (viewport: Int, content: Int) -> Unit = { _, _ -> },
+    onSwipe: (Int) -> Unit = {},
+    resumed: Boolean = true,
     modifier: Modifier,
 ) {
     val holder = remember { ChapterWebHolder() }
@@ -397,27 +503,90 @@ private fun ChapterPage(
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
                 webViewClient = LocalChapterClient { offset -> onWord(chapterTitle, plain, offset) }
-                setOnScrollChangeListener { _, _, _, _, _ ->
+                setOnScrollChangeListener { view, _, y, _, _ ->
+                    val webView = view as WebView
+                    reportMetrics(webView, onMetrics)
                     if (android.os.SystemClock.uptimeMillis() < holder.ignoreScrollUntilMs) return@setOnScrollChangeListener
+                    holder.appliedScroll = y
+                    onScroll(y)
                     onActivity()
+                }
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            holder.downX = event.x
+                            holder.downY = event.y
+                            false
+                        }
+                        android.view.MotionEvent.ACTION_UP -> {
+                            val dx = event.x - holder.downX
+                            val dy = event.y - holder.downY
+                            val delta = ReaderNav.swipeDelta(dx)
+                            if (delta != null && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                                holder.onSwipe(delta)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
                 }
                 holder.web = this
             }
         },
         update = { web ->
             holder.web = web
+            holder.onSwipe = onSwipe
             val client = web.webViewClient as? LocalChapterClient
             client?.onWord = { offset -> onWord(chapterTitle, plain, offset) }
             if (web.tag != pageHtml) {
                 web.tag = pageHtml
                 client?.ready = false
+                holder.appliedScroll = Int.MIN_VALUE
                 web.loadDataWithBaseURL(null, pageHtml, "text/html", "utf-8", null)
             }
+            if (holder.appliedScroll != scrollY) {
+                holder.appliedScroll = scrollY
+                holder.ignoreScrollUntilMs = android.os.SystemClock.uptimeMillis() + 300L
+                web.post {
+                    val y = if (scrollY == ReaderNav.SCROLL_END) {
+                        val density = web.resources.displayMetrics.density
+                        val max = ((web.contentHeight * density) - web.height).toInt().coerceAtLeast(0)
+                        onScroll(max)
+                        max
+                    } else {
+                        scrollY
+                    }
+                    web.scrollTo(0, y)
+                    reportMetrics(web, onMetrics)
+                }
+            }
+            if (resumed) web.onResume() else web.onPause()
             web.setBackgroundColor(if (transparent) AndroidColor.TRANSPARENT else pageColor)
         },
         modifier = modifier,
     )
     ChapterHighlight(marks, highlight, follow, holder)
+    DisposableEffect(holder) {
+        onDispose {
+            holder.web?.let { web ->
+                web.onPause()
+                web.stopLoading()
+                web.webViewClient = WebViewClient()
+                (web.parent as? android.view.ViewGroup)?.removeView(web)
+                web.destroy()
+            }
+            holder.web = null
+        }
+    }
+}
+
+private fun reportMetrics(web: WebView, onMetrics: (Int, Int) -> Unit) {
+    val viewport = web.height.coerceAtLeast(1)
+    val density = web.resources.displayMetrics.density
+    val content = (web.contentHeight * density).toInt().coerceAtLeast(viewport)
+    onMetrics(viewport, content)
 }
 
 /** Reads the playhead highlight so only this node recomposes while the voice is speaking. */
@@ -442,45 +611,238 @@ private fun ChapterHighlight(
 private class ChapterWebHolder {
     var web: WebView? = null
     var ignoreScrollUntilMs: Long = 0L
+    var appliedScroll: Int = Int.MIN_VALUE
+    var downX: Float = 0f
+    var downY: Float = 0f
+    var onSwipe: (Int) -> Unit = {}
 }
 
 private const val PREP_LOG = "ChapterPrep"
 
 @Composable
-private fun PageReader(reading: LoadedReading, modifier: Modifier, onTurn: () -> Unit) {
-    var index by remember(reading.pages) { mutableIntStateOf(0) }
-    val page = reading.pages[index.coerceIn(0, reading.pages.lastIndex)]
-    val bitmap by produceState<Bitmap?>(null, page.path) {
-        value = withContext(Dispatchers.IO) { decodeSampled(page.path, 1600) }
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Page ${index + 1} of ${reading.pages.size}", style = MaterialTheme.typography.titleMedium)
-        val image = bitmap
-        if (image != null) {
-            Image(
-                bitmap = image.asImageBitmap(),
-                contentDescription = "Page ${index + 1}",
-                modifier = Modifier.fillMaxWidth().weight(1f),
+private fun PageChrome(
+    title: String,
+    pageLabel: String,
+    notice: String?,
+    playback: ReaderPlaybackBarState,
+    canTurnBack: Boolean,
+    canTurnForward: Boolean,
+    onTurn: (Int) -> Unit,
+    text: Color,
+    onBack: () -> Unit,
+    onDelete: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val scrim = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth().background(scrim).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Back") }
+            TextButton(
+                onClick = { onTurn(-1) },
+                enabled = canTurnBack,
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("‹") }
+            Text(
+                title,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = text,
+                style = MaterialTheme.typography.bodyMedium,
             )
-        } else {
-            Text("Loading page…", modifier = Modifier.weight(1f))
+            TextButton(
+                onClick = { onTurn(1) },
+                enabled = canTurnForward,
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("›") }
+            Text(pageLabel, color = text, style = MaterialTheme.typography.labelLarge)
+            TextButton(
+                onClick = playback.onOpenPlayer,
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("Now playing") }
+            if (onDelete != null) {
+                TextButton(onClick = onDelete, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Delete") }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { if (index > 0) { index--; onTurn() } }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = { if (index < reading.pages.lastIndex) { index++; onTurn() } }, enabled = index < reading.pages.lastIndex) {
-                Text("Next")
+        Column(Modifier.fillMaxWidth().background(scrim)) {
+            if (!notice.isNullOrBlank()) {
+                Text(
+                    notice,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            CompactPlayback(playback, text)
+        }
+    }
+}
+
+@Composable
+private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
+    var speedOpen by remember { mutableStateOf(false) }
+    var drag by remember { mutableFloatStateOf(state.speed) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TextButton(
+            onClick = state.onPrevious,
+            enabled = state.enabled,
+            modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
+        ) { Text("Previous") }
+        TextButton(
+            onClick = state.onPlayPause,
+            modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
+        ) { Text(if (state.playing) "Pause" else "Play") }
+        TextButton(
+            onClick = state.onNext,
+            enabled = state.enabled,
+            modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
+        ) { Text("Next") }
+        Box {
+            TextButton(
+                onClick = { drag = state.speed; speedOpen = true },
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("${"%.2f".format(state.speed)}×") }
+            DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Speed ${"%.2f".format(drag)}×", color = text)
+                    Slider(
+                        value = drag,
+                        onValueChange = { drag = it },
+                        onValueChangeFinished = { state.onSpeed(drag) },
+                        valueRange = 0.5f..2f,
+                        modifier = Modifier.defaultMinSize(minWidth = 160.dp),
+                    )
+                }
             }
         }
     }
 }
 
-private fun decodeSampled(path: String, maxSide: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    var sample = 1
-    while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
-    return BitmapFactory.decodeFile(path, opts)
+@Composable
+private fun PageReader(
+    index: Int,
+    count: Int,
+    zoom: Float,
+    modifier: Modifier,
+    onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
+    onZoom: (Float) -> Unit,
+    onToggleChrome: () -> Unit,
+    onTurn: (Int) -> Unit,
+) {
+    val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
+    var widthPx by remember { mutableIntStateOf(0) }
+    var heightPx by remember { mutableIntStateOf(0) }
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pan by remember(safe) { mutableStateOf(Offset.Zero) }
+    val currentZoom by rememberUpdatedState(zoom)
+    var lastTurnMs by remember { mutableLongStateOf(0L) }
+    val bucket = PageZoom.bucket(zoom)
+    LaunchedEffect(safe, widthPx, bucket, count) {
+        val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
+        if (widthPx <= 0 || count <= 0) return@LaunchedEffect
+        bitmap = onLoadPage(safe, width)
+        for (neighbor in listOf(safe + 1, safe - 1)) {
+            if (!isActive || neighbor !in 0 until count) continue
+            onLoadPage(neighbor, width)
+        }
+    }
+    fun go(delta: Int) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!ReaderNav.acceptTurn(now, lastTurnMs)) return
+        if (ReaderNav.step(safe, count, delta) == null) return
+        lastTurnMs = now
+        pan = Offset.Zero
+        onTurn(delta)
+    }
+    val image = bitmap
+    Box(
+        modifier
+            .onSizeChanged {
+                widthPx = it.width
+                heightPx = it.height
+            }
+            .pointerInput(safe, count) {
+                detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                    val current = currentZoom
+                    val next = PageZoom.clamp(current * zoomChange)
+                    val aspect = bitmap?.let { image ->
+                        if (image.width > 0) image.height.toFloat() / image.width else 1.4f
+                    } ?: 1.4f
+                    val moved = PageZoom.zoomAbout(
+                        current,
+                        next,
+                        pan.x,
+                        pan.y,
+                        centroid.x,
+                        centroid.y,
+                        panChange.x,
+                        panChange.y,
+                    )
+                    val contentW = widthPx * next
+                    val contentH = widthPx * aspect * next
+                    val clamped = PageZoom.clampPan(
+                        moved.x,
+                        moved.y,
+                        widthPx.toFloat(),
+                        heightPx.toFloat(),
+                        contentW,
+                        contentH,
+                    )
+                    pan = Offset(clamped.x, clamped.y)
+                    if (next != current) onZoom(next)
+                }
+            }
+            .pointerInput(safe, count, zoom) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        pan = Offset.Zero
+                        onZoom(PageZoom.doubleTap(zoom))
+                    },
+                    onTap = { onToggleChrome() },
+                )
+            }
+            .pointerInput(safe, count, zoom) {
+                if (zoom > 1.05f) return@pointerInput
+                var drag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { _ -> drag = 0f },
+                    onHorizontalDrag = { _, amount -> drag += amount },
+                    onDragEnd = {
+                        val delta = ReaderNav.swipeDelta(drag)
+                        if (delta != null) go(delta)
+                        drag = 0f
+                    },
+                )
+            },
+    ) {
+        if (image != null && !image.isRecycled) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = "Page ${safe + 1}",
+                contentScale = ContentScale.FillWidth,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    },
+            )
+        } else {
+            Text("Loading page…", modifier = Modifier.align(Alignment.Center))
+        }
+    }
 }
 
 private class LocalChapterClient(var onWord: (Int) -> Unit) : WebViewClient() {
