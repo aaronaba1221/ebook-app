@@ -26,15 +26,13 @@ internal object ChapterSplit {
         val out = mutableListOf<HtmlSlice>()
         val preamble = html.substring(0, marks.first().range.first).trim()
         if (htmlToText(preamble).isNotBlank()) out += HtmlSlice(fallbackTitle, preamble)
-        marks.forEachIndexed { index, mark ->
+        marks.forEachIndexed { index, found ->
             val end = marks.getOrNull(index + 1)?.range?.first ?: html.length
-            val title = htmlToText(matchTitle(match.groupValues[2])).ifBlank { "$fallbackTitle ${index + 1}" }
-            out += HtmlSlice(title, html.substring(match.range.first, end))
+            val title = htmlToText(found.groupValues[2]).ifBlank { "$fallbackTitle ${index + 1}" }
+            out += HtmlSlice(title, html.substring(found.range.first, end))
         }
         return out.ifEmpty { listOf(HtmlSlice(fallbackTitle, html)) }
     }
-
-    private fun matchTitle(inner: String): String = inner
 
     private fun splitPlainHeadings(fallbackTitle: String, text: String): List<Section> {
         val lines = text.split('\n')
