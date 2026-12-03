@@ -219,6 +219,7 @@ object EbookImporter {
                 }
                 val text = chapters.joinToString("\n\n") { it.text }.trim()
                 val title = parsed.title.ifBlank { name.substringBeforeLast('.') }
+                val rewritten = chapters.size != parsed.chapters.size
                 ImportResult.Ok(
                     ImportedDocument(
                         format = BookFormat.EPUB,
@@ -227,8 +228,12 @@ object EbookImporter {
                         fixedLayout = parsed.fixedLayout,
                         mode = if (parsed.fixedLayout && text.isBlank()) ReadMode.PAGES else ReadMode.REFLOW,
                         speakableText = text,
-                        epubBytes = null,
-                        epubSource = file,
+                        epubBytes = if (rewritten) {
+                            EpubPackage.write(EpubSpec(title, parsed.authors, chapters, parsed.fixedLayout))
+                        } else {
+                            null
+                        },
+                        epubSource = if (rewritten) null else file,
                     ),
                 )
             }
@@ -370,7 +375,8 @@ object EbookImporter {
         val markdown = decodeText(file.readBytes())
         val title = Regex("(?m)^#{1,6}\\s+(.+)$").find(markdown)?.groupValues?.get(1)?.trim()
             ?: name.substringBeforeLast('.')
-        val chapters = chaptersFromPlain(title, markdown)
+        val (html, _) = markdownToHtml(markdown)
+        val chapters = chaptersFromHtml(title, html)
         val text = chapters.joinToString("\n\n") { it.text }.trim()
         return ImportResult.Ok(document(BookFormat.MARKDOWN, title, emptyList(), text, chapters))
     }
