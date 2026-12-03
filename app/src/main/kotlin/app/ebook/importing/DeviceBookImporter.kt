@@ -23,6 +23,8 @@ import app.ebook.ocr.OcrRequest
 import app.ebook.ocr.PageColumnClassifier
 import app.ebook.ocr.flavor.FlavorOcr
 import app.ebook.ocr.pdf.DocumentTextVerdict
+import app.ebook.ocr.pdf.TextLayerAssessor
+import app.ebook.ocr.pdf.TextLayerVerdict
 import app.ebook.ocr.pdf.PdfTextLayerGate
 import app.ebook.ocr.pdf.PdfTextProbeFactory
 import app.ebook.ocr.text.OcrTextMapBuilder
@@ -102,6 +104,26 @@ class DeviceBookImporter(private val context: Context) {
         runCatching {
             context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    /**
+     * Text for one PDF page. The embedded layer is used when it is real text.
+     * A scanned page is OCR'd from a screen-sized bitmap and remembered on disk.
+     */
+    suspend fun pageSpeech(book: Book, index: Int): String = withContext(Dispatchers.IO) {
+        if (book.format != BookFormat.PDF || index < 0) return@withContext ""
+        val dir = book.readingCopyPath?.let(::File) ?: return@withContext ""
+        val cached = File(dir, "pages/text-%04d.txt".format(index + 1))
+        if (cached.isFile) return@withContext cached.readText()
+        val source = File(dir, "source.bin")
+        if (!source.isFile) return@withContext ""
+        val embedded = embeddedPageText(source, index)
+        val text = embedded.ifBlank { ocrPage(book, index) }.trim()
+        if (text.isNotBlank()) {
+            cached.parentFile?.mkdirs()
+            cached.writeText(text)
+        }
+        text
     }
 
     /** Screen-sized page. Cached. Not written into the book, so import does not wait on it. */
@@ -422,6 +444,40 @@ class DeviceBookImporter(private val context: Context) {
     private fun failureText(error: Throwable): String = when (error) {
         is OutOfMemoryError -> "That file is too large to import."
         else -> error.message?.takeIf { it.isNotBlank() } ?: "Couldn't import that file."
+    }
+
+    private suspend fun embeddedPageText(source: File, index: Int): String {
+        val fd = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+        val probe = try {
+            app.ebook.ocr.pdf.PdfTextProbeFactory.open(fd, true)
+        } catch (error: Exception) {
+            runCatching { fd.close() }
+            logImport("pdf text probe failed page=$index", error)
+            return ""
+        }
+        return try {
+            val sample = probe.sample(index)
+            if (TextLayerAssessor.assessPage(sample).verdict == TextLayerVerdict.GOOD) sample.text.trim() else ""
+        } catch (error: Exception) {
+            logImport("pdf text page $index failed", error)
+            ""
+        } finally {
+            runCatching { probe.close() }
+        }
+    }
+
+    private suspend fun ocrPage(book: Book, index: Int): String {
+        val image = ocrImage(book, index) ?: return ""
+        val engines = FlavorPdfOcr.engines(context)
+        return try {
+            recognize(FlavorOcr.router(engines), image, index).trim()
+        } catch (error: Exception) {
+            logImport("pdf ocr page $index failed", error)
+            ""
+        } finally {
+            image.delete()
+            engines.forEach { runCatching { it.close() } }
+        }
     }
 
     private fun ocrImage(book: Book, index: Int): File? {

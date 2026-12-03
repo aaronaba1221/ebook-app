@@ -23,6 +23,14 @@ class ReadingPositionStoreTest {
         assertNull(store.read("missing"))
     }
 
+    @Test fun zoomIsRememberedAndOlderRecordsStayAtFitWidth() {
+        val zoomed = ReadingPositionStore.Position(1, 0, 0, 0, zoom = 2.5f)
+        val decoded = ReadingPositionStore.decode(ReadingPositionStore.encode(zoomed))
+        assertEquals(2.5f, decoded?.zoom)
+        assertEquals(1f, ReadingPositionStore.decode("3 90")?.zoom)
+        assertEquals(1f, ReadingPositionStore.decode("3 90 1 2")?.zoom)
+    }
+
     @Test fun olderTwoFieldRecordsStillOpen() {
         val decoded = ReadingPositionStore.decode("3 90")
         assertEquals(ReadingPositionStore.Position(3, 90, 0, 0), decoded)

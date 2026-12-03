@@ -13,17 +13,21 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -32,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,8 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -119,6 +129,8 @@ fun ReaderScreen(
     onReimport: (() -> Unit)? = null,
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap? = { _, _ -> null },
     onSpeakPlace: (ReaderNav.Place) -> Unit = {},
+    zoom: Float = 1f,
+    onZoom: (Float) -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -165,17 +177,19 @@ fun ReaderScreen(
             ) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     var confirmDelete by remember { mutableStateOf(false) }
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            reading.title,
-                            style = MaterialTheme.typography.headlineMedium.let { style ->
-                                style.copy(fontSize = style.fontSize * 0.4f)
-                            },
-                            color = Color(colors.text),
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (onDelete != null && book != null) {
-                            TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                    if (!pageMode) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                reading.title,
+                                style = MaterialTheme.typography.headlineMedium.let { style ->
+                                    style.copy(fontSize = style.fontSize * 0.4f)
+                                },
+                                color = Color(colors.text),
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (onDelete != null && book != null) {
+                                TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                            }
                         }
                     }
                     if (confirmDelete && book != null) {
@@ -192,32 +206,54 @@ fun ReaderScreen(
                             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
                         )
                     }
-                    if (!notice.isNullOrBlank()) {
+                    if (!pageMode && !notice.isNullOrBlank()) {
                         Text(notice, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
                     }
-                    if (reading.authors.isNotEmpty()) {
+                    if (!pageMode && reading.authors.isNotEmpty()) {
                         Text(reading.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = Color(colors.text))
                     }
-                    if (reading.fixedLayout) {
+                    if (!pageMode && reading.fixedLayout) {
                         Text("Fixed layout", style = MaterialTheme.typography.labelLarge, color = Color(colors.text))
                     }
                     if (pageMode) {
                         val count = reading.pageCount
                         val page = chapterIndex.coerceIn(0, count - 1)
-                        PageReader(
-                            index = page,
-                            count = count,
-                            modifier = Modifier.weight(1f),
-                            onLoadPage = onLoadPage,
-                            onTurn = { delta ->
-                                val next = ReaderNav.step(page, count, delta)
-                                if (next != null) {
-                                    onChapterIndex(next)
-                                    onSpeakPlace(ReaderNav.Place(next, 0, if (count <= 1) 0f else next.toFloat() / count))
-                                    idle = false
-                                }
-                            },
-                        )
+                        var chromeOn by remember(book?.id) { mutableStateOf(true) }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            PageReader(
+                                index = page,
+                                count = count,
+                                zoom = zoom,
+                                modifier = Modifier.fillMaxSize(),
+                                onLoadPage = onLoadPage,
+                                onZoom = onZoom,
+                                onToggleChrome = { chromeOn = !chromeOn },
+                                onTurn = { delta ->
+                                    val next = ReaderNav.step(page, count, delta)
+                                    if (next != null) {
+                                        onChapterIndex(next)
+                                        onSpeakPlace(ReaderNav.Place(next, 0, 0f))
+                                        idle = false
+                                    }
+                                },
+                            )
+                            if (chromeOn) {
+                                PageChrome(
+                                    title = reading.title,
+                                    pageLabel = "${page + 1} / $count",
+                                    notice = notice,
+                                    playback = playback,
+                                    text = Color(colors.text),
+                                    onBack = onBack,
+                                    onDelete = if (onDelete != null && book != null) {
+                                        { confirmDelete = true }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     } else if (reading.chapters.isNotEmpty()) {
                         ChapterReader(
                             reading = reading,
@@ -246,8 +282,10 @@ fun ReaderScreen(
                             }
                         }
                     }
-                    ReaderPlaybackBar(playback, Color(colors.text))
-                    Button(onClick = onBack) { Text("Back") }
+                    if (!pageMode) {
+                        ReaderPlaybackBar(playback, Color(colors.text))
+                        Button(onClick = onBack) { Text("Back") }
+                    }
                 }
             }
         }
@@ -570,22 +608,120 @@ private class ChapterWebHolder {
 private const val PREP_LOG = "ChapterPrep"
 
 @Composable
+private fun PageChrome(
+    title: String,
+    pageLabel: String,
+    notice: String?,
+    playback: ReaderPlaybackBarState,
+    text: Color,
+    onBack: () -> Unit,
+    onDelete: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val scrim = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth().background(scrim).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Back") }
+            Text(
+                title,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = text,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(pageLabel, color = text, style = MaterialTheme.typography.labelLarge)
+            TextButton(
+                onClick = playback.onOpenPlayer,
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("Now playing") }
+            if (onDelete != null) {
+                TextButton(onClick = onDelete, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Delete") }
+            }
+        }
+        Column(Modifier.fillMaxWidth().background(scrim)) {
+            if (!notice.isNullOrBlank()) {
+                Text(
+                    notice,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            CompactPlayback(playback, text)
+        }
+    }
+}
+
+@Composable
+private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
+    var speedOpen by remember { mutableStateOf(false) }
+    var drag by remember { mutableFloatStateOf(state.speed) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TextButton(
+            onClick = state.onPrevious,
+            enabled = true,
+            modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
+        ) { Text("Previous") }
+        TextButton(
+            onClick = state.onPlayPause,
+            modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
+        ) { Text(if (state.playing) "Pause" else "Play") }
+        TextButton(
+            onClick = state.onNext,
+            enabled = true,
+            modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
+        ) { Text("Next") }
+        Box {
+            TextButton(
+                onClick = { drag = state.speed; speedOpen = true },
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("${"%.2f".format(state.speed)}×") }
+            DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Speed ${"%.2f".format(drag)}×", color = text)
+                    Slider(
+                        value = drag,
+                        onValueChange = { drag = it },
+                        onValueChangeFinished = { state.onSpeed(drag) },
+                        valueRange = 0.5f..2f,
+                        modifier = Modifier.defaultMinSize(minWidth = 160.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PageReader(
     index: Int,
     count: Int,
+    zoom: Float,
     modifier: Modifier,
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
+    onZoom: (Float) -> Unit,
+    onToggleChrome: () -> Unit,
     onTurn: (Int) -> Unit,
 ) {
     val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
     var widthPx by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pan by remember(safe) { mutableStateOf(Offset.Zero) }
     var lastTurnMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(safe, widthPx, count) {
-        val width = widthPx
-        if (width <= 0 || count <= 0) return@LaunchedEffect
+    val bucket = PageZoom.bucket(zoom)
+    LaunchedEffect(safe, widthPx, bucket, count) {
+        val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
+        if (widthPx <= 0 || count <= 0) return@LaunchedEffect
         bitmap = onLoadPage(safe, width)
-        for (neighbor in listOf(safe + 1, safe - 1, safe + 2, safe - 2)) {
+        for (neighbor in listOf(safe + 1, safe - 1)) {
             if (!isActive || neighbor !in 0 until count) continue
             onLoadPage(neighbor, width)
         }
@@ -595,42 +731,62 @@ private fun PageReader(
         if (!ReaderNav.acceptTurn(now, lastTurnMs)) return
         if (ReaderNav.step(safe, count, delta) == null) return
         lastTurnMs = now
+        pan = Offset.Zero
         onTurn(delta)
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Page ${safe + 1} of $count", style = MaterialTheme.typography.titleMedium)
-        val image = bitmap
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .onSizeChanged { widthPx = it.width }
-                .pointerInput(safe, count) {
-                    var drag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { _ -> drag = 0f },
-                        onHorizontalDrag = { _, amount -> drag += amount },
-                        onDragEnd = {
-                            val delta = ReaderNav.swipeDelta(drag)
-                            if (delta != null) go(delta)
-                            drag = 0f
-                        },
-                    )
-                },
-        ) {
-            if (image != null && !image.isRecycled) {
-                Image(
-                    bitmap = image.asImageBitmap(),
-                    contentDescription = "Page ${safe + 1}",
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text("Loading page…")
+    val image = bitmap
+    Box(
+        modifier
+            .onSizeChanged { widthPx = it.width }
+            .pointerInput(safe, count, zoom) {
+                detectTransformGestures { _, panChange, zoomChange, _ ->
+                    val next = PageZoom.clamp(zoom * zoomChange)
+                    if (next != zoom) onZoom(next)
+                    if (next > 1.02f) pan += panChange
+                }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = { go(-1) }, enabled = ReaderNav.canPrevious(safe)) { Text("‹") }
-            TextButton(onClick = { go(1) }, enabled = ReaderNav.canNext(safe, count)) { Text("›") }
+            .pointerInput(safe, count, zoom) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        pan = Offset.Zero
+                        onZoom(PageZoom.doubleTap(zoom))
+                    },
+                    onTap = { onToggleChrome() },
+                )
+            }
+            .pointerInput(safe, count, zoom) {
+                if (zoom > 1.05f) return@pointerInput
+                var drag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { _ -> drag = 0f },
+                    onHorizontalDrag = { _, amount -> drag += amount },
+                    onDragEnd = {
+                        val delta = ReaderNav.swipeDelta(drag)
+                        if (delta != null) go(delta)
+                        drag = 0f
+                    },
+                )
+            },
+    ) {
+        if (image != null && !image.isRecycled) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = "Page ${safe + 1}",
+                contentScale = ContentScale.FillWidth,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    },
+            )
+        } else {
+            Text("Loading page…", modifier = Modifier.align(Alignment.Center))
         }
     }
 }

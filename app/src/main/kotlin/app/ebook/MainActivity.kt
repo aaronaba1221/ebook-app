@@ -39,6 +39,7 @@ import app.ebook.core.formats.AcceptedFileTypes
 import app.ebook.core.formats.ChapterPrep
 import app.ebook.core.formats.KindleCodecs
 import app.ebook.core.formats.LoadedReading
+import app.ebook.core.formats.PdfPageSpeech
 import app.ebook.core.formats.ReadingLibrary
 import app.ebook.core.model.Book
 import app.ebook.feature.library.LibraryScreen
@@ -177,6 +178,7 @@ class MainActivity : ComponentActivity() {
             var pendingScroll by rememberSaveable(openBookId) { mutableIntStateOf(0) }
             var savedChar by rememberSaveable(openBookId) { mutableIntStateOf(0) }
             var savedSentence by rememberSaveable(openBookId) { mutableIntStateOf(0) }
+            var pageZoom by rememberSaveable(openBookId) { mutableFloatStateOf(1f) }
             var positionReady by remember(openBookId) { mutableStateOf(false) }
             var placeTouched by remember(openBookId) { mutableStateOf(false) }
             LaunchedEffect(openBookId) {
@@ -187,16 +189,17 @@ class MainActivity : ComponentActivity() {
                     pendingScroll = saved.scrollY
                     savedChar = saved.charOffset
                     savedSentence = saved.sentenceIndex
+                    pageZoom = saved.zoom
                 }
                 positionReady = true
             }
-            LaunchedEffect(positionReady, openBookId, chapterIndex, sentenceIndex, pendingScroll, chapterPlan) {
+            LaunchedEffect(positionReady, openBookId, chapterIndex, sentenceIndex, pendingScroll, chapterPlan, pageZoom) {
                 if (!positionReady || pendingScroll < 0) return@LaunchedEffect
                 val id = openBookId ?: return@LaunchedEffect
                 val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
                 positions.write(
                     id,
-                    ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex),
+                    ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex, pageZoom),
                 )
             }
             var pendingNarration by remember(openBookId) { mutableStateOf<app.ebook.feature.reader.ReaderNav.Place?>(null) }
@@ -368,18 +371,35 @@ class MainActivity : ComponentActivity() {
                 prefetchedPlain = prepared.plain
                 prefetchedTitle = chapter.title
             }
-            LaunchedEffect(ended, playbackChapter, reading?.chapters?.size, openBookId) {
+            LaunchedEffect(ended, playbackChapter, reading?.chapters?.size, reading?.pageCount, openBookId) {
                 if (!ended) {
                     requestedNext = -1
                     return@LaunchedEffect
                 }
-                val count = reading?.chapters?.size ?: return@LaunchedEffect
-                val next = ChapterAdvance.next(playbackChapter, count) ?: return@LaunchedEffect
+                val pages = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+                val count = if (pages) reading?.pageCount ?: return@LaunchedEffect else reading?.chapters?.size ?: return@LaunchedEffect
+                val next = if (pages) PdfPageSpeech.nextPage(playbackChapter, count) else ChapterAdvance.next(playbackChapter, count)
+                if (next == null) return@LaunchedEffect
                 if (transport?.session()?.bookId != openBookId) return@LaunchedEffect
                 if (requestedNext == next) return@LaunchedEffect
                 requestedNext = next
                 chapterIndex = next
-                if (prefetchedNext == next && prefetchedPlain.isNotBlank()) {
+                savedChar = 0
+                savedSentence = 0
+                if (pages) {
+                    val book = openBook ?: return@LaunchedEffect
+                    val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, next) }
+                    val cue = PdfPageSpeech.play(listOf(text), 0)
+                    if (cue.message != null) {
+                        playbackNotice = cue.message
+                        return@LaunchedEffect
+                    }
+                    reportedIndex = next
+                    reportedTitle = "Page ${next + 1}"
+                    reportedPlain = cue.text
+                    val following = PdfPageSpeech.nextPage(next, count)
+                    if (following != null) withContext(Dispatchers.IO) { importer.pageSpeech(book, following) }
+                } else if (prefetchedNext == next && prefetchedPlain.isNotBlank()) {
                     reportedIndex = next
                     reportedTitle = prefetchedTitle
                     reportedPlain = prefetchedPlain
@@ -410,14 +430,14 @@ class MainActivity : ComponentActivity() {
                 val id = openBookId ?: return@LifecycleEventEffect
                 val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
                 scope.launch {
-                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex))
+                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex, pageZoom))
                 }
             }
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 val id = openBookId ?: return@LifecycleEventEffect
                 val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: savedChar
                 scope.launch {
-                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex))
+                    positions.write(id, ReadingPositionStore.Position(chapterIndex, pendingScroll, offset, sentenceIndex, pageZoom))
                 }
             }
             Crossfade(
@@ -501,6 +521,11 @@ class MainActivity : ComponentActivity() {
                                     if (current == null) null
                                     else withContext(Dispatchers.IO) { importer.pageBitmap(current, page, width) }
                                 },
+                                zoom = pageZoom,
+                                onZoom = { value ->
+                                    placeTouched = true
+                                    pageZoom = value
+                                },
                                 onSpeakPlace = { place ->
                                     placeTouched = true
                                     val pageMode = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
@@ -510,12 +535,22 @@ class MainActivity : ComponentActivity() {
                                     val active = speaking || playbackChapter >= 0
                                     if (active && movedChapter) {
                                         pendingNarration = place
-                                    } else if (active) {
-                                        val text = if (pageMode) {
-                                            reading?.speakableText.orEmpty().ifBlank { reportedPlain }.ifBlank { chapterPlain }
-                                        } else {
-                                            reportedPlain.ifBlank { chapterPlain }
+                                    } else if (active && pageMode) {
+                                        val book = openBook
+                                        val page = place.chapter
+                                        if (book != null) {
+                                            scope.launch {
+                                                val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, page) }
+                                                val cue = PdfPageSpeech.play(listOf(text), 0)
+                                                playbackNotice = cue.message
+                                                if (cue.text.isNotBlank()) {
+                                                    chapterPlain = cue.text
+                                                    readAloud(cue.text, "Page ${page + 1}", null)
+                                                }
+                                            }
                                         }
+                                    } else if (active) {
+                                        val text = reportedPlain.ifBlank { chapterPlain }
                                         if (text.isBlank()) {
                                             pendingNarration = place
                                         } else {
@@ -568,19 +603,96 @@ class MainActivity : ComponentActivity() {
                                     enabled = transport != null,
                                     onPlayPause = {
                                         val controls = transport
+                                        val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
                                         if (speaking && controls != null) {
                                             controls.pause()
+                                        } else if (pdf) {
+                                            val book = openBook
+                                            val page = chapterIndex
+                                            if (book != null) {
+                                                scope.launch {
+                                                    val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, page) }
+                                                    val cue = PdfPageSpeech.play(listOf(text), 0)
+                                                    if (cue.message != null) {
+                                                        playbackNotice = cue.message
+                                                    } else {
+                                                        playbackNotice = null
+                                                        chapterTitle = "Page ${page + 1}"
+                                                        chapterPlain = cue.text
+                                                        reportedPlain = cue.text
+                                                        reportedTitle = chapterTitle
+                                                        readAloud(cue.text, chapterTitle, savedChar.takeIf { it > 0 })
+                                                        val following = PdfPageSpeech.nextPage(page, reading?.pageCount ?: 0)
+                                                        if (following != null) {
+                                                            withContext(Dispatchers.IO) { importer.pageSpeech(book, following) }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         } else {
-                                            val pageText = reading?.speakableText?.takeIf {
-                                                reading?.pages?.isNotEmpty() == true && reportedPlain.isBlank() && chapterPlain.isBlank()
-                                            }.orEmpty()
-                                            val text = reportedPlain.ifBlank { chapterPlain }.ifBlank { pageText }
+                                            val text = reportedPlain.ifBlank { chapterPlain }
                                             val title = reportedTitle.ifBlank { chapterTitle }
-                                            readAloud(text, title, savedChar.takeIf { it > 0 })
+                                            if (text.isBlank()) {
+                                                playbackNotice = "This book has no readable text."
+                                            } else {
+                                                readAloud(text, title, savedChar.takeIf { it > 0 })
+                                            }
                                         }
                                     },
-                                    onPrevious = { transport?.previous() },
-                                    onNext = { transport?.next() },
+                                    onPrevious = {
+                                        val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+                                        if (pdf) {
+                                            val next = app.ebook.feature.reader.ReaderNav.step(chapterIndex, reading?.pageCount ?: 0, -1)
+                                            if (next != null) {
+                                                placeTouched = true
+                                                chapterIndex = next
+                                                savedChar = 0
+                                                if (speaking || playbackChapter >= 0) {
+                                                    val book = openBook
+                                                    if (book != null) {
+                                                        scope.launch {
+                                                            val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, next) }
+                                                            val cue = PdfPageSpeech.play(listOf(text), 0)
+                                                            playbackNotice = cue.message
+                                                            if (cue.text.isNotBlank()) {
+                                                                chapterPlain = cue.text
+                                                                readAloud(cue.text, "Page ${next + 1}", null)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            transport?.previous()
+                                        }
+                                    },
+                                    onNext = {
+                                        val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+                                        if (pdf) {
+                                            val next = PdfPageSpeech.nextPage(chapterIndex, reading?.pageCount ?: 0)
+                                            if (next != null) {
+                                                placeTouched = true
+                                                chapterIndex = next
+                                                savedChar = 0
+                                                if (speaking || playbackChapter >= 0) {
+                                                    val book = openBook
+                                                    if (book != null) {
+                                                        scope.launch {
+                                                            val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, next) }
+                                                            val cue = PdfPageSpeech.play(listOf(text), 0)
+                                                            playbackNotice = cue.message
+                                                            if (cue.text.isNotBlank()) {
+                                                                chapterPlain = cue.text
+                                                                readAloud(cue.text, "Page ${next + 1}", null)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            transport?.next()
+                                        }
+                                    },
                                     onSpeed = { value ->
                                         transport?.setSpeed(value)
                                         scope.launch { disclosure.setPlaybackSpeed(value) }

@@ -20,6 +20,7 @@ class ReadingPositionStore(private val dataStore: DataStore<Preferences>) {
         val scrollY: Int,
         val charOffset: Int = 0,
         val sentenceIndex: Int = 0,
+        val zoom: Float = 1f,
     )
 
     suspend fun read(bookId: String): Position? {
@@ -35,18 +36,21 @@ class ReadingPositionStore(private val dataStore: DataStore<Preferences>) {
     private fun key(bookId: String) = stringPreferencesKey("pos_" + safe(bookId))
 
     companion object {
-        fun encode(position: Position): String =
-            "${position.chapter.coerceAtLeast(0)} ${position.scrollY.coerceAtLeast(0)} " +
-                "${position.charOffset.coerceAtLeast(0)} ${position.sentenceIndex.coerceAtLeast(0)}"
+        fun encode(position: Position): String {
+            val zoom = (position.zoom * 100f).toInt().coerceIn(100, 400)
+            return "${position.chapter.coerceAtLeast(0)} ${position.scrollY.coerceAtLeast(0)} " +
+                "${position.charOffset.coerceAtLeast(0)} ${position.sentenceIndex.coerceAtLeast(0)} $zoom"
+        }
 
         fun decode(raw: String): Position? {
             val parts = raw.trim().split(' ')
-            if (parts.size != 4 && parts.size != 2) return null
+            if (parts.size != 5 && parts.size != 4 && parts.size != 2) return null
             val chapter = parts[0].toIntOrNull() ?: return null
             val scroll = parts.getOrNull(1)?.toIntOrNull() ?: return null
-            val charOffset = if (parts.size == 4) parts[2].toIntOrNull() ?: return null else 0
-            val sentence = if (parts.size == 4) parts[3].toIntOrNull() ?: return null else 0
-            return Position(chapter, scroll, charOffset, sentence)
+            val charOffset = if (parts.size >= 4) parts[2].toIntOrNull() ?: return null else 0
+            val sentence = if (parts.size >= 4) parts[3].toIntOrNull() ?: return null else 0
+            val zoom = if (parts.size == 5) (parts[4].toIntOrNull() ?: return null) / 100f else 1f
+            return Position(chapter, scroll, charOffset, sentence, zoom)
         }
 
         private fun safe(bookId: String): String =
