@@ -75,10 +75,14 @@ CI’s “APK sizes” step is the number that includes the sherpa libraries. Th
 - Content-iterator sentence boundaries in the spike are a local `.` / `!` / `?` / newline split of the iterator text. The production segmenter is unchanged. Offsets still address the iterator string.
 - `desugar_jdk_libs` is required. It is GPL-2.0 with the classpath exception, not Apache-2.0.
 - Koi 0.5.5 is an old Apache-2.0 AAR (Kotlin 1.1 era) that the streamer still depends on. It is source-compatible and on Maven Central. Its Support-v4 dependency is excluded.
-- Fixed formats are not opened with Readium. The flag only replaces the reader for `BookFormat.EPUB` when `book.epub` exists.
-- The highlight clock is a fake clock. AudioTrack timestamps are a later phase.
+- Fixed formats stay on the app’s own page viewer. Readium is the default for text formats that have a cached `book.epub`.
+- The highlight follows the audio playhead. Fixed pages draw that offset as a sentence tint and a line band.
 - DRM is refused. Nothing in this spike decrypts LCP, ADEPT, or any other scheme.
 
 ## Decision recorded for positions
 
 `ReadingPositionStore` used to be `chapter scrollY charOffset sentenceIndex zoom` with `scrollY` in pixels. It now stores a Readium-style locator JSON document. A legacy string is still decoded. On open, a stored record wins over `Book.lastLocator`, because the store is what the reader wrote on the last pause; `Book.lastLocator` is used only when the store is empty, and both are rewritten to the same locator. Fixed formats (`PDF`, `DjVu`, `CBZ`, `CBR`, scans) become `page/{index}` plus `inPageOffset`. Reflow formats become `spine/{index}.xhtml` plus `progression` when the chapter’s max scroll is known, and the pixel scroll is kept beside it so the WebView can restore. `locations.position` for a fixed page is one-based (`pageIndex + 1`), matching Readium; `pageIndex` in the extension locations stays zero-based.
+
+## Fixed pages
+
+PDF, DjVu, CBZ, CBR, and scans stay one bitmap at a time. The page width fills the screen; pinch and double-tap use the existing zoom (1 to 4), which is the in-tree stand-in for Telephoto. Neighbour pages are still prefetched, and leaving the page cancels that load. Play speaks the page through the same display-offset map as reflow text. On Play the boxes come from Pdfium character rectangles in the Play build when the page has them, otherwise from `PdfRenderer` text bounds on API 35, otherwise from the OCR words already in the app. DjVu uses its hidden text layer, and OCRs the bitmap when that layer is empty. The line rectangle is the accurate band; word boxes only slice a line when the extractor did not return words. A manual turn still detaches and does not start speech. Play or Back to voice follows again.

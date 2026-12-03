@@ -11,6 +11,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,10 +59,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.ebook.core.formats.ChapterPrep
+import app.ebook.core.formats.PageLayout
 import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.ReadMode
 import app.ebook.core.model.Book
@@ -134,6 +137,8 @@ fun ReaderScreen(
     onScroll: (Int) -> Unit = {},
     onReimport: (() -> Unit)? = null,
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap? = { _, _ -> null },
+    onLoadLayout: suspend (index: Int) -> PageLayout? = { null },
+    spokenText: String = "",
     onSpeakPlace: (ReaderNav.Place, PageTurn) -> Unit = { _, _ -> },
     zoom: Float = 1f,
     onZoom: (Float) -> Unit = {},
@@ -188,7 +193,10 @@ fun ReaderScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxSize().padding(if (pageMode) 0.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (pageMode) 0.dp else 12.dp),
+        ) {
             TextPlate(
                 Color(colors.page),
                 ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(chrome.backgroundStrength)),
@@ -252,6 +260,13 @@ fun ReaderScreen(
                                 zoom = zoom,
                                 modifier = Modifier.fillMaxSize(),
                                 onLoadPage = onLoadPage,
+                                onLoadLayout = onLoadLayout,
+                                spokenText = spokenText,
+                                highlightOffset = highlightOffset,
+                                highlight = Color(colors.readerHighlight),
+                                speaking = chrome.speaking,
+                                voiceFollow = voiceFollow,
+                                onRejoinVoice = onRejoinVoice,
                                 onZoom = onZoom,
                                 onToggleChrome = { chromeOn = !chromeOn },
                                 onEdge = { zone ->
@@ -808,6 +823,13 @@ private fun PageReader(
     zoom: Float,
     modifier: Modifier,
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
+    onLoadLayout: suspend (index: Int) -> PageLayout? = { null },
+    spokenText: String = "",
+    highlightOffset: Int = 0,
+    highlight: Color = Color.Unspecified,
+    speaking: Boolean = false,
+    voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
+    onRejoinVoice: () -> Unit = {},
     onZoom: (Float) -> Unit,
     onToggleChrome: () -> Unit,
     onEdge: (ReaderGestures.Zone) -> Unit = {},
@@ -817,6 +839,8 @@ private fun PageReader(
     var widthPx by remember { mutableIntStateOf(0) }
     var heightPx by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pageLayout by remember { mutableStateOf<PageLayout?>(null) }
+    var laidPage by remember { mutableIntStateOf(-1) }
     var pan by remember(safe) { mutableStateOf(Offset.Zero) }
     val currentZoom by rememberUpdatedState(zoom)
     var lastTurnMs by remember { mutableLongStateOf(0L) }
@@ -829,6 +853,17 @@ private fun PageReader(
             if (!isActive || neighbor !in 0 until count) continue
             onLoadPage(neighbor, width)
         }
+    }
+    LaunchedEffect(safe, speaking) {
+        if (!speaking) {
+            if (laidPage != safe) pageLayout = null
+            return@LaunchedEffect
+        }
+        if (laidPage != safe) pageLayout = null
+        val layout = onLoadLayout(safe)
+        if (!isActive || layout == null) return@LaunchedEffect
+        pageLayout = layout
+        laidPage = safe
     }
     fun go(delta: Int) {
         val now = android.os.SystemClock.uptimeMillis()
@@ -903,12 +938,10 @@ private fun PageReader(
             },
     ) {
         if (image != null && !image.isRecycled) {
-            Image(
-                bitmap = image.asImageBitmap(),
-                contentDescription = "Page ${safe + 1}",
-                contentScale = ContentScale.FillWidth,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier
+            val layout = pageLayout?.takeIf { it.text.isNotEmpty() && it.text == spokenText }
+            val bands = layout?.bands(highlightOffset, DisplayText.sentences(layout.text))
+            Box(
+                Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
@@ -918,11 +951,48 @@ private fun PageReader(
                         translationY = pan.y
                         transformOrigin = TransformOrigin(0f, 0f)
                     },
-            )
+            ) {
+                Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "Page ${safe + 1}",
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (bands != null && highlight != Color.Unspecified) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val sentence = highlight.copy(alpha = 0.28f)
+                        val line = highlight.copy(alpha = 0.45f)
+                        for (span in bands.sentence) {
+                            drawPageSpan(span, sentence)
+                        }
+                        bands.line?.let { drawPageSpan(it, line) }
+                    }
+                }
+            }
         } else {
             Text("Loading page…", modifier = Modifier.align(Alignment.Center))
         }
+        if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
+            TextButton(
+                onClick = onRejoinVoice,
+                modifier = Modifier.align(Alignment.Center),
+            ) { Text("Back to voice") }
+        }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageSpan(
+    span: app.ebook.core.formats.PageSpan,
+    color: Color,
+) {
+    val width = ((span.right - span.left) * size.width).coerceAtLeast(0f)
+    val height = ((span.bottom - span.top) * size.height).coerceAtLeast(0f)
+    drawRect(
+        color = color,
+        topLeft = Offset(span.left * size.width, span.top * size.height),
+        size = Size(width, height),
+    )
 }
 
 @Composable

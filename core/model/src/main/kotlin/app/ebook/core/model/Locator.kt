@@ -72,6 +72,12 @@ data class Locator(
     fun withZoom(zoom: Float): Locator =
         copy(extras = extras + (ZOOM to zoom.coerceIn(1f, 4f).toString()))
 
+    /** Character offset inside the fixed page. The same value is the display offset the voice uses. */
+    fun withInPageOffset(offset: Int): Locator {
+        val value = offset.coerceAtLeast(0).toString()
+        return copy(extras = extras + (IN_PAGE_OFFSET to value) + (CHAR_OFFSET to value))
+    }
+
     companion object {
         const val SCROLL_Y = "scrollY"
         const val CHAR_OFFSET = "charOffset"

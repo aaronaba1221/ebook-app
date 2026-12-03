@@ -377,7 +377,11 @@ class MainActivity : FragmentActivity() {
                             chapterPlain = cue.text
                             reportedPlain = cue.text
                             reportedTitle = pageTitle
-                            readAloud(cue.text, pageTitle, null, source)
+                            val resume = session.state.value.locator
+                                .takeIf { it.pageIndex() == page }
+                                ?.inPageOffset()
+                                ?.takeIf { it > 0 }
+                            readAloud(cue.text, pageTitle, resume, source)
                             val follow = page + 1
                             if (follow < count && narrationRuns.isCurrent(token)) {
                                 withContext(Dispatchers.IO) { importer.pageSpeech(book, follow) }
@@ -465,7 +469,9 @@ class MainActivity : FragmentActivity() {
                 requestedNext = next
                 val locator = parked(next, 0, 0f, 0)
                 if (pages) {
-                    session.follow(NarrationSource.AUTO_FOLLOW, locator, "page", "Page ${next + 1}")
+                    if (session.state.value.voiceFollow == app.ebook.feature.reader.ReaderSession.VoiceFollow.FOLLOWING) {
+                        session.follow(NarrationSource.AUTO_FOLLOW, locator, "page", "Page ${next + 1}")
+                    }
                 } else {
                     session.notePlace(locator)
                 }
@@ -598,7 +604,23 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                             )
-                            Routes.READER -> ReaderScreen(
+                            Routes.READER -> {
+                                val pageHighlight = chapterPlan.utterances.getOrNull(sentenceIndex)?.let { utterance ->
+                                    val word = (transport?.highlight ?: idleHighlight).value?.word
+                                    if (word == null) place.locator.charOffset()
+                                    else ReadAloudTextRequests.plainWord(chapterPlan, sentenceIndex, word)?.start
+                                        ?: utterance.sourceRange.start
+                                } ?: place.locator.charOffset()
+                                LaunchedEffect(pageHighlight, speaking, pageModeNow) {
+                                    if (!pageModeNow || !speaking) return@LaunchedEffect
+                                    if (session.state.value.voiceFollow != app.ebook.feature.reader.ReaderSession.VoiceFollow.FOLLOWING) {
+                                        return@LaunchedEffect
+                                    }
+                                    val loc = session.state.value.locator
+                                    if (loc.inPageOffset() == pageHighlight) return@LaunchedEffect
+                                    session.notePlace(loc.withInPageOffset(pageHighlight), touch = false)
+                                }
+                                ReaderScreen(
                                 book = openBook,
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
@@ -623,6 +645,12 @@ class MainActivity : FragmentActivity() {
                                     if (current == null) null
                                     else withContext(Dispatchers.IO) { importer.pageImage(current, page, width) }
                                 },
+                                onLoadLayout = { page ->
+                                    val current = openBook
+                                    if (current == null) null
+                                    else withContext(Dispatchers.IO) { importer.pageLayout(current, page) }
+                                },
+                                spokenText = chapterPlain,
                                 zoom = pageZoom,
                                 onZoom = { value -> session.setZoom(value) },
                                 onSpeakPlace = { turned, kind ->
@@ -686,12 +714,7 @@ class MainActivity : FragmentActivity() {
                                 },
                                 voiceFollow = place.voiceFollow,
                                 onRejoinVoice = { session.rejoinVoice() },
-                                highlightOffset = chapterPlan.utterances.getOrNull(sentenceIndex)?.let { utterance ->
-                                    val word = (transport?.highlight ?: idleHighlight).value?.word
-                                    if (word == null) place.locator.charOffset()
-                                    else ReadAloudTextRequests.plainWord(chapterPlan, sentenceIndex, word)?.start
-                                        ?: utterance.sourceRange.start
-                                } ?: place.locator.charOffset(),
+                                highlightOffset = pageHighlight,
                                 marks = marks,
                                 notice = playbackNotice ?: missingCopy,
                                 playback = app.ebook.feature.reader.ReaderPlaybackBarState(
@@ -731,6 +754,7 @@ class MainActivity : FragmentActivity() {
                                     onOpenPlayer = { go(Routes.PLAYER) },
                                 ),
                             )
+                            }
                             Routes.PLAYER -> PlayerScreen(
                                 onBack = ::back,
                                 bookText = chapterPlain.takeIf { it.isNotBlank() },

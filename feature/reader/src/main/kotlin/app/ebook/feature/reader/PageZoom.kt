@@ -6,7 +6,11 @@ import kotlin.math.roundToInt
 
 data class ZoomPan(val zoom: Float, val x: Float, val y: Float)
 
-/** Fit-to-width is 1. Pinch and double-tap stay inside this range. */
+/**
+ * Fit-to-width zoom for a fixed page. 1 fills the screen width so the type is as large as the
+ * page allows; pinch and double-tap enlarge it further. This is the in-tree equivalent of a
+ * Telephoto zoomable image: one page, pan inside the zoomed bitmap, no extra library.
+ */
 object PageZoom {
     const val MIN = 1f
     const val MAX = 4f
