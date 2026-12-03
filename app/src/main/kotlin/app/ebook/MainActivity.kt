@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -166,6 +168,21 @@ class MainActivity : FragmentActivity() {
                     null
                 }
             }
+            var loggedOpen by remember { mutableStateOf<String?>(null) }
+            var openMark by remember(openBookId) { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+            LaunchedEffect(reading, openBookId) {
+                val book = openBook ?: return@LaunchedEffect
+                if (reading == null || loggedOpen == book.id) return@LaunchedEffect
+                loggedOpen = book.id
+                val stored = book.readingCopyPath?.let { java.io.File(it, "source.bin") }
+                    ?: book.readingCopyPath?.let { java.io.File(it, "book.epub") }
+                app.ebook.qa.QaRuntime.bookOpen(
+                    format = book.format.name,
+                    fileName = stored?.name ?: "book",
+                    bytes = stored?.length() ?: 0L,
+                    firstPageMs = android.os.SystemClock.elapsedRealtime() - openMark,
+                )
+            }
             LaunchedEffect(Unit) {
                 withContext(Dispatchers.IO) {
                     importer.dropUnfinished()
@@ -264,6 +281,9 @@ class MainActivity : FragmentActivity() {
             var playbackNotice by remember { mutableStateOf<String?>(null) }
             var readiumIncompatible by remember(openBookId) { mutableStateOf(false) }
             LaunchedEffect(continueWhileTurning) { session.setContinueWhenTurning(continueWhileTurning) }
+            LaunchedEffect(place.voiceFollow) {
+                app.ebook.qa.QaRuntime.event("voice", mapOf("follow" to place.voiceFollow.name))
+            }
             LaunchedEffect(usePreviousReader, readiumIncompatible) {
                 session.setLegacyReader(usePreviousReader || readiumIncompatible)
             }
@@ -467,7 +487,7 @@ class MainActivity : FragmentActivity() {
                 prefetchedPlain = prepared.plain
                 prefetchedTitle = chapter.title
             }
-            LaunchedEffect(ended, playbackChapter, reading?.chapters?.size, reading?.pageCount, openBookId) {
+            LaunchedEffect(ended, playbackChapter, reading?.chapters?.size, reading?.pageCount, openBookId, place.legacyReader, readiumIncompatible) {
                 if (!ended) {
                     requestedNext = -1
                     return@LaunchedEffect
@@ -480,6 +500,11 @@ class MainActivity : FragmentActivity() {
                     return@LaunchedEffect
                 }
                 if (transport?.session()?.bookId != openBookId) return@LaunchedEffect
+                val readiumActive = openBook?.format?.readsAsText() == true &&
+                    !session.state.value.legacyReader &&
+                    !readiumIncompatible &&
+                    openBook?.readingCopyPath?.let { java.io.File(it, "book.epub").isFile } == true
+                if (!pages && readiumActive) return@LaunchedEffect
                 if (requestedNext == next) return@LaunchedEffect
                 requestedNext = next
                 val locator = parked(next, 0, 0f, 0)
@@ -574,6 +599,7 @@ class MainActivity : FragmentActivity() {
                     artNeutralTable = artNeutral,
                 ) {
                     Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        Box(Modifier.fillMaxSize()) {
                         when (stack.last()) {
                             Routes.LIBRARY -> LibraryScreen(
                                 shelf,
@@ -684,6 +710,7 @@ class MainActivity : FragmentActivity() {
                                         else -> text
                                     }
                                     session.turn(kind, next, spoken)
+                                    app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to kind.name))
                                 },
                                 onReimport = openBook?.let { book ->
                                     {
@@ -720,7 +747,10 @@ class MainActivity : FragmentActivity() {
                                 }?.readingCopyPath?.let { java.io.File(it, "book.epub") }?.takeIf { it.isFile },
                                 initialLocator = place.locator,
                                 onReadiumMoved = { locator -> session.notePlace(locator, touch = false) },
-                                onReadiumTurned = { locator, text -> session.turn(PageTurn.SWIPE, locator, text) },
+                                onReadiumTurned = { locator, text ->
+                                    session.turn(PageTurn.SWIPE, locator, text)
+                                    app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to "SWIPE"))
+                                },
                                 onReadiumText = { text ->
                                     if (text.isNotBlank()) {
                                         chapterPlain = text
@@ -734,6 +764,7 @@ class MainActivity : FragmentActivity() {
                                         playbackNotice = COMPATIBILITY_READER
                                         readiumIncompatible = true
                                         session.setLegacyReader(true)
+                                        app.ebook.qa.QaRuntime.event("readium-fallback", mapOf("format" to openBook?.format?.name.orEmpty()))
                                         openBook?.let { book ->
                                             scope.launch(Dispatchers.IO) { importer.markReadiumFailed(book) }
                                         }
@@ -742,11 +773,33 @@ class MainActivity : FragmentActivity() {
                                 voiceFollow = place.voiceFollow,
                                 onRejoinVoice = { session.rejoinVoice() },
                                 highlightOffset = pageHighlight,
+                                narrationEnded = ended && !pageModeNow,
+                                onNarrationChapter = { text ->
+                                    chapterPlain = text
+                                    reportedPlain = text
+                                    session.follow(
+                                        app.ebook.core.model.NarrationSource.AUTO_FOLLOW,
+                                        session.state.value.locator,
+                                        text,
+                                        reading?.title,
+                                    )
+                                },
                                 textPercent = settings.readerTextPercent,
                                 onTextPercent = { percent -> scope.launch { themePrefs.setReaderTextPercent(percent) } },
                                 pageChoice = settings.readerPageChoice
                                     ?: if (dark) ReaderPageChoice.DARK else ReaderPageChoice.LIGHT,
                                 onPageChoice = { choice -> scope.launch { themePrefs.setReaderPageChoice(choice) } },
+                                throughPages = settings.showArtThroughPages,
+                                onThroughPages = { enabled -> scope.launch { themePrefs.setShowArtThroughPages(enabled) } },
+                                compatibilityFallback = readiumIncompatible,
+                                onTryReadiumAgain = {
+                                    readiumIncompatible = false
+                                    session.setLegacyReader(usePreviousReader)
+                                    playbackNotice = null
+                                    openBook?.let { book ->
+                                        scope.launch(Dispatchers.IO) { importer.clearReadiumFailed(book) }
+                                    }
+                                },
                                 marks = marks,
                                 notice = playbackNotice ?: missingCopy,
                                 playback = app.ebook.feature.reader.ReaderPlaybackBarState(
@@ -755,6 +808,7 @@ class MainActivity : FragmentActivity() {
                                     enabled = transport != null,
                                     onPlayPause = {
                                         val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
+                                        app.ebook.qa.QaRuntime.event(if (speaking) "pause" else "play")
                                         if (speaking) {
                                             session.pause()
                                         } else if (pdf) {
@@ -770,11 +824,13 @@ class MainActivity : FragmentActivity() {
                                         }
                                     },
                                     onPrevious = {
+                                        app.ebook.qa.QaRuntime.event("prev")
                                         val text = reportedPlain.ifBlank { chapterPlain }
                                         val sentences = chapterPlan.utterances.map { it.sourceRange.start until it.sourceRange.end }
                                         session.skipSentence(forward = false, sentences, text)
                                     },
                                     onNext = {
+                                        app.ebook.qa.QaRuntime.event("next")
                                         val text = reportedPlain.ifBlank { chapterPlain }
                                         val sentences = chapterPlan.utterances.map { it.sourceRange.start until it.sourceRange.end }
                                         session.skipSentence(forward = true, sentences, text)
@@ -809,6 +865,9 @@ class MainActivity : FragmentActivity() {
                                     sendVoiceReport(this@MainActivity, bookTitle = openBook?.title, sentence = null)
                                 },
                                 onCrashLog = { go(Routes.CRASH_LOG) },
+                                versionLabel = "Version ${app.ebook.BuildConfig.VERSION_NAME} (${app.ebook.BuildConfig.VERSION_CODE}) ${app.ebook.BuildConfig.GIT_SHA}",
+                                debugBuild = app.ebook.BuildConfig.DEBUG,
+                                onTestSession = { go(Routes.TEST_SESSION) },
                             )
                             Routes.DISPLAY -> DisplayScreen(
                                 highlight,
@@ -836,6 +895,12 @@ class MainActivity : FragmentActivity() {
                             Routes.SETTINGS_READ_ALOUD -> ReadAloudSettingsScreen(onBack = ::back)
                             Routes.NOTICES -> NoticesScreen(onBack = ::back)
                             Routes.CRASH_LOG -> app.ebook.settings.CrashLogScreen(onBack = ::back)
+                            Routes.TEST_SESSION -> app.ebook.qa.QaSessionScreen(onBack = ::back)
+                        }
+                        val qaRunning by app.ebook.qa.QaRuntime.running.collectAsState()
+                        val qaSteps by app.ebook.qa.QaRuntime.steps.collectAsState()
+                        if (qaRunning || qaSteps.isNotEmpty()) {
+                            app.ebook.qa.QaMarkChip(Modifier.align(Alignment.BottomEnd))
                         }
                         // Same sheet and DataStore flag as the player. First install opens
                         // on the library, before another app can be the first thing to speak
@@ -848,6 +913,7 @@ class MainActivity : FragmentActivity() {
                                 stack.last() == Routes.READER &&
                                     ReadAloudDisclosurePreferences.shouldShowExplainer(known, voiceKind)
                                 )
+                        }
                         }
                     }
                 }
@@ -890,4 +956,5 @@ object Routes {
     const val NOTICES = "settings/notices"
     const val SETTINGS_READ_ALOUD = "settings/read-aloud"
     const val CRASH_LOG = "settings/crash-log"
+    const val TEST_SESSION = "settings/test-session"
 }

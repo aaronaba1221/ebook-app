@@ -30,6 +30,11 @@ class ThemePreferencesTest {
         assertFalse(settings.highlightLine)
         assertEquals(ReaderTextSize.DEFAULT, settings.readerTextPercent)
         assertEquals(null, settings.readerPageChoice)
+        assertTrue(settings.showArtThroughPages)
+        assertFalse(ReaderBackgroundMath.readerArtVisible(0, 1f, fixedPage = true, artThemeChosen = true))
+        assertTrue(ReaderBackgroundMath.readerArtVisible(70, 1f, fixedPage = true, artThemeChosen = false))
+        assertFalse(ReaderBackgroundMath.showThroughPages(artVisible = false, enabled = true))
+        assertTrue(ReaderBackgroundMath.showThroughPages(artVisible = true, enabled = true))
     }
 
     @Test fun selectionAndAppearancePersist() = runBlocking {

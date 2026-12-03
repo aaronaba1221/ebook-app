@@ -32,6 +32,8 @@ class ReadiumFallbackTest {
         library.markReadiumFailed(book)
         assertTrue(library.readiumFailed(book))
         val again = ReadingLibrary(tmp.resolve("lib").toFile()).books().single()
-        assertTrue(ReadingLibrary(tmp.resolve("lib").toFile()).readiumFailed(again))
+        assertTrue(library.readiumFailed(again))
+        library.clearReadiumFailed(again)
+        assertFalse(library.readiumFailed(again))
     }
 }

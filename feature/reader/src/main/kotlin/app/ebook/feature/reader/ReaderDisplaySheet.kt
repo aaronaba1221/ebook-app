@@ -9,11 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,7 +28,7 @@ import app.ebook.ui.theme.ReaderTextSize
 
 /**
  * Reader display sheet. Text size and page theme are app-wide.
- * Picture pages ignore the text size; the control is disabled there.
+ * Picture pages do not show a text-size control.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,6 +38,10 @@ fun ReaderDisplaySheet(
     pageChoice: ReaderPageChoice,
     onPageChoice: (ReaderPageChoice) -> Unit,
     fixedPage: Boolean,
+    throughPages: Boolean,
+    onThroughPages: (Boolean) -> Unit,
+    compatibilityFallback: Boolean,
+    onTryReadiumAgain: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -43,13 +50,16 @@ fun ReaderDisplaySheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("Text size")
-            Text(if (fixedPage) "Picture pages keep their own size." else "$textPercent%")
-            Slider(
-                value = textPercent.toFloat(),
-                onValueChange = { onTextPercent(ReaderTextSize.clamp(it.toInt())) },
-                valueRange = ReaderTextSize.MIN.toFloat()..ReaderTextSize.MAX.toFloat(),
-                enabled = !fixedPage,
-            )
+            if (fixedPage) {
+                Text("Picture pages keep their own size.")
+            } else {
+                Text("$textPercent%")
+                Slider(
+                    value = textPercent.toFloat(),
+                    onValueChange = { onTextPercent(ReaderTextSize.clamp(it.toInt())) },
+                    valueRange = ReaderTextSize.MIN.toFloat()..ReaderTextSize.MAX.toFloat(),
+                )
+            }
             Text("Page")
             Column(Modifier.selectableGroup()) {
                 ReaderPageChoice.entries.forEach { choice ->
@@ -63,6 +73,27 @@ fun ReaderDisplaySheet(
                         Text(choice.label(), modifier = Modifier.padding(start = 12.dp))
                     }
                 }
+            }
+            Text("Art theme uses the page colours when background art is off.")
+            if (fixedPage) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = throughPages, role = Role.Switch) { onThroughPages(it) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Show background through pages")
+                        Text("On while theme art is on. Paper lets the art show behind the text.")
+                    }
+                    Switch(checked = throughPages, onCheckedChange = null)
+                }
+            }
+            if (compatibilityFallback) {
+                TextButton(onClick = {
+                    onTryReadiumAgain()
+                    onDismiss()
+                }) { Text("Try the new reader again") }
             }
         }
     }

@@ -49,6 +49,16 @@ class CrashLogTest {
         assertEquals(2, file.readText().lines().count { it.contains("exit=3") })
     }
 
+    @Test fun clearDeletesTheLogAndTheRotatedCopy() {
+        val file = File(tmp, "crash.log")
+        CrashLog.note(file, "keep")
+        File(tmp, "crash.log.1").writeText("old")
+        CrashLog.clear(file)
+        assertFalse(file.exists())
+        assertFalse(File(tmp, "crash.log.1").exists())
+        assertEquals("No crashes recorded.", CrashLog.text(file))
+    }
+
     @Test fun noteRotatesAtOneMegabyte() {
         val file = File(tmp, "crash.log")
         file.writeBytes(ByteArray(CrashLog.MAX_BYTES) { 'a'.code.toByte() })

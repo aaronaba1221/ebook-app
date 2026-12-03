@@ -65,34 +65,65 @@ data class ReadiumSpan(
 )
 
 /**
- * Narration text from the publication content iterator. Offsets are indexes into the
- * concatenation of the segment texts the iterator returned, which are the display strings.
+ * Narration text from the publication content iterator, one spine item at a time.
+ * The caller keeps only the current item and one look-ahead item.
  */
 object ReadiumNarration {
-    /** Narration stays a window of text. The navigator still pages the rest of the book. */
-    const val MAX_CHARS = 400_000
-    suspend fun spans(publication: Publication): List<ReadiumSpan> {
-        val content = publication.content() ?: return emptyList()
-        val pieces = ArrayList<String>()
-        val locators = ArrayList<Locator>()
-        val iterator = content.iterator()
-        var chars = 0
-        while (iterator.hasNext()) {
-            if (chars >= MAX_CHARS) break
-            val element = iterator.next()
-            if (element !is Content.TextElement) continue
-            for (segment in element.segments) {
-                if (segment.text.isEmpty()) continue
-                if (chars >= MAX_CHARS) break
-                pieces += segment.text
-                locators += segment.locator
-                chars += segment.text.length
+    suspend fun source(publication: Publication): suspend () -> NarrationChapter? {
+        val content = publication.content() ?: return { null }
+        return ReadiumChapterSource(content.iterator())::nextChapter
+    }
+
+    private class ReadiumChapterSource(private val source: Content.Iterator) {
+        private var heldText: String? = null
+        private var heldLocator: Locator? = null
+
+        suspend fun nextChapter(): NarrationChapter? {
+            val pieces = ArrayList<String>()
+            val locators = ArrayList<Locator>()
+            var href: String? = null
+            fun take(text: String, locator: Locator): Boolean {
+                val id = locator.href.toString()
+                if (href != null && id != href) {
+                    heldText = text
+                    heldLocator = locator
+                    return true
+                }
+                href = id
+                pieces += text
+                locators += locator
+                return false
             }
+            val pendingText = heldText
+            val pendingLocator = heldLocator
+            heldText = null
+            heldLocator = null
+            if (pendingText != null && pendingLocator != null && take(pendingText, pendingLocator)) {
+                return chapter(href ?: return null, pieces, locators)
+            }
+            while (source.hasNext()) {
+                val element = source.next()
+                if (element !is Content.TextElement) continue
+                for (segment in element.segments) {
+                    if (segment.text.isEmpty()) continue
+                    val closed = href
+                    if (take(segment.text, segment.locator) && closed != null) {
+                        return chapter(closed, pieces, locators)
+                    }
+                }
+            }
+            val id = href
+            if (id == null || pieces.isEmpty()) return null
+            return chapter(id, pieces, locators)
         }
+    }
+
+    private fun chapter(href: String, pieces: List<String>, locators: List<Locator>): NarrationChapter {
         val assembled = DisplayText.assemble(pieces)
-        return assembled.ranges.mapIndexed { index, range ->
+        val spans = assembled.ranges.mapIndexed { index, range ->
             ReadiumSpan(pieces[index], range, locators[index])
         }
+        return NarrationChapter(href, assembled.text, spans)
     }
 
     fun text(spans: List<ReadiumSpan>): String = DisplayText.assemble(spans.map { it.text }).text

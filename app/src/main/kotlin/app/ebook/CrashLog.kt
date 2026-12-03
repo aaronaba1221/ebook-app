@@ -34,6 +34,12 @@ object CrashLog {
         val writer = StringWriter()
         error.printStackTrace(PrintWriter(writer))
         note(file, "version=$version format=$format thread=${thread.name}\n$writer")
+        app.ebook.qa.QaRuntime.event("crash", mapOf("message" to (error.message ?: error.javaClass.simpleName)))
+    }
+
+    fun clear(file: File) {
+        file.delete()
+        File(file.parentFile, file.name + ".1").delete()
     }
 
     fun text(file: File): String {

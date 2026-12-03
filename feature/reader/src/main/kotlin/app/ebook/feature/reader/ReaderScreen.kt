@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -160,6 +161,12 @@ fun ReaderScreen(
     onTextPercent: (Int) -> Unit = {},
     pageChoice: app.ebook.ui.theme.ReaderPageChoice = app.ebook.ui.theme.ReaderPageChoice.LIGHT,
     onPageChoice: (app.ebook.ui.theme.ReaderPageChoice) -> Unit = {},
+    narrationEnded: Boolean = false,
+    onNarrationChapter: (String) -> Unit = {},
+    throughPages: Boolean = true,
+    onThroughPages: (Boolean) -> Unit = {},
+    compatibilityFallback: Boolean = false,
+    onTryReadiumAgain: () -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -176,13 +183,13 @@ fun ReaderScreen(
     val fontScale = LocalDensity.current.fontScale
     val pageMode = reading.mode == ReadMode.PAGES && reading.pageCount > 0
     val bodyPercent = if (pageMode) app.ebook.ui.theme.ReaderTextSize.DEFAULT else textPercent
-    val artChosen = pageChoice == app.ebook.ui.theme.ReaderPageChoice.ART
-    val artStrength = if (artChosen) {
-        maxOf(chrome.backgroundStrength, ReaderBackgroundMath.DEFAULT_STRENGTH)
-    } else {
-        chrome.backgroundStrength
-    }
-    val showArt = artChosen || ReaderBackgroundMath.showArt(chrome.backgroundStrength, fontScale, pageMode)
+    val showArt = ReaderBackgroundMath.readerArtVisible(
+        strength = chrome.backgroundStrength,
+        fontScale = fontScale,
+        fixedPage = pageMode,
+        artThemeChosen = pageChoice == app.ebook.ui.theme.ReaderPageChoice.ART,
+    )
+    val throughPageArt = ReaderBackgroundMath.showThroughPages(showArt, throughPages)
     var displayOpen by remember { mutableStateOf(false) }
     var idle by remember { mutableStateOf(true) }
     LaunchedEffect(idle, chrome.resumed, chrome.speaking) {
@@ -202,7 +209,7 @@ fun ReaderScreen(
         if (showArt) {
             ReaderArtBackground(
                 slug = chrome.themeSlug,
-                strength = artStrength,
+                strength = chrome.backgroundStrength,
                 playLoop = playLoop,
                 modifier = Modifier.matchParentSize(),
             )
@@ -213,7 +220,7 @@ fun ReaderScreen(
         ) {
             TextPlate(
                 Color(colors.page),
-                if (pageMode) 0f else ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(artStrength)),
+                if (pageMode) 0f else ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(chrome.backgroundStrength)),
                 Modifier.weight(1f),
             ) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -279,6 +286,10 @@ fun ReaderScreen(
                                 spokenText = spokenText,
                                 highlightOffset = highlightOffset,
                                 highlight = Color(colors.readerHighlight),
+                                tintSentence = chrome.highlight.tintCurrentSentence,
+                                highlightLine = chrome.highlight.highlightLine,
+                                throughArt = throughPageArt,
+                                pageDark = chrome.pageTheme == app.ebook.ui.theme.PageTheme.DARK,
                                 speaking = chrome.speaking,
                                 voiceFollow = voiceFollow,
                                 onRejoinVoice = onRejoinVoice,
@@ -325,6 +336,8 @@ fun ReaderScreen(
                             scroll = layout == ReaderLayout.SCROLL,
                             artBehind = showArt,
                             textPercent = bodyPercent,
+                            narrationEnded = narrationEnded,
+                            onNarrationChapter = onNarrationChapter,
                             onReady = onReadiumText,
                             onMoved = onReadiumMoved,
                             onTurned = onReadiumTurned,
@@ -382,6 +395,10 @@ fun ReaderScreen(
                 pageChoice = pageChoice,
                 onPageChoice = onPageChoice,
                 fixedPage = pageMode,
+                throughPages = throughPages,
+                onThroughPages = onThroughPages,
+                compatibilityFallback = compatibilityFallback,
+                onTryReadiumAgain = onTryReadiumAgain,
                 onDismiss = { displayOpen = false },
             )
         }
@@ -865,6 +882,10 @@ private fun PageReader(
     spokenText: String = "",
     highlightOffset: Int = 0,
     highlight: Color = Color.Unspecified,
+    tintSentence: Boolean = false,
+    highlightLine: Boolean = false,
+    throughArt: Boolean = false,
+    pageDark: Boolean = false,
     speaking: Boolean = false,
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
     onRejoinVoice: () -> Unit = {},
@@ -991,21 +1012,41 @@ private fun PageReader(
                         transformOrigin = TransformOrigin(0f, 0f)
                     },
             ) {
-                Image(
-                    bitmap = image.asImageBitmap(),
-                    contentDescription = "Page ${safe + 1}",
-                    contentScale = ContentScale.FillWidth,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (bands != null && highlight != Color.Unspecified) {
+                if (throughArt) {
+                    Canvas(
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(image.width.coerceAtLeast(1).toFloat() / image.height.coerceAtLeast(1)),
+                    ) {
+                        drawImage(
+                            image.asImageBitmap(),
+                            dstSize = androidx.compose.ui.unit.IntSize(
+                                size.width.toInt().coerceAtLeast(1),
+                                size.height.toInt().coerceAtLeast(1),
+                            ),
+                            blendMode = if (pageDark) androidx.compose.ui.graphics.BlendMode.Screen else androidx.compose.ui.graphics.BlendMode.Multiply,
+                        )
+                    }
+                } else {
+                    Image(
+                        bitmap = image.asImageBitmap(),
+                        contentDescription = "Page ${safe + 1}",
+                        contentScale = ContentScale.FillWidth,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (bands != null && highlight != Color.Unspecified && (tintSentence || highlightLine)) {
                     Canvas(Modifier.matchParentSize()) {
-                        val sentence = highlight.copy(alpha = 0.28f)
-                        val line = highlight.copy(alpha = 0.45f)
-                        for (span in bands.sentence) {
-                            drawPageSpan(span, sentence)
+                        if (tintSentence) {
+                            val sentence = highlight.copy(alpha = 0.28f)
+                            for (span in bands.sentence) {
+                                drawPageSpan(span, sentence)
+                            }
                         }
-                        bands.line?.let { drawPageSpan(it, line) }
+                        if (highlightLine) {
+                            bands.line?.let { drawPageSpan(it, highlight.copy(alpha = 0.45f)) }
+                        }
                     }
                 }
             }

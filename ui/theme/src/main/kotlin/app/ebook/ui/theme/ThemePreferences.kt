@@ -42,6 +42,7 @@ data class ThemeSettings(
     val highlightLine: Boolean = false,
     val readerTextPercent: Int = ReaderTextSize.DEFAULT,
     val readerPageChoice: ReaderPageChoice? = null,
+    val showArtThroughPages: Boolean = true,
 ) {
     fun highlight(): HighlightSettings = HighlightSettings(highlightStyle, tintCurrentSentence, highlightLine)
     fun resolvedArtThemeId(): String =
@@ -67,6 +68,7 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
             highlightLine = prefs[KEY_HIGHLIGHT_LINE] == true,
             readerTextPercent = ReaderTextSize.clamp(prefs[KEY_READER_TEXT] ?: ReaderTextSize.DEFAULT),
             readerPageChoice = ReaderPageChoice.fromStored(prefs[KEY_READER_PAGE]),
+            showArtThroughPages = prefs[KEY_ART_THROUGH_PAGES] != false,
         )
     }
 
@@ -95,6 +97,10 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_READER_PAGE] = choice.name }
     }
 
+    suspend fun setShowArtThroughPages(enabled: Boolean) {
+        dataStore.edit { it[KEY_ART_THROUGH_PAGES] = enabled }
+    }
+
     suspend fun setHighlight(settings: HighlightSettings) {
         dataStore.edit {
             it[KEY_HIGHLIGHT_STYLE] = settings.style.name
@@ -114,6 +120,7 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         val KEY_HIGHLIGHT_LINE = booleanPreferencesKey("highlight_line")
         val KEY_READER_TEXT = intPreferencesKey("reader_text_percent")
         val KEY_READER_PAGE = stringPreferencesKey("reader_page_choice")
+        val KEY_ART_THROUGH_PAGES = booleanPreferencesKey("show_art_through_pages")
     }
 }
 

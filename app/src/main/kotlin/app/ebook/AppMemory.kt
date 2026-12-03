@@ -27,6 +27,7 @@ object AppMemory {
 
     fun trim(level: Int) {
         if (!MemoryTrim.dropsCaches(level)) return
+        app.ebook.qa.QaRuntime.event("trim", mapOf("level" to level.toString()))
         PdfBitmapCache.evictAll()
         FlavorPdfPages.closeOpenDocument()
         ThemeArtCache.clear()

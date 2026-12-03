@@ -33,6 +33,8 @@ fun gitOutput(vararg args: String): String {
     return output
 }
 
+fun gitSha(): String = gitOutput("rev-parse", "--short=12", "HEAD").trim().filter { it.isLetterOrDigit() }.ifBlank { "unknown" }
+
 fun gitCommitCount(): Int {
     if (gitOutput("rev-parse", "--is-shallow-repository").trim() == "true") {
         gitOutput("fetch", "--unshallow", "origin")
@@ -70,6 +72,7 @@ android {
         versionCode = appVersionCode()
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 
     flavorDimensions += "distribution"

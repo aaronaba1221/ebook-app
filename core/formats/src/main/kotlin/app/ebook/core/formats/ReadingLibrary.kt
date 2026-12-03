@@ -106,6 +106,11 @@ class ReadingLibrary(private val root: File) {
         return File(dir, ".readium-failed").isFile
     }
 
+    fun clearReadiumFailed(book: Book) {
+        val dir = book.readingCopyPath ?: return
+        File(dir, ".readium-failed").delete()
+    }
+
     fun remove(book: Book) {
         deleteReadingCopy(book.readingCopyPath)
         save(books().filterNot { it.id == book.id })

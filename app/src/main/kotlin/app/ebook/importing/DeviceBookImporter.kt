@@ -81,6 +81,8 @@ class DeviceBookImporter(private val context: Context) {
 
     fun readiumFailed(book: Book): Boolean = library.readiumFailed(book)
 
+    fun clearReadiumFailed(book: Book) = library.clearReadiumFailed(book)
+
     fun dropUnfinished() = library.removeUnfinished()
 
     fun load(book: Book): LoadedReading? {
@@ -405,6 +407,7 @@ class DeviceBookImporter(private val context: Context) {
         recognize: suspend (File, Int) -> String,
     ): String? {
         val name = displayName(uri)
+        val importStartedNs = System.nanoTime()
         val temp = File(context.cacheDir, "import-${UUID.randomUUID()}.bin")
         var placeholder: Book? = null
         try {
@@ -555,12 +558,18 @@ class DeviceBookImporter(private val context: Context) {
             throw cancelled
         } catch (error: Throwable) {
             logImport("import failed name=$name", error)
+            app.ebook.qa.QaRuntime.error("import", error.javaClass.simpleName)
             placeholder?.let {
                 library.remove(it)
                 onStatus("Importing…")
             }
             return failureText(error)
         } finally {
+            app.ebook.qa.QaRuntime.imported(
+                fileName = name ?: "book",
+                bytes = if (temp.isFile) temp.length() else 0L,
+                durationMs = (System.nanoTime() - importStartedNs) / 1_000_000L,
+            )
             temp.delete()
         }
     }

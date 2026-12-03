@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +56,8 @@ fun ReadiumEpub(
     onRejoinVoice: () -> Unit = {},
     artBehind: Boolean = false,
     textPercent: Int = 100,
+    narrationEnded: Boolean = false,
+    onNarrationChapter: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -72,6 +75,9 @@ fun ReadiumEpub(
     var fragment by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
     var userMoved by remember { mutableStateOf(false) }
     var following by remember { mutableStateOf(false) }
+    var narration by remember(file.absolutePath) { mutableStateOf<SpineNarration?>(null) }
+    var narrationStep by remember(file.absolutePath) { mutableIntStateOf(0) }
+    var consumedStep by remember(file.absolutePath) { mutableIntStateOf(0) }
 
     LaunchedEffect(file.absolutePath) {
         when (val opened = ReadiumBooks.open(appContext, file)) {
@@ -80,10 +86,16 @@ fun ReadiumEpub(
                 onFailure(opened.message, opened.restricted)
             }
             is ReadiumBooks.Opened.Ready -> {
-                val loaded = ReadiumNarration.spans(opened.publication)
-                spans = loaded
-                val text = ReadiumNarration.text(loaded)
-                onReady(text)
+                val pull = ReadiumNarration.source(opened.publication)
+                val stream = SpineNarration(
+                    pull,
+                    lookAhead = SpineNarration.LOOK_AHEAD,
+                    reopen = { ReadiumNarration.source(opened.publication) },
+                )
+                val first = stream.start()
+                narration = stream
+                spans = first?.spans.orEmpty()
+                onReady(first?.text.orEmpty())
                 publication = opened.publication
                 status = ""
             }
@@ -159,11 +171,15 @@ fun ReadiumEpub(
         if (artBehind) fragment?.view?.let { clearReaderBackground(it) }
     }
 
-    LaunchedEffect(fragment) {
+    LaunchedEffect(fragment, narration) {
         val nav = fragment ?: return@LaunchedEffect
+        val stream = narration ?: return@LaunchedEffect
         var seen = false
         nav.currentLocator.collect { raw ->
             val ours = raw.toOurs() ?: return@collect
+            val chapter = stream.focus(ours.href)
+            if (chapter != null) spans = chapter.spans
+            val spoken = chapter?.text ?: ReadiumNarration.text(spans)
             if (!seen) {
                 seen = true
                 onMoved(ours)
@@ -172,11 +188,27 @@ fun ReadiumEpub(
                 onMoved(ours)
             } else if (userMoved) {
                 userMoved = false
-                onTurned(ours, ReadiumNarration.text(spans))
+                onTurned(ours, spoken)
             } else {
-                onTurned(ours, ReadiumNarration.text(spans))
+                onTurned(ours, spoken)
             }
         }
+    }
+
+    LaunchedEffect(narrationEnded) {
+        if (narrationEnded) narrationStep++
+    }
+    LaunchedEffect(narrationStep, voiceFollow, narration) {
+        if (narrationStep == 0 || narrationStep == consumedStep) return@LaunchedEffect
+        if (voiceFollow != ReaderSession.VoiceFollow.FOLLOWING) {
+            consumedStep = narrationStep
+            return@LaunchedEffect
+        }
+        val next = narration?.advance()
+        consumedStep = narrationStep
+        if (next == null || next.text.isBlank()) return@LaunchedEffect
+        spans = next.spans
+        onNarrationChapter(next.text)
     }
 
     LaunchedEffect(fragment, spans, highlightOffset, voiceFollow) {
