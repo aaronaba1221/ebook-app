@@ -112,6 +112,7 @@ data class ReaderChrome(
     val themeSlug: String = ArtThemes.DEFAULT_SLUG,
     val speaking: Boolean = false,
     val resumed: Boolean = true,
+    val textPercent: Int = 100,
 )
 
 /**
@@ -155,6 +156,10 @@ fun ReaderScreen(
     highlightOffset: Int = 0,
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
     onRejoinVoice: () -> Unit = {},
+    textPercent: Int = 100,
+    onTextPercent: (Int) -> Unit = {},
+    pageChoice: app.ebook.ui.theme.ReaderPageChoice = app.ebook.ui.theme.ReaderPageChoice.LIGHT,
+    onPageChoice: (app.ebook.ui.theme.ReaderPageChoice) -> Unit = {},
 ) {
     if (reading == null) {
         Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -170,7 +175,15 @@ fun ReaderScreen(
     val colors = ReaderPalettes.of(chrome.pageTheme)
     val fontScale = LocalDensity.current.fontScale
     val pageMode = reading.mode == ReadMode.PAGES && reading.pageCount > 0
-    val showArt = ReaderBackgroundMath.showArt(chrome.backgroundStrength, fontScale, pageMode)
+    val bodyPercent = if (pageMode) app.ebook.ui.theme.ReaderTextSize.DEFAULT else textPercent
+    val artChosen = pageChoice == app.ebook.ui.theme.ReaderPageChoice.ART
+    val artStrength = if (artChosen) {
+        maxOf(chrome.backgroundStrength, ReaderBackgroundMath.DEFAULT_STRENGTH)
+    } else {
+        chrome.backgroundStrength
+    }
+    val showArt = artChosen || ReaderBackgroundMath.showArt(chrome.backgroundStrength, fontScale, pageMode)
+    var displayOpen by remember { mutableStateOf(false) }
     var idle by remember { mutableStateOf(true) }
     LaunchedEffect(idle, chrome.resumed, chrome.speaking) {
         if (!idle) {
@@ -189,7 +202,7 @@ fun ReaderScreen(
         if (showArt) {
             ReaderArtBackground(
                 slug = chrome.themeSlug,
-                strength = chrome.backgroundStrength,
+                strength = artStrength,
                 playLoop = playLoop,
                 modifier = Modifier.matchParentSize(),
             )
@@ -200,7 +213,7 @@ fun ReaderScreen(
         ) {
             TextPlate(
                 Color(colors.page),
-                if (pageMode) 0f else ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(chrome.backgroundStrength)),
+                if (pageMode) 0f else ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(artStrength)),
                 Modifier.weight(1f),
             ) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -218,6 +231,7 @@ fun ReaderScreen(
                             if (onDelete != null && book != null) {
                                 TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
                             }
+                            TextButton(onClick = { displayOpen = true }) { Text("Aa") }
                         }
                     }
                     if (confirmDelete && book != null) {
@@ -295,6 +309,7 @@ fun ReaderScreen(
                                     } else {
                                         null
                                     },
+                                    onDisplay = { displayOpen = true },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -309,6 +324,7 @@ fun ReaderScreen(
                             theme = chrome.pageTheme,
                             scroll = layout == ReaderLayout.SCROLL,
                             artBehind = showArt,
+                            textPercent = bodyPercent,
                             onReady = onReadiumText,
                             onMoved = onReadiumMoved,
                             onTurned = onReadiumTurned,
@@ -332,6 +348,7 @@ fun ReaderScreen(
                             marks = marks,
                             onWord = onWord,
                             onActivity = { idle = false },
+                            textPercent = bodyPercent,
                             scrollY = scrollY,
                             onScroll = onScroll,
                             onSpeakPlace = onSpeakPlace,
@@ -357,6 +374,16 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
+        if (displayOpen) {
+            ReaderDisplaySheet(
+                textPercent = textPercent,
+                onTextPercent = onTextPercent,
+                pageChoice = pageChoice,
+                onPageChoice = onPageChoice,
+                fixedPage = pageMode,
+                onDismiss = { displayOpen = false },
+            )
         }
     }
 }
@@ -432,6 +459,7 @@ private fun ChapterReader(
     chromeVisible: Boolean = true,
     onLayout: (ReaderLayout) -> Unit = {},
     onToggleChrome: () -> Unit = {},
+    textPercent: Int = 100,
 ) {
     val chapter = reading.chapters[index.coerceIn(0, reading.chapters.lastIndex)]
     val tooLarge = chapter.html.length > 240_000
@@ -472,8 +500,14 @@ private fun ChapterReader(
         onChapterReady(index, chapter.title, text)
     }
     val density = LocalDensity.current.density
-    val css = remember(chrome.highlight, chrome.motionScale, density, textColor) {
-        ReadAloudMarks.css(chrome.highlight, ReaderPalettes.of(chrome.pageTheme), density, MotionPolicy.highlightMoveMs(chrome.motionScale))
+    val css = remember(chrome.highlight, chrome.motionScale, density, textColor, textPercent) {
+        ReadAloudMarks.css(
+            chrome.highlight,
+            ReaderPalettes.of(chrome.pageTheme),
+            density,
+            MotionPolicy.highlightMoveMs(chrome.motionScale),
+            textPercent,
+        )
     }
     val pageHtml = remember(ready?.linkedHtml, css) {
         val linked = ready?.linkedHtml ?: return@remember null
@@ -724,6 +758,7 @@ private fun PageChrome(
     text: Color,
     onBack: () -> Unit,
     onDelete: (() -> Unit)?,
+    onDisplay: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scrim = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
@@ -752,6 +787,7 @@ private fun PageChrome(
                 modifier = Modifier.defaultMinSize(48.dp, 48.dp),
             ) { Text("›") }
             Text(pageLabel, color = text, style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = onDisplay, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Aa") }
             TextButton(
                 onClick = playback.onOpenPlayer,
                 modifier = Modifier.defaultMinSize(48.dp, 48.dp),

@@ -57,6 +57,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onPrivacy: () -> Unit = {},
     onReportVoice: () -> Unit = {},
+    onCrashLog: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
@@ -65,6 +66,7 @@ fun SettingsScreen(
         TextButton(onClick = onReadAloud) { Text("Read aloud") }
         TextButton(onClick = onNotices) { Text("Open-source licences & credits") }
         Text("About", style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = onCrashLog) { Text("Crash log") }
         TextButton(onClick = onPrivacy) { Text("Privacy policy") }
         TextButton(onClick = onReportVoice) { Text("Report voice problem") }
     }

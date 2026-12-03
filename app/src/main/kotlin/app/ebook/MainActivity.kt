@@ -69,7 +69,7 @@ import app.ebook.feature.reader.turnedLocator
 import app.ebook.tts.BundledVoiceState
 import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.bundledVoicePreferences
-import app.ebook.ui.theme.PageTheme
+import app.ebook.ui.theme.ReaderPageChoice
 import app.ebook.importing.DeviceBookImporter
 import app.ebook.importing.ImportDocumentsContract
 import app.ebook.importing.ImportScheduler
@@ -143,6 +143,10 @@ class MainActivity : FragmentActivity() {
             var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
             val shelf = books.orEmpty()
             val openBook = shelf.firstOrNull { it.id == openBookId }
+            DisposableEffect(openBook?.id, openBook?.format) {
+                CrashLog.bookFormat = openBook?.format?.name.orEmpty()
+                onDispose { CrashLog.bookFormat = "" }
+            }
             var reading by remember(openBookId) { mutableStateOf<LoadedReading?>(null) }
             var missingCopy by remember { mutableStateOf<String?>(null) }
             var pageRevision by remember { mutableIntStateOf(ReadingLibrary.contentGeneration()) }
@@ -257,8 +261,20 @@ class MainActivity : FragmentActivity() {
             val savedSpeed by disclosure.playbackSpeed.collectAsState(initial = PlaybackRate.TRACK)
             val continueWhileTurning by disclosure.continueWhileTurning.collectAsState(initial = false)
             val usePreviousReader by disclosure.usePreviousReader.collectAsState(initial = false)
+            var playbackNotice by remember { mutableStateOf<String?>(null) }
+            var readiumIncompatible by remember(openBookId) { mutableStateOf(false) }
             LaunchedEffect(continueWhileTurning) { session.setContinueWhenTurning(continueWhileTurning) }
-            LaunchedEffect(usePreviousReader) { session.setLegacyReader(usePreviousReader) }
+            LaunchedEffect(usePreviousReader, readiumIncompatible) {
+                session.setLegacyReader(usePreviousReader || readiumIncompatible)
+            }
+            LaunchedEffect(openBook?.id, openBook?.readingCopyPath) {
+                val book = openBook ?: return@LaunchedEffect
+                val failed = withContext(Dispatchers.IO) { importer.readiumFailed(book) }
+                readiumIncompatible = failed
+                playbackNotice = if (failed) COMPATIBILITY_READER else {
+                    if (playbackNotice == COMPATIBILITY_READER) null else playbackNotice
+                }
+            }
             fun parked(chapter: Int, scrollY: Int, fraction: Float, charOffset: Int): Locator {
                 val format = openBook?.format ?: BookFormat.EPUB
                 return turnedLocator(format, chapter, scrollY, fraction, charOffset, session.state.value.locator.zoom())
@@ -266,7 +282,6 @@ class MainActivity : FragmentActivity() {
             val dismissed by produceState<Boolean?>(null, disclosure) {
                 disclosure.explainerDismissed.collect { value = it }
             }
-            var playbackNotice by remember { mutableStateOf<String?>(null) }
             var pendingRead by remember { mutableStateOf<PendingRead?>(null) }
             val accepted = AcceptedFileTypes.catalog(
                 djvuLoaded = KindleCodecs.djvuPages != null,
@@ -631,13 +646,17 @@ class MainActivity : FragmentActivity() {
                                 reading = reading,
                                 chrome = ReaderChrome(
                                     highlight = highlight,
-                                    pageTheme = if (dark) PageTheme.DARK else PageTheme.LIGHT,
+                                    pageTheme = (
+                                        settings.readerPageChoice
+                                            ?: if (dark) ReaderPageChoice.DARK else ReaderPageChoice.LIGHT
+                                        ).pageTheme(dark),
                                     backgroundStrength = settings.readerBackgroundStrength,
                                     animatedArt = settings.animatedLibraryHeader,
                                     motionScale = motionScale,
                                     themeSlug = fadeThemeId,
                                     speaking = speaking,
                                     resumed = resumed,
+                                    textPercent = settings.readerTextPercent,
                                 ),
                                 onDelete = openBook?.let { book -> { deleteBook(book) } },
                                 onLoadPage = { page, width ->
@@ -709,12 +728,25 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 onReadiumFailed = { message, restricted ->
-                                    playbackNotice = message
-                                    if (!restricted) session.setLegacyReader(true)
+                                    if (restricted) {
+                                        playbackNotice = message
+                                    } else {
+                                        playbackNotice = COMPATIBILITY_READER
+                                        readiumIncompatible = true
+                                        session.setLegacyReader(true)
+                                        openBook?.let { book ->
+                                            scope.launch(Dispatchers.IO) { importer.markReadiumFailed(book) }
+                                        }
+                                    }
                                 },
                                 voiceFollow = place.voiceFollow,
                                 onRejoinVoice = { session.rejoinVoice() },
                                 highlightOffset = pageHighlight,
+                                textPercent = settings.readerTextPercent,
+                                onTextPercent = { percent -> scope.launch { themePrefs.setReaderTextPercent(percent) } },
+                                pageChoice = settings.readerPageChoice
+                                    ?: if (dark) ReaderPageChoice.DARK else ReaderPageChoice.LIGHT,
+                                onPageChoice = { choice -> scope.launch { themePrefs.setReaderPageChoice(choice) } },
                                 marks = marks,
                                 notice = playbackNotice ?: missingCopy,
                                 playback = app.ebook.feature.reader.ReaderPlaybackBarState(
@@ -776,6 +808,7 @@ class MainActivity : FragmentActivity() {
                                 onReportVoice = {
                                     sendVoiceReport(this@MainActivity, bookTitle = openBook?.title, sentence = null)
                                 },
+                                onCrashLog = { go(Routes.CRASH_LOG) },
                             )
                             Routes.DISPLAY -> DisplayScreen(
                                 highlight,
@@ -802,6 +835,7 @@ class MainActivity : FragmentActivity() {
                             )
                             Routes.SETTINGS_READ_ALOUD -> ReadAloudSettingsScreen(onBack = ::back)
                             Routes.NOTICES -> NoticesScreen(onBack = ::back)
+                            Routes.CRASH_LOG -> app.ebook.settings.CrashLogScreen(onBack = ::back)
                         }
                         // Same sheet and DataStore flag as the player. First install opens
                         // on the library, before another app can be the first thing to speak
@@ -821,6 +855,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 }
+
+private const val COMPATIBILITY_READER = "Opened in the compatibility reader."
 
 private data class PendingRead(
     val text: String,
@@ -853,4 +889,5 @@ object Routes {
     const val THEME = "settings/display/theme"
     const val NOTICES = "settings/notices"
     const val SETTINGS_READ_ALOUD = "settings/read-aloud"
+    const val CRASH_LOG = "settings/crash-log"
 }

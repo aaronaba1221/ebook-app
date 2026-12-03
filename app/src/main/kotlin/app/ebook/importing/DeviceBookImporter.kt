@@ -77,6 +77,10 @@ class DeviceBookImporter(private val context: Context) {
     /** Stores the migrated locator on the shelf row as well as in the position DataStore. */
     fun rememberPlace(bookId: String, locatorJson: String) = library.rememberPlace(bookId, locatorJson)
 
+    fun markReadiumFailed(book: Book) = library.markReadiumFailed(book)
+
+    fun readiumFailed(book: Book): Boolean = library.readiumFailed(book)
+
     fun dropUnfinished() = library.removeUnfinished()
 
     fun load(book: Book): LoadedReading? {

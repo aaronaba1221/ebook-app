@@ -54,6 +54,7 @@ fun ReadiumEpub(
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
     onRejoinVoice: () -> Unit = {},
     artBehind: Boolean = false,
+    textPercent: Int = 100,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -139,7 +140,7 @@ fun ReadiumEpub(
         val factory = EpubNavigatorFactory(current)
         fm.fragmentFactory = factory.createFragmentFactory(
             initialLocator = initial.toReadium(),
-            initialPreferences = ReadiumThemes.preferences(theme, scroll, artBehind),
+            initialPreferences = ReadiumThemes.preferences(theme, scroll, artBehind, textPercent),
         )
         runCatching {
             fm.commitNow {
@@ -153,8 +154,8 @@ fun ReadiumEpub(
         fragment = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
     }
 
-    LaunchedEffect(fragment, theme, scroll, artBehind) {
-        fragment?.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind))
+    LaunchedEffect(fragment, theme, scroll, artBehind, textPercent) {
+        fragment?.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
         if (artBehind) fragment?.view?.let { clearReaderBackground(it) }
     }
 

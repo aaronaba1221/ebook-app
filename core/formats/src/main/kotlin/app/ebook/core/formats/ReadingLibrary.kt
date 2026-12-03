@@ -94,6 +94,18 @@ class ReadingLibrary(private val root: File) {
         })
     }
 
+    /** A non-DRM Readium failure. The next open uses the previous reader and does not try again. */
+    fun markReadiumFailed(book: Book) {
+        val dir = book.readingCopyPath?.let(::File) ?: return
+        dir.mkdirs()
+        File(dir, ".readium-failed").writeText("1")
+    }
+
+    fun readiumFailed(book: Book): Boolean {
+        val dir = book.readingCopyPath ?: return false
+        return File(dir, ".readium-failed").isFile
+    }
+
     fun remove(book: Book) {
         deleteReadingCopy(book.readingCopyPath)
         save(books().filterNot { it.id == book.id })

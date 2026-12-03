@@ -12,7 +12,12 @@ import app.ebook.ui.theme.ReaderPalettes
 
 /** Our page theme, injected as Readium preferences. Pagination is the default; scroll is the switch. */
 object ReadiumThemes {
-    fun preferences(theme: PageTheme, scroll: Boolean, artBehind: Boolean = false): EpubPreferences {
+    fun preferences(
+        theme: PageTheme,
+        scroll: Boolean,
+        artBehind: Boolean = false,
+        textPercent: Int = 100,
+    ): EpubPreferences {
         val colors = ReaderPalettes.of(theme)
         val readiumTheme = when (theme) {
             PageTheme.LIGHT -> Theme.LIGHT
@@ -26,6 +31,7 @@ object ReadiumThemes {
             scroll = scroll,
             columnCount = ColumnCount.ONE,
             spread = Spread.NEVER,
+            fontSize = app.ebook.ui.theme.ReaderTextSize.readiumFactor(textPercent),
             publisherStyles = false,
         )
     }

@@ -34,7 +34,11 @@ class ReaderSession(
         val pendingSeek: Boolean = false,
     )
 
-    /** FOLLOWING turns the page with the voice. A manual turn sets DETACHED until Play or Back to voice. */
+    /**
+     * FOLLOWING turns the page with the voice.
+     * A manual turn while "Continue reading aloud when turning pages" is on seeks to the new page and stays FOLLOWING.
+     * With it off, the turn pauses, parks on the new page, and sets DETACHED until Play or Back to voice.
+     */
     enum class VoiceFollow { FOLLOWING, DETACHED }
 
     enum class Play { IDLE, PLAYING, PAUSED }
@@ -145,22 +149,24 @@ class ReaderSession(
                 )
             }
             TurnWhileSpeaking.SEEK -> {
+                val start = next.withResume(0, 0, text.ifBlank { null })
                 if (text.isBlank()) {
                     states.value = current.copy(
-                        locator = parked,
+                        locator = start,
                         touched = true,
                         ready = true,
                         pendingSeek = true,
-                        voiceFollow = VoiceFollow.DETACHED,
+                        voiceFollow = VoiceFollow.FOLLOWING,
                     )
                 } else {
-                    speech.seekTo(app.ebook.core.model.SeekTo(parked.sentenceIndex(), parked.charOffset()))
+                    speech.seekTo(app.ebook.core.model.SeekTo(0, 0))
                     states.value = current.copy(
-                        locator = parked,
+                        locator = start,
+                        play = Play.PLAYING,
                         touched = true,
                         ready = true,
                         pendingSeek = false,
-                        voiceFollow = VoiceFollow.DETACHED,
+                        voiceFollow = VoiceFollow.FOLLOWING,
                     )
                 }
             }
