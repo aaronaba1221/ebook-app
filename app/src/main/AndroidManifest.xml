@@ -27,5 +27,14 @@
         <activity
             android:name=".TtsEngineSettingsActivity"
             android:exported="true" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.qa"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/qa_file_paths" />
+        </provider>
     </application>
 </manifest>

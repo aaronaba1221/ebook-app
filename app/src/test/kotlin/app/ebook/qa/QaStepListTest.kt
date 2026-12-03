@@ -4,8 +4,11 @@ package app.ebook.qa
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class QaStepListTest {
+    @TempDir lateinit var tmp: File
     @Test
     fun oneStepPerLineAndTheReservedIds() {
         val steps = QaStepList.parse(
@@ -35,5 +38,13 @@ class QaStepListTest {
         assertEquals(2, QaStepList.nextUnmarked(steps, marked, 2))
         marked += "A03"
         assertEquals(2, QaStepList.nextUnmarked(steps, marked, 3))
+    }
+
+    @Test fun theStepListAndCursorSurviveANewStore() {
+        val first = QaStepStore(tmp)
+        first.save("A01 Open the library\nA02 Turn the page\n", 1)
+        val next = QaStepStore(tmp).load()
+        assertEquals("A01 Open the library\nA02 Turn the page\n", next?.text)
+        assertEquals(1, next?.cursor)
     }
 }

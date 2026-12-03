@@ -28,7 +28,8 @@ class EbookApplication : Application() {
             CrashLog.note(log, "version=${CrashLog.appVersion} format=${CrashLog.bookFormat} exit=LOW_MEMORY at=$at")
         }
         if (fresh.isNotEmpty()) mark.writeText(fresh.max().toString())
-        app.ebook.qa.QaRuntime.recover(fresh)
+        val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) latestExitReason() else "UNKNOWN"
+        app.ebook.qa.QaRuntime.recover(reason)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -49,4 +50,32 @@ class EbookApplication : Application() {
             .filter { it.reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY }
             .map { it.timestamp }
     }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun latestExitReason(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "UNKNOWN"
+        val manager = getSystemService(ActivityManager::class.java) ?: return "UNKNOWN"
+        val reason = manager.getHistoricalProcessExitReasons(packageName, 0, 1)
+            .firstOrNull()?.reason ?: return "UNKNOWN"
+        return exitReasonName(reason)
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.R)
+private fun exitReasonName(reason: Int): String = when (reason) {
+    android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+    android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+    android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+    android.app.ApplicationExitInfo.REASON_CRASH -> "CRASH"
+    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+    android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
+    android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+    android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+    android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+    android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+    android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+    android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+    android.app.ApplicationExitInfo.REASON_OTHER -> "OTHER"
+    14 -> "FREEZER"
+    else -> "UNKNOWN"
 }

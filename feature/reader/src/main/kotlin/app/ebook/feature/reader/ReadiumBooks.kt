@@ -75,53 +75,61 @@ object ReadiumNarration {
     }
 
     private class ReadiumChapterSource(private val source: Content.Iterator) {
+        private val buffer = NarrationBuffer()
+        private val locators = ArrayList<Locator>()
         private var heldText: String? = null
         private var heldLocator: Locator? = null
 
         suspend fun nextChapter(): NarrationChapter? {
-            val pieces = ArrayList<String>()
-            val locators = ArrayList<Locator>()
-            var href: String? = null
-            fun take(text: String, locator: Locator): Boolean {
-                val id = locator.href.toString()
-                if (href != null && id != href) {
-                    heldText = text
-                    heldLocator = locator
-                    return true
-                }
-                href = id
-                pieces += text
-                locators += locator
-                return false
-            }
             val pendingText = heldText
             val pendingLocator = heldLocator
             heldText = null
             heldLocator = null
-            if (pendingText != null && pendingLocator != null && take(pendingText, pendingLocator)) {
-                return chapter(href ?: return null, pieces, locators)
+            if (pendingText != null && pendingLocator != null) {
+                feed(pendingText, pendingLocator)?.let { return it }
             }
             while (source.hasNext()) {
                 val element = source.next()
                 if (element !is Content.TextElement) continue
                 for (segment in element.segments) {
                     if (segment.text.isEmpty()) continue
-                    val closed = href
-                    if (take(segment.text, segment.locator) && closed != null) {
-                        return chapter(closed, pieces, locators)
-                    }
+                    feed(segment.text, segment.locator)?.let { return it }
                 }
             }
-            val id = href
-            if (id == null || pieces.isEmpty()) return null
-            return chapter(id, pieces, locators)
+            return seal()
+        }
+
+        private fun feed(text: String, locator: Locator): NarrationChapter? {
+            val id = locator.href.toString()
+            var rest = text
+            while (rest.isNotEmpty()) {
+                val room = buffer.roomFor(id)
+                if (room == 0) {
+                    heldText = rest
+                    heldLocator = locator
+                    return seal()
+                }
+                val count = minOf(rest.length, room)
+                buffer.append(id, rest.substring(0, count))
+                locators += locator
+                rest = rest.substring(count)
+            }
+            return null
+        }
+
+        private fun seal(): NarrationChapter? {
+            val closed = buffer.finish() ?: return null
+            val used = locators.toList()
+            locators.clear()
+            return chapter(closed.first, closed.second, used)
         }
     }
 
     private fun chapter(href: String, pieces: List<String>, locators: List<Locator>): NarrationChapter {
         val assembled = DisplayText.assemble(pieces)
         val spans = assembled.ranges.mapIndexed { index, range ->
-            ReadiumSpan(pieces[index], range, locators[index])
+            val locator = locators.getOrNull(index) ?: locators.lastOrNull() ?: return NarrationChapter(href, assembled.text)
+            ReadiumSpan(pieces[index], range, locator)
         }
         return NarrationChapter(href, assembled.text, spans)
     }

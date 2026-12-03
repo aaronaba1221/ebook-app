@@ -142,44 +142,48 @@ internal object ChapterSplit {
     }
 
     /** Reads HTML in chunks and splits on headings or block tags without one giant byte array. */
-    fun readHtml(file: File, fallbackTitle: String): List<HtmlSlice> {
+    fun readHtml(file: File, fallbackTitle: String): List<HtmlSlice> =
+        reader(file).use { readHtml(it, fallbackTitle) }
+
+    fun readHtml(reader: java.io.Reader, fallbackTitle: String): List<HtmlSlice> {
         val out = mutableListOf<HtmlSlice>()
+        streamHtml(reader, fallbackTitle) { out += it }
+        return out.ifEmpty { listOf(HtmlSlice(fallbackTitle, "")) }
+    }
+
+    /** Same split as [readHtml]. Each slice is handed off and can be dropped, so the whole document is not kept. */
+    fun streamHtml(reader: java.io.Reader, fallbackTitle: String, emit: (HtmlSlice) -> Unit) {
         val buffer = StringBuilder()
         var title = fallbackTitle
         var part = 1
-        fun label() = if (out.isEmpty()) title else "$title ($part)"
-        fun flush() {
-            val piece = buffer.toString().trim()
-            if (htmlToText(piece).isNotBlank()) {
-                out += HtmlSlice(label(), piece)
-                part++
-            }
-            buffer.setLength(0)
+        var emitted = false
+        fun label() = if (!emitted) title else "$title ($part)"
+        fun hand(piece: String) {
+            val trimmed = piece.trim()
+            if (htmlToText(trimmed).isBlank()) return
+            emit(HtmlSlice(label(), trimmed))
+            emitted = true
+            part++
         }
         val chunk = CharArray(8 * 1024)
-        reader(file).use { reader ->
-            while (true) {
-                val read = reader.read(chunk)
-                if (read < 0) break
-                buffer.append(chunk, 0, read)
-                while (buffer.length > MAX_CHARS) {
-                    val window = buffer.substring(0, MAX_CHARS.coerceAtMost(buffer.length))
-                    val end = blockEnd.findAll(window).lastOrNull()?.range?.last?.plus(1)
-                    val cut = if (end != null && end > 0) end else MAX_CHARS.coerceAtMost(buffer.length)
-                    if (cut <= 0) break
-                    val piece = buffer.substring(0, cut)
-                    buffer.delete(0, cut)
-                    if (htmlToText(piece).isNotBlank()) {
-                        out += HtmlSlice(label(), piece.trim())
-                        part++
-                    }
-                }
+        while (true) {
+            val read = reader.read(chunk)
+            if (read < 0) break
+            buffer.append(chunk, 0, read)
+            while (buffer.length > MAX_CHARS) {
+                val window = buffer.substring(0, MAX_CHARS.coerceAtMost(buffer.length))
+                val end = blockEnd.findAll(window).lastOrNull()?.range?.last?.plus(1)
+                val cut = if (end != null && end > 0) end else MAX_CHARS.coerceAtMost(buffer.length)
+                if (cut <= 0) break
+                val piece = buffer.substring(0, cut)
+                buffer.delete(0, cut)
+                hand(piece)
             }
         }
         val heading = Regex("(?is)<title>(.*?)</title>").find(buffer.toString())?.let { htmlToText(it.groupValues[1]) }?.trim()
-        if (!heading.isNullOrBlank() && title == fallbackTitle && out.isEmpty()) title = heading
-        flush()
-        return out.ifEmpty { listOf(HtmlSlice(title, "")) }
+        if (!heading.isNullOrBlank() && title == fallbackTitle && !emitted) title = heading
+        hand(buffer.toString())
+        buffer.setLength(0)
     }
 
     private fun reader(file: File): java.io.BufferedReader {

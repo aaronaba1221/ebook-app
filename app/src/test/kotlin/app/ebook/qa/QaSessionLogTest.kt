@@ -51,19 +51,47 @@ class QaSessionLogTest {
         assertFalse(log.isRunning())
     }
 
-    @Test fun aKilledSessionIsFinalizedOnceOnTheNextLaunch() {
+    @Test fun aRestartResumesAndACrashCanStillBeEnded() {
         val first = QaSessionLog(tmp)
         first.start(env())
         first.event("page-turn", mapOf("kind" to "SWIPE"))
         assertTrue(first.isRunning())
         val next = QaSessionLog(tmp)
-        val recovered = next.recoverIfAbandoned(9_000)
-        assertTrue(recovered != null)
-        val summary = recovered!!.summary.readText()
-        assertTrue(summary.contains("ended abnormally"))
-        assertTrue(summary.contains("0.2.0"))
+        next.resume("LOW_MEMORY", atMs = 9_000)
+        assertTrue(next.isRunning())
+        val events = File(tmp, "qa-events.jsonl").readText()
+        assertTrue(events.contains("process restarted"))
+        assertTrue(events.contains("LOW_MEMORY"))
+        assertFalse(next.summaryText().contains("ended abnormally"))
+        next.noteCrash()
+        assertTrue(next.crashPending())
+        val ended = checkNotNull(next.endAbnormally(10_000))
+        assertTrue(ended.summary.readText().contains("ended abnormally"))
+        assertTrue(ended.summary.readText().contains("0.2.0"))
         assertFalse(next.isRunning())
-        assertEquals(null, QaSessionLog(tmp).recoverIfAbandoned(10_000))
+        assertFalse(next.crashPending())
+    }
+
+    @Test fun theLatestMarkForAStepIsTheOneThatCounts() {
+        val log = QaSessionLog(tmp)
+        log.start(env())
+        log.mark("A01", QaMark.PASS, "first")
+        log.mark("A01", QaMark.FAIL, "second")
+        log.mark("A02", QaMark.PASS, "")
+        val files = checkNotNull(log.end())
+        val summary = files.summary.readText()
+        assertTrue(summary.contains("PASS 1"))
+        assertTrue(summary.contains("FAIL 1"))
+        assertTrue(summary.contains("SKIP 0"))
+        val lines = files.events.readText().lines().filter { it.contains("\"kind\":\"mark\"") }
+        assertEquals(3, lines.size)
+        assertTrue(filesToShareContains(files))
+    }
+
+    private fun filesToShareContains(files: QaSessionFiles): Boolean {
+        val log = QaSessionLog(tmp)
+        val shared = log.filesToShare()
+        return shared.any { it.name == "qa-events.jsonl" } && shared.any { it.name == files.summary.name }
     }
 
     @Test fun eventsRotateAndOnlyTheFileNameIsKept() {

@@ -212,6 +212,22 @@ object EbookImporter {
     }.getOrDefault(Kind.UNKNOWN)
 
     private fun readEpub(file: File, name: String): ImportResult = runCatching {
+        val rewritten = EpubPackage.rewriteOversized(file)
+        if (rewritten != null) {
+            val title = rewritten.title.ifBlank { name.substringBeforeLast('.') }
+            return ImportResult.Ok(
+                ImportedDocument(
+                    format = BookFormat.EPUB,
+                    title = title,
+                    authors = rewritten.authors,
+                    fixedLayout = rewritten.fixedLayout,
+                    mode = if (rewritten.fixedLayout && rewritten.firstText.isBlank()) ReadMode.PAGES else ReadMode.REFLOW,
+                    speakableText = rewritten.firstText,
+                    epubBytes = null,
+                    epubSource = rewritten.epub,
+                ),
+            )
+        }
         val parsed = EpubPackage.read(file)
         when (parsed.protectedScheme) {
             null -> {

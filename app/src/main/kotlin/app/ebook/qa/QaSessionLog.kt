@@ -3,6 +3,7 @@
 package app.ebook.qa
 
 import java.io.File
+import java.util.LinkedHashMap
 
 enum class QaMark { PASS, FAIL, SKIP }
 
@@ -39,12 +40,18 @@ class QaSessionLog(
     private var peakJava = 0L
     private var peakNative = 0L
     private val slowOpens = ArrayList<OpenSample>()
+    private val marks = LinkedHashMap<String, QaMark>()
     private var environment: QaEnvironment? = null
+    private val crashed = File(dir, "qa-crashed")
 
     fun isRunning(): Boolean = active.isFile
 
     fun start(env: QaEnvironment) {
-        if (active.isFile) recoverIfAbandoned(env.startedAtMs)
+        if (active.isFile) {
+            loadActive()
+            rebuildMarks()
+            return
+        }
         dir.mkdirs()
         pass = 0
         fail = 0
@@ -53,6 +60,8 @@ class QaSessionLog(
         peakJava = 0L
         peakNative = 0L
         slowOpens.clear()
+        marks.clear()
+        crashed.delete()
         environment = env
         events.writeText("")
         rotated.delete()
@@ -80,18 +89,23 @@ class QaSessionLog(
 
     fun mark(stepId: String, result: QaMark, note: String, atMs: Long = clock()) {
         if (!active.isFile) return
-        when (result) {
-            QaMark.PASS -> pass++
-            QaMark.FAIL -> fail++
-            QaMark.SKIP -> skip++
-        }
+        val id = stepId.take(40)
         append("mark", mapOf(
-            "step" to stepId.take(40),
+            "step" to id,
             "result" to result.name,
             "note" to note.take(200),
         ), atMs)
+        val previous = marks.put(id, result)
+        if (previous == null) {
+            count(result, 1)
+        } else if (previous != result) {
+            count(previous, -1)
+            count(result, 1)
+        }
         writeActive()
     }
+
+    fun markedIds(): Set<String> = marks.keys.toSet()
 
     fun heap(javaBytes: Long, nativeBytes: Long, atMs: Long = clock()) {
         event("heap", mapOf("java" to javaBytes.toString(), "native" to nativeBytes.toString()), atMs)
@@ -107,17 +121,33 @@ class QaSessionLog(
         return finish(atMs, abnormal = true)
     }
 
-    fun recoverIfAbandoned(atMs: Long = clock()): QaSessionFiles? {
-        if (!active.isFile) return null
+    /** Keeps the open session after the process died. Does not write an end record. */
+    fun resume(reason: String, atMs: Long = clock()) {
+        if (!active.isFile) return
         loadActive()
-        return finish(atMs, abnormal = true)
+        rebuildMarks()
+        event("process restarted", mapOf("reason" to reason.ifBlank { "UNKNOWN" }), atMs)
     }
+
+    fun noteCrash() {
+        dir.mkdirs()
+        crashed.writeText("1")
+    }
+
+    fun crashPending(): Boolean = crashed.isFile
+
+    fun clearCrash() {
+        crashed.delete()
+    }
+
+    fun filesToShare(): List<File> = listOf(events, rotated, summary).filter { it.isFile && it.length() > 0L }
 
     private fun finish(atMs: Long, abnormal: Boolean): QaSessionFiles {
         val outcome = if (abnormal) "ended abnormally" else "completed"
         append("end", mapOf("outcome" to outcome), atMs)
         summary.writeText(summaryText(outcome))
         active.delete()
+        crashed.delete()
         environment = null
         return QaSessionFiles(events, summary)
     }
@@ -213,9 +243,40 @@ class QaSessionLog(
         peakJava = field(text, "peakJava").toLongOrNull() ?: 0L
         peakNative = field(text, "peakNative").toLongOrNull() ?: 0L
         slowOpens.clear()
+        rebuildMarks()
         Regex("\\{\"name\":\"((?:\\\\.|[^\"\\\\])*)\",\"ms\":(\\d+)\\}").findAll(text).forEach { match ->
             slowOpens += OpenSample(unescape(match.groupValues[1]), match.groupValues[2].toLong())
         }
+    }
+
+    private fun count(result: QaMark, delta: Int) {
+        when (result) {
+            QaMark.PASS -> pass += delta
+            QaMark.FAIL -> fail += delta
+            QaMark.SKIP -> skip += delta
+        }
+        if (pass < 0) pass = 0
+        if (fail < 0) fail = 0
+        if (skip < 0) skip = 0
+    }
+
+    /** The latest mark for each step id. Every mark line in the log is kept; only the tally uses this. */
+    private fun rebuildMarks() {
+        marks.clear()
+        for (file in listOf(rotated, events)) {
+            if (!file.isFile) continue
+            file.useLines { lines ->
+                for (line in lines) {
+                    if (!line.contains("\"kind\":\"mark\"")) continue
+                    val step = field(line, "step")
+                    val result = runCatching { QaMark.valueOf(field(line, "result")) }.getOrNull() ?: continue
+                    if (step.isNotEmpty()) marks[step] = result
+                }
+            }
+        }
+        pass = marks.values.count { it == QaMark.PASS }
+        fail = marks.values.count { it == QaMark.FAIL }
+        skip = marks.values.count { it == QaMark.SKIP }
     }
 
     private fun summaryText(outcome: String): String {

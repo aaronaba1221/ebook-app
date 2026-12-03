@@ -2,13 +2,14 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.qa
 
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
@@ -22,8 +23,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /** Small overlay so a tester can walk a step list or type an ID without leaving the screen. */
 @Composable
@@ -33,22 +37,33 @@ fun QaMarkChip(modifier: Modifier = Modifier) {
     val cursor by QaRuntime.cursor.collectAsState()
     var typed by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var drag by remember { mutableStateOf(IntOffset.Zero) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val text = runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return@rememberLauncherForActivityResult
-        QaRuntime.loadSteps(text)
+        QaRuntime.loadSteps(context, text)
     }
     val current = steps.getOrNull(cursor)
     Column(
         modifier
+            .offset { drag }
             .widthIn(max = 300.dp)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("QA", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "QA",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.pointerInput(Unit) {
+                detectDragGestures { change, amount ->
+                    change.consume()
+                    drag = IntOffset(drag.x + amount.x.roundToInt(), drag.y + amount.y.roundToInt())
+                }
+            },
+        )
         TextButton(onClick = { picker.launch(arrayOf("text/plain", "text/*", "*/*")) }) {
             Text("Load step list…")
         }
@@ -79,10 +94,5 @@ fun QaMarkChip(modifier: Modifier = Modifier) {
 
 private fun mark(context: android.content.Context, typed: String, current: QaStep?, result: QaMark, note: String) {
     val id = typed.trim().ifBlank { current?.id }.orEmpty()
-    val share = QaRuntime.markStep(id, result, note, context) ?: return
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, share)
-    }
-    runCatching { context.startActivity(Intent.createChooser(send, "QA session")) }
+    QaRuntime.markStep(id, result, note, context)
 }

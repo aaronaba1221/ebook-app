@@ -49,10 +49,10 @@ fun ReaderDisplaySheet(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Text size")
             if (fixedPage) {
                 Text("Picture pages keep their own size.")
             } else {
+                Text("Text size")
                 Text("$textPercent%")
                 Slider(
                     value = textPercent.toFloat(),

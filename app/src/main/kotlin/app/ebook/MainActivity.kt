@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +34,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -174,12 +176,14 @@ class MainActivity : FragmentActivity() {
                 val book = openBook ?: return@LaunchedEffect
                 if (reading == null || loggedOpen == book.id) return@LaunchedEffect
                 loggedOpen = book.id
-                val stored = book.readingCopyPath?.let { java.io.File(it, "source.bin") }
-                    ?: book.readingCopyPath?.let { java.io.File(it, "book.epub") }
+                val copyDir = book.readingCopyPath?.let { java.io.File(it) }
+                val bytes = listOf("source.bin", "book.epub").firstNotNullOfOrNull { leaf ->
+                    copyDir?.let { java.io.File(it, leaf) }?.takeIf { file -> file.isFile }?.length()
+                } ?: 0L
                 app.ebook.qa.QaRuntime.bookOpen(
                     format = book.format.name,
-                    fileName = stored?.name ?: "book",
-                    bytes = stored?.length() ?: 0L,
+                    fileName = importer.originalName(book),
+                    bytes = bytes,
                     firstPageMs = android.os.SystemClock.elapsedRealtime() - openMark,
                 )
             }
@@ -900,7 +904,53 @@ class MainActivity : FragmentActivity() {
                         val qaRunning by app.ebook.qa.QaRuntime.running.collectAsState()
                         val qaSteps by app.ebook.qa.QaRuntime.steps.collectAsState()
                         if (qaRunning || qaSteps.isNotEmpty()) {
-                            app.ebook.qa.QaMarkChip(Modifier.align(Alignment.BottomEnd))
+                            app.ebook.qa.QaMarkChip(Modifier.align(Alignment.TopEnd).padding(8.dp))
+                        }
+                        val qaCrash by app.ebook.qa.QaRuntime.crashPrompt.collectAsState()
+                        val qaShare by app.ebook.qa.QaRuntime.sharePrompt.collectAsState()
+                        if (qaCrash) {
+                            androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { app.ebook.qa.QaRuntime.continueAfterCrash() },
+                                title = { androidx.compose.material3.Text("Test session") },
+                                text = {
+                                    androidx.compose.material3.Text(
+                                        "This session was still open when the app crashed. Continue it, or end it?",
+                                    )
+                                },
+                                confirmButton = {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = { app.ebook.qa.QaRuntime.continueAfterCrash() },
+                                    ) { androidx.compose.material3.Text("Continue") }
+                                },
+                                dismissButton = {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = { app.ebook.qa.QaRuntime.endAfterCrash() },
+                                    ) { androidx.compose.material3.Text("End") }
+                                },
+                            )
+                        }
+                        if (qaShare) {
+                            androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { app.ebook.qa.QaRuntime.dismissShare() },
+                                title = { androidx.compose.material3.Text("Share session log") },
+                                text = {
+                                    androidx.compose.material3.Text(
+                                        "Share the event log and the summary, or save those files to Downloads.",
+                                    )
+                                },
+                                confirmButton = {
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        app.ebook.qa.QaShare.share(this@MainActivity, app.ebook.qa.QaRuntime.filesToShare())
+                                        app.ebook.qa.QaRuntime.dismissShare()
+                                    }) { androidx.compose.material3.Text("Share") }
+                                },
+                                dismissButton = {
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        app.ebook.qa.QaShare.saveToDownloads(this@MainActivity, app.ebook.qa.QaRuntime.filesToShare())
+                                        app.ebook.qa.QaRuntime.dismissShare()
+                                    }) { androidx.compose.material3.Text("Save to Downloads") }
+                                },
+                            )
                         }
                         // Same sheet and DataStore flag as the player. First install opens
                         // on the library, before another app can be the first thing to speak

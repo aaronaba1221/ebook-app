@@ -410,11 +410,15 @@ class DeviceBookImporter(private val context: Context) {
         val importStartedNs = System.nanoTime()
         val temp = File(context.cacheDir, "import-${UUID.randomUUID()}.bin")
         var placeholder: Book? = null
+        var qaOutcome = "failed"
+        var qaReason = "stopped"
+        var copiedBytes = 0L
         try {
             val input = context.contentResolver.openInputStream(uri)
-                ?: return "Couldn't read that file."
+                ?: return "Couldn't read that file.".also { qaReason = "unreadable" }
             val copied = input.use { stream -> copyOnce(stream, temp, contentLength(uri), onStatus) }
-            if (copied != null) return copied
+            if (copied != null) return copied.also { qaReason = "copy" }
+            copiedBytes = temp.length()
             val persistError = if (SafImportPolicy.shouldTakePersistable(alreadyPersisted(uri))) {
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -425,7 +429,7 @@ class DeviceBookImporter(private val context: Context) {
             val persisted = persistError == null
             // SecurityException: the provider refused a durable grant. The bytes are already copied.
             if (persistError != null && !SafImportPolicy.keepLocalCopy(persistError)) {
-                return "Couldn't keep permission for that file."
+                return "Couldn't keep permission for that file.".also { qaReason = "permission" }
             }
             val id = UUID.randomUUID().toString()
             val addedAt = System.currentTimeMillis()
@@ -461,6 +465,7 @@ class DeviceBookImporter(private val context: Context) {
                             )
                         }
                     }
+                    qaReason = outcome.message.take(160)
                     return outcome.message
                 }
                 is ImportResult.Ok -> {
@@ -475,7 +480,7 @@ class DeviceBookImporter(private val context: Context) {
                     }
                     val book = library.replace(placeholderBook, outcome.document)
                     placeholder = book
-                    val path = book.readingCopyPath ?: return "The imported copy is missing."
+                    val path = book.readingCopyPath ?: return "The imported copy is missing.".also { qaReason = "missing" }
                     val dir = File(path)
                     val source = File(dir, "source.bin")
                     return try {
@@ -487,6 +492,7 @@ class DeviceBookImporter(private val context: Context) {
                         if (staged != null) {
                             library.remove(book)
                             placeholder = null
+                            qaReason = "pages"
                             return staged
                         }
                         val job = coroutineContext[Job]
@@ -503,6 +509,7 @@ class DeviceBookImporter(private val context: Context) {
                                     )
                                 }
                             }
+                            qaReason = "blocked"
                             return blocked
                         }
                         val ready = library.markReady(book)
@@ -521,14 +528,24 @@ class DeviceBookImporter(private val context: Context) {
                                     logImport("pdf text pass failed id=${ready.id}", error)
                                 }
                             })
+                            qaOutcome = "success"
+                            qaReason = ""
                             null
                         } else {
                             try {
-                                enrich(ready, outcome.document, source, recognize)
+                                val enriched = enrich(ready, outcome.document, source, recognize)
+                                if (enriched == null) {
+                                    qaOutcome = "success"
+                                    qaReason = ""
+                                } else {
+                                    qaReason = enriched.take(160)
+                                }
+                                enriched
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Throwable) {
                                 logImport("text pass failed id=${ready.id}", error)
+                                qaReason = error.javaClass.simpleName
                                 failureText(error)
                             }
                         }
@@ -549,26 +566,32 @@ class DeviceBookImporter(private val context: Context) {
                                 )
                             }
                         }
+                        qaReason = error.javaClass.simpleName
                         failureText(error)
                     }
                 }
             }
         } catch (cancelled: CancellationException) {
+            qaOutcome = "cancelled"
+            qaReason = ""
             placeholder?.let { library.remove(it) }
             throw cancelled
         } catch (error: Throwable) {
             logImport("import failed name=$name", error)
-            app.ebook.qa.QaRuntime.error("import", error.javaClass.simpleName)
+            qaOutcome = "failed"
+            qaReason = error.javaClass.simpleName
             placeholder?.let {
                 library.remove(it)
                 onStatus("Importing…")
             }
             return failureText(error)
         } finally {
-            app.ebook.qa.QaRuntime.imported(
+            app.ebook.qa.QaRuntime.importFinished(
                 fileName = name ?: "book",
-                bytes = if (temp.isFile) temp.length() else 0L,
+                bytes = copiedBytes,
                 durationMs = (System.nanoTime() - importStartedNs) / 1_000_000L,
+                outcome = qaOutcome,
+                reason = qaReason,
             )
             temp.delete()
         }
@@ -973,6 +996,13 @@ class DeviceBookImporter(private val context: Context) {
             pageIndex,
         )
         return OcrTextMapBuilder.build(listOf(routed.page), SpeechPolicy.readAloud()).text
+    }
+
+    /** The name the user picked, or the library title when the provider has no display name. */
+    fun originalName(book: app.ebook.core.model.Book): String {
+        val parsed = runCatching { Uri.parse(book.sourceUri) }.getOrNull()
+        val fromSaf = parsed?.let { displayName(it) }?.takeIf { it.isNotBlank() }
+        return (fromSaf ?: book.title).ifBlank { "book" }
     }
 
     private fun displayName(uri: Uri): String? {

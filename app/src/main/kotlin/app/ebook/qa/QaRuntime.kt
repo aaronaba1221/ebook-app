@@ -23,23 +23,45 @@ object QaRuntime {
     private val cursorState = MutableStateFlow(0)
     val cursor: StateFlow<Int> = cursorState.asStateFlow()
     private val marked = LinkedHashSet<String>()
+    private val crashPromptState = MutableStateFlow(false)
+    val crashPrompt: StateFlow<Boolean> = crashPromptState.asStateFlow()
+    private val sharePromptState = MutableStateFlow(false)
+    val sharePrompt: StateFlow<Boolean> = sharePromptState.asStateFlow()
 
     private var log: QaSessionLog? = null
+    private var stepsStore: QaStepStore? = null
     private var sampler: Thread? = null
+    private var resumed = false
 
     fun install(dir: File) {
         log = QaSessionLog(dir)
+        val store = QaStepStore(dir)
+        stepsStore = store
+        val saved = store.load() ?: return
+        val parsed = QaStepList.parse(saved.text)
+        stepsState.value = parsed
+        val last = (parsed.size - 1).coerceAtLeast(0)
+        cursorState.value = saved.cursor.coerceIn(0, last)
     }
 
-    fun recover(lowMemoryAtMs: List<Long> = emptyList()) {
+    /**
+     * Opens the session that was still active when the process died.
+     * A crash-handler flag asks the user to continue or end. Any other exit just resumes.
+     */
+    fun recover(exitReason: String) {
+        if (resumed) return
+        resumed = true
         val session = log ?: return
-        if (!session.isRunning()) return
-        for (at in lowMemoryAtMs) {
-            session.event("low-memory", mapOf("at" to at.toString()), at)
+        if (!session.isRunning()) {
+            session.clearCrash()
+            return
         }
-        session.recoverIfAbandoned()
-        runningState.value = false
-        stopSampler()
+        session.resume(exitReason)
+        runningState.value = true
+        marked.clear()
+        marked.addAll(session.markedIds())
+        startSampler()
+        crashPromptState.value = session.crashPending()
     }
 
     fun start(context: Context) {
@@ -79,43 +101,76 @@ object QaRuntime {
         log?.mark(stepId, result, note)
     }
 
-    /** Applies T00, T98 and T99 when the mark is PASS. Returns text to share, if the step asks for it. */
-    fun markStep(stepId: String, result: QaMark, note: String, context: Context): String? {
+    fun noteCrash(message: String) {
+        log?.noteCrash()
+        log?.event("crash", mapOf("message" to message.take(160)))
+    }
+
+    fun continueAfterCrash() {
+        log?.clearCrash()
+        crashPromptState.value = false
+    }
+
+    fun endAfterCrash() {
+        endAbnormally()
+        crashPromptState.value = false
+    }
+
+    fun requestShare() {
+        sharePromptState.value = true
+    }
+
+    fun dismissShare() {
+        sharePromptState.value = false
+    }
+
+    fun filesToShare(): List<File> = log?.filesToShare().orEmpty()
+
+    /**
+     * Records the mark. Starts a session first when none is open, so the mark is not dropped.
+     * T98 and T99, marked PASS, end the session and ask to share the files.
+     */
+    fun markStep(stepId: String, result: QaMark, note: String, context: Context): Boolean {
         val id = stepId.trim().take(40)
-        if (id.isEmpty()) return null
-        if (result == QaMark.PASS && QaStepList.action(id) == QaStepAction.START && log?.isRunning() != true) {
-            start(context)
-        }
+        if (id.isEmpty()) return false
+        if (log?.isRunning() != true) start(context)
         log?.mark(id, result, note)
         if (stepsState.value.any { it.id == id }) {
             marked += id
-            cursorState.value = QaStepList.nextUnmarked(stepsState.value, marked, cursorState.value + 1)
+            val next = QaStepList.nextUnmarked(stepsState.value, marked, cursorState.value + 1)
+            cursorState.value = next
+            stepsStore?.saveCursor(next)
         }
-        if (result != QaMark.PASS) return null
+        if (result != QaMark.PASS) return false
         return when (QaStepList.action(id)) {
             QaStepAction.FINALIZE_CRASH -> {
                 if (log?.isRunning() == true) endAbnormally()
-                latestSummary().ifBlank { null }
+                requestShare()
+                true
             }
             QaStepAction.END_AND_SHARE -> {
                 if (log?.isRunning() == true) end()
-                latestSummary().ifBlank { null }
+                requestShare()
+                true
             }
-            else -> null
+            else -> false
         }
     }
 
-    fun loadSteps(text: String) {
+    fun loadSteps(context: Context, text: String) {
         val parsed = QaStepList.parse(text)
         stepsState.value = parsed
         marked.clear()
-        cursorState.value = QaStepList.nextUnmarked(parsed, marked, 0)
+        cursorState.value = 0
+        stepsStore?.save(text, 0)
+        if (parsed.isNotEmpty() && log?.isRunning() != true) start(context)
     }
 
     fun moveStep(delta: Int) {
         val list = stepsState.value
         if (list.isEmpty()) return
         cursorState.value = (cursorState.value + delta).coerceIn(0, list.lastIndex)
+        stepsStore?.saveCursor(cursorState.value)
     }
 
     private fun endAbnormally() {
@@ -133,11 +188,13 @@ object QaRuntime {
         ))
     }
 
-    fun imported(fileName: String, bytes: Long, durationMs: Long) {
+    fun importFinished(fileName: String, bytes: Long, durationMs: Long, outcome: String, reason: String = "") {
         event("import", mapOf(
             "name" to QaSessionLog.fileName(fileName),
             "bytes" to bytes.toString(),
             "durationMs" to durationMs.toString(),
+            "outcome" to outcome,
+            "reason" to reason.take(160),
         ))
     }
 

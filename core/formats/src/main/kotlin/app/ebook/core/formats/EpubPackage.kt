@@ -27,6 +27,14 @@ internal data class EpubSpec(
     val language: String = "en",
 )
 
+internal data class RewrittenSpine(
+    val title: String,
+    val authors: List<String>,
+    val fixedLayout: Boolean,
+    val firstText: String,
+    val epub: File,
+)
+
 internal data class ParsedEpub(
     val title: String,
     val authors: List<String>,
@@ -128,6 +136,93 @@ internal object EpubPackage {
             return ParsedEpub(title, authors, fixed, chapters, null)
         }
     }
+
+    /**
+     * A spine item larger than two section caps is streamed into bounded section files and
+     * written as a new EPUB. The original item is never one string. Fixed-layout books and
+     * protected files are left for [read].
+     */
+    fun rewriteOversized(source: File): RewrittenSpine? {
+        val dir = java.nio.file.Files.createTempDirectory("ebook-spine").toFile()
+        ZipFile(source).use { zip ->
+            if (protection(zip) != null) {
+                dir.deleteRecursively()
+                return null
+            }
+            val container = zip.entryText("META-INF/container.xml") ?: return cleanup(dir)
+            val root = Regex("full-path\\s*=\\s*\"([^\"]+)\"").find(container)?.groupValues?.get(1) ?: return cleanup(dir)
+            val opf = zip.entryText(root) ?: return cleanup(dir)
+            val opfDir = root.substringBeforeLast('/', "")
+            val doc = parseXml(opf.toByteArray(Charsets.UTF_8))
+            val pkg = doc.documentElement
+            val metadata = pkg.children("metadata").firstOrNull()
+            val title = metadata?.descendants("title")?.firstOrNull()?.textDeep()?.trim().orEmpty()
+                .ifEmpty { source.nameWithoutExtension }
+            val authors = metadata?.descendants("creator")?.map { it.textDeep().trim() }?.filter { it.isNotEmpty() }
+                ?: emptyList()
+            val fixed = metadata?.descendants("meta").orEmpty().any { meta ->
+                val property = meta.attr("property").orEmpty()
+                val name = meta.attr("name").orEmpty()
+                val content = (meta.attr("content") ?: meta.textDeep()).trim()
+                (property == "rendition:layout" || name == "rendition:layout") && content == "pre-paginated"
+            }
+            if (fixed) return cleanup(dir)
+            val manifest = pkg.children("manifest").firstOrNull()?.children("item").orEmpty()
+            val hrefById = manifest.associate { item -> item.attr("id").orEmpty() to item.attr("href").orEmpty() }
+            val spine = pkg.children("spine").firstOrNull()?.children("itemref").orEmpty()
+            val paths = spine.map { ref ->
+                val href = hrefById[ref.attr("idref").orEmpty()].orEmpty()
+                if (opfDir.isEmpty()) href else "$opfDir/$href"
+            }
+            val cap = ChapterSplit.MAX_CHARS.toLong() * 2L
+            val oversized = paths.any { path ->
+                val entry = zip.findEntry(path)
+                entry == null || entry.size < 0L || entry.size > cap
+            }
+            if (!oversized) return cleanup(dir)
+            var count = 0
+            var first = ""
+            fun writeSection(label: String, text: String) {
+                val body = text.trim()
+                if (body.isEmpty()) return
+                count++
+                if (first.isEmpty()) first = body.take(ChapterSplit.MAX_CHARS)
+                File(dir, "section-%04d.txt".format(count)).writeText(
+                    label.ifBlank { "Chapter $count" } + "\n" + body,
+                )
+            }
+            paths.forEachIndexed { index, path ->
+                val entry = zip.findEntry(path) ?: return@forEachIndexed
+                val label = "Chapter ${index + 1}"
+                if (entry.size in 0..cap) {
+                    val xhtml = zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                    val heading = heading(xhtml).ifEmpty { label }
+                    for (chapter in chaptersFromHtml(heading, xhtml)) writeSection(chapter.title, chapter.text)
+                } else {
+                    zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { reader ->
+                        ChapterSplit.streamHtml(reader, label) { slice ->
+                            writeSection(slice.title, htmlToText(slice.html))
+                        }
+                    }
+                }
+            }
+            if (count == 0) return cleanup(dir)
+            val epub = File(dir, "book.epub")
+            writeSectionDir(epub, title, authors, dir, count)
+            for (index in 1..count) File(dir, "section-%04d.txt".format(index)).delete()
+            return RewrittenSpine(title, authors, false, first, epub)
+        }
+    }
+
+    private fun cleanup(dir: File): RewrittenSpine? {
+        dir.deleteRecursively()
+        return null
+    }
+
+    private fun ZipFile.findEntry(name: String): java.util.zip.ZipEntry? =
+        getEntry(name) ?: entries().asSequence().firstOrNull {
+            it.name.equals(name, ignoreCase = true) || it.name.endsWith("/$name")
+        }
 
     private fun heading(xhtml: String): String =
         Regex("(?is)<h[1-2][^>]*>(.*?)</h[1-2]>").find(xhtml)?.let { htmlToText(it.groupValues[1]) }.orEmpty()

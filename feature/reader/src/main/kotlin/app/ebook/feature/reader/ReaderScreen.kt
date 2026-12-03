@@ -1024,7 +1024,15 @@ private fun PageReader(
                                 size.width.toInt().coerceAtLeast(1),
                                 size.height.toInt().coerceAtLeast(1),
                             ),
-                            blendMode = if (pageDark) androidx.compose.ui.graphics.BlendMode.Screen else androidx.compose.ui.graphics.BlendMode.Multiply,
+                            // Light and sepia pages are paper-white, so Multiply lets the art show in the
+                            // paper and leaves dark text dark. A dark page is paper-black with light
+                            // text: Multiply would paint that text with the art and hide it, while
+                            // Screen keeps the light text and lets the art show in the black paper.
+                            blendMode = if (pageDark) {
+                                androidx.compose.ui.graphics.BlendMode.Screen
+                            } else {
+                                androidx.compose.ui.graphics.BlendMode.Multiply
+                            },
                         )
                     }
                 } else {

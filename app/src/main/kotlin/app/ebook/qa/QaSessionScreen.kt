@@ -2,7 +2,6 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.qa
 
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +34,7 @@ fun QaSessionScreen(onBack: () -> Unit) {
         val text = runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return@rememberLauncherForActivityResult
-        QaRuntime.loadSteps(text)
+        QaRuntime.loadSteps(context, text)
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -62,13 +61,7 @@ fun QaSessionScreen(onBack: () -> Unit) {
             }) { Text("End session") }
         }
         if (summary.isNotBlank()) {
-            TextButton(onClick = {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, summary)
-                }
-                runCatching { context.startActivity(Intent.createChooser(send, "QA session")) }
-            }) { Text("Share") }
+            TextButton(onClick = { QaRuntime.requestShare() }) { Text("Share") }
             Text(summary, style = MaterialTheme.typography.bodySmall)
         }
     }
