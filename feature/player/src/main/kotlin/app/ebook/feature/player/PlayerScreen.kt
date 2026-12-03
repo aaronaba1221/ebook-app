@@ -103,6 +103,7 @@ fun PlayerScreen(
             status = "This book has no text to read."
             return
         }
+        if (!app.ebook.core.model.NarrationGate.startsSpeech(app.ebook.core.model.NarrationSource.PLAY_BUTTON)) return
         pendingPlay = false
         status = null
         scope.launch {

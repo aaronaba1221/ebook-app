@@ -12,6 +12,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
+import app.ebook.core.model.NarrationGate
+import app.ebook.core.model.NarrationSource
 import app.ebook.tts.ReadAloudVoiceKind
 import app.ebook.tts.WordHighlight
 import app.ebook.tts.playback.PlaybackRate
@@ -210,7 +212,7 @@ class Media3PcmReadAloudPlayer(
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if (playWhenReady) {
-            controller.play()
+            if (NarrationGate.startsSpeech(NarrationSource.MEDIA_KEY)) controller.play()
         } else {
             controller.pause()
         }

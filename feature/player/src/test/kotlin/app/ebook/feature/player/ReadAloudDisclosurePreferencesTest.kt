@@ -86,4 +86,16 @@ class ReadAloudDisclosurePreferencesTest {
         prefs.markExplainerGotIt()
         assertTrue(prefs.explainerDismissed.first())
     }
+
+    @Test fun continueWhileTurningDefaultsOffAndPersists() = runBlocking {
+        val store = PreferenceDataStoreFactory.create(
+            produceFile = { File(tmp, "turning.preferences_pb") },
+        )
+        val prefs = ReadAloudDisclosurePreferences(store)
+        assertFalse(prefs.continueWhileTurning.first())
+        prefs.setContinueWhileTurning(true)
+        assertTrue(prefs.continueWhileTurning.first())
+        prefs.setContinueWhileTurning(false)
+        assertFalse(prefs.continueWhileTurning.first())
+    }
 }

@@ -223,6 +223,14 @@ fun ReaderScreen(
                         val page = chapterIndex.coerceIn(0, count - 1)
                         var chromeOn by remember(book?.id) { mutableStateOf(true) }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
+                            val turnPage = { delta: Int ->
+                                val next = ReaderNav.step(page, count, delta)
+                                if (next != null) {
+                                    onChapterIndex(next)
+                                    onSpeakPlace(ReaderNav.Place(next, 0, 0f))
+                                    idle = false
+                                }
+                            }
                             PageReader(
                                 index = page,
                                 count = count,
@@ -231,24 +239,17 @@ fun ReaderScreen(
                                 onLoadPage = onLoadPage,
                                 onZoom = onZoom,
                                 onToggleChrome = { chromeOn = !chromeOn },
-                                onTurn = { delta ->
-                                    val next = ReaderNav.step(page, count, delta)
-                                    if (next != null) {
-                                        onChapterIndex(next)
-                                        onSpeakPlace(ReaderNav.Place(next, 0, 0f))
-                                        idle = false
-                                    }
-                                },
+                                onTurn = turnPage,
                             )
                             if (chromeOn) {
                                 PageChrome(
                                     title = reading.title,
                                     pageLabel = "${page + 1} / $count",
                                     notice = notice,
-                                    playback = playback.copy(
-                                        canPrevious = page > 0,
-                                        canNext = page < count - 1,
-                                    ),
+                                    playback = playback,
+                                    canTurnBack = page > 0,
+                                    canTurnForward = page < count - 1,
+                                    onTurn = turnPage,
                                     text = Color(colors.text),
                                     onBack = onBack,
                                     onDelete = if (onDelete != null && book != null) {
@@ -624,6 +625,9 @@ private fun PageChrome(
     pageLabel: String,
     notice: String?,
     playback: ReaderPlaybackBarState,
+    canTurnBack: Boolean,
+    canTurnForward: Boolean,
+    onTurn: (Int) -> Unit,
     text: Color,
     onBack: () -> Unit,
     onDelete: (() -> Unit)?,
@@ -636,6 +640,11 @@ private fun PageChrome(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onBack, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Back") }
+            TextButton(
+                onClick = { onTurn(-1) },
+                enabled = canTurnBack,
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("‹") }
             Text(
                 title,
                 modifier = Modifier.weight(1f),
@@ -644,6 +653,11 @@ private fun PageChrome(
                 color = text,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            TextButton(
+                onClick = { onTurn(1) },
+                enabled = canTurnForward,
+                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+            ) { Text("›") }
             Text(pageLabel, color = text, style = MaterialTheme.typography.labelLarge)
             TextButton(
                 onClick = playback.onOpenPlayer,
@@ -678,7 +692,7 @@ private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
     ) {
         TextButton(
             onClick = state.onPrevious,
-            enabled = state.canPrevious,
+            enabled = state.enabled,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
         ) { Text("Previous") }
         TextButton(
@@ -687,7 +701,7 @@ private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
         ) { Text(if (state.playing) "Pause" else "Play") }
         TextButton(
             onClick = state.onNext,
-            enabled = state.canNext,
+            enabled = state.enabled,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
         ) { Text("Next") }
         Box {

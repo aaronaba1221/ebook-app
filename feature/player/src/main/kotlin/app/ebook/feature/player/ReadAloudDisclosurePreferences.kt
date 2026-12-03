@@ -37,6 +37,15 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
         PlaybackRate.clamp(prefs[KEY_PLAYBACK_SPEED] ?: PlaybackRate.TRACK)
     }
 
+    /** Missing key stays off. A manual page turn then pauses instead of following. */
+    val continueWhileTurning: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_CONTINUE_WHILE_TURNING] == true
+    }
+
+    suspend fun setContinueWhileTurning(enabled: Boolean) {
+        dataStore.edit { it[KEY_CONTINUE_WHILE_TURNING] = enabled }
+    }
+
     suspend fun setPlaybackSpeed(speed: Float) {
         dataStore.edit { it[KEY_PLAYBACK_SPEED] = PlaybackRate.clamp(speed) }
     }
@@ -49,6 +58,7 @@ class ReadAloudDisclosurePreferences(private val dataStore: DataStore<Preference
         const val DATA_STORE_NAME = "read_aloud_disclosure"
         val KEY_EXPLAINER_GOT_IT = booleanPreferencesKey("cloned_voice_explainer_got_it")
         val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val KEY_CONTINUE_WHILE_TURNING = booleanPreferencesKey("continue_reading_aloud_when_turning_pages")
 
         fun shouldShowExplainer(explainerDismissed: Boolean, voiceKind: ReadAloudVoiceKind): Boolean =
             voiceKind == ReadAloudVoiceKind.CLONED && !explainerDismissed

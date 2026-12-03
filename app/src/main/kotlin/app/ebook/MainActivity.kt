@@ -42,6 +42,11 @@ import app.ebook.core.formats.LoadedReading
 import app.ebook.core.formats.PdfPageSpeech
 import app.ebook.core.formats.ReadingLibrary
 import app.ebook.core.model.Book
+import app.ebook.core.model.NarrationGate
+import app.ebook.core.model.NarrationRuns
+import app.ebook.core.model.NarrationSource
+import app.ebook.core.model.SentenceStep
+import app.ebook.core.model.TurnWhileSpeaking
 import app.ebook.feature.library.LibraryScreen
 import app.ebook.feature.player.ListenStart
 import app.ebook.feature.player.ReadAloudHost
@@ -59,6 +64,7 @@ import app.ebook.importing.ImportDocumentsContract
 import app.ebook.importing.ImportScheduler
 import app.ebook.tts.playback.PlaybackRate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -204,6 +210,12 @@ class MainActivity : ComponentActivity() {
             }
             var pendingNarration by remember(openBookId) { mutableStateOf<app.ebook.feature.reader.ReaderNav.Place?>(null) }
             var playbackChapter by remember(openBookId) { mutableIntStateOf(-1) }
+            LaunchedEffect(speaking) {
+                if (!speaking) playbackChapter = -1
+            }
+            val narrationRuns = remember(openBookId) { NarrationRuns() }
+            var pdfSpeech by remember(openBookId) { mutableStateOf<Job?>(null) }
+            var pendingSeek by remember(openBookId) { mutableStateOf(false) }
             var requestedNext by remember(openBookId) { mutableIntStateOf(-1) }
             var reportedIndex by remember { mutableIntStateOf(-1) }
             var reportedTitle by remember { mutableStateOf("") }
@@ -225,6 +237,7 @@ class MainActivity : ComponentActivity() {
             val idleSpeed = remember { MutableStateFlow(PlaybackRate.TRACK) }
             val liveSpeed by (transport?.speed ?: idleSpeed).collectAsState()
             val savedSpeed by disclosure.playbackSpeed.collectAsState(initial = PlaybackRate.TRACK)
+            val continueWhileTurning by disclosure.continueWhileTurning.collectAsState(initial = false)
             val dismissed by produceState<Boolean?>(null, disclosure) {
                 disclosure.explainerDismissed.collect { value = it }
             }
@@ -247,12 +260,14 @@ class MainActivity : ComponentActivity() {
             }
             val bundled by context.bundledVoicePreferences().state.collectAsState(initial = BundledVoiceState())
             val voiceKind = if (bundled.useBundled) ReadAloudVoiceKind.CLONED else ReadAloudVoiceKind.SYSTEM
-            fun readAloud(text: String, title: String?, fromSource: Int?): Boolean {
+            fun readAloud(text: String, title: String?, fromSource: Int?, source: NarrationSource?): Boolean {
+                if (source != null && !NarrationGate.startsSpeech(source)) return false
+                if (source == null && !speaking) return false
                 if (text.isBlank()) return false
                 val reason = ReadAloudDisclosurePreferences.playbackBlockReason(dismissed, voiceKind)
                 if (reason != null) {
                     playbackNotice = reason
-                    pendingRead = PendingRead(text, title, fromSource)
+                    pendingRead = PendingRead(text, title, fromSource, source ?: NarrationSource.PLAY_BUTTON)
                     return false
                 }
                 playbackNotice = null
@@ -314,15 +329,20 @@ class MainActivity : ComponentActivity() {
                 }
                 return true
             }
-            fun speakPdf(start: Int) {
+            fun speakPdf(start: Int, source: NarrationSource?) {
+                if (source != null && !NarrationGate.startsSpeech(source)) return
+                if (source == null && !speaking) return
                 val book = openBook ?: return
                 val count = reading?.pageCount ?: return
                 if (start >= count) return
-                scope.launch {
+                val token = narrationRuns.open()
+                pdfSpeech?.cancel()
+                pdfSpeech = scope.launch {
                     var page = start
                     var skipped = 0
-                    while (page < count) {
+                    while (page < count && coroutineContext[Job]?.isActive != false && narrationRuns.isCurrent(token)) {
                         val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, page) }
+                        if (coroutineContext[Job]?.isActive == false || !narrationRuns.isCurrent(token)) return@launch
                         val cue = PdfPageSpeech.play(listOf(text), 0)
                         if (cue.text.isNotBlank()) {
                             playbackNotice = if (skipped > 0) PdfPageSpeech.EMPTY_MESSAGE else null
@@ -335,9 +355,11 @@ class MainActivity : ComponentActivity() {
                             chapterPlain = cue.text
                             reportedPlain = cue.text
                             reportedTitle = pageTitle
-                            readAloud(cue.text, pageTitle, null)
+                            readAloud(cue.text, pageTitle, null, source)
                             val follow = page + 1
-                            if (follow < count) withContext(Dispatchers.IO) { importer.pageSpeech(book, follow) }
+                            if (follow < count && narrationRuns.isCurrent(token)) {
+                                withContext(Dispatchers.IO) { importer.pageSpeech(book, follow) }
+                            }
                             return@launch
                         }
                         skipped++
@@ -383,7 +405,7 @@ class MainActivity : ComponentActivity() {
                 val known = dismissed ?: return@LaunchedEffect
                 if (ReadAloudDisclosurePreferences.playbackBlockReason(known, voiceKind) != null) return@LaunchedEffect
                 pendingRead = null
-                readAloud(pending.text, pending.title, pending.fromSource)
+                readAloud(pending.text, pending.title, pending.fromSource, pending.source)
             }
             var prefetchedNext by remember { mutableIntStateOf(-1) }
             var prefetchedPlain by remember { mutableStateOf("") }
@@ -412,8 +434,11 @@ class MainActivity : ComponentActivity() {
                 }
                 val pages = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
                 val count = if (pages) reading?.pageCount ?: return@LaunchedEffect else reading?.chapters?.size ?: return@LaunchedEffect
-                val next = if (pages) PdfPageSpeech.nextPage(playbackChapter, count) else ChapterAdvance.next(playbackChapter, count)
-                if (next == null) return@LaunchedEffect
+                val next = if (pages) PdfPageSpeech.nextPage(chapterIndex, count) else ChapterAdvance.next(chapterIndex, count)
+                if (next == null) {
+                    playbackChapter = -1
+                    return@LaunchedEffect
+                }
                 if (transport?.session()?.bookId != openBookId) return@LaunchedEffect
                 if (requestedNext == next) return@LaunchedEffect
                 requestedNext = next
@@ -421,7 +446,7 @@ class MainActivity : ComponentActivity() {
                 savedChar = 0
                 savedSentence = 0
                 if (pages) {
-                    speakPdf(next)
+                    speakPdf(next, NarrationSource.AUTO_FOLLOW)
                 } else if (prefetchedNext == next && prefetchedPlain.isNotBlank()) {
                     reportedIndex = next
                     reportedTitle = prefetchedTitle
@@ -433,7 +458,7 @@ class MainActivity : ComponentActivity() {
                 if (next < 0 || reportedIndex != next || reportedPlain.isBlank()) return@LaunchedEffect
                 chapterTitle = reportedTitle
                 chapterPlain = reportedPlain
-                readAloud(reportedPlain, reportedTitle, null)
+                readAloud(reportedPlain, reportedTitle, null, NarrationSource.AUTO_FOLLOW)
             }
             fun go(r: String) { stack = stack + r }
             fun back() { if (stack.size > 1) stack = stack.dropLast(1) }
@@ -524,7 +549,7 @@ class MainActivity : ComponentActivity() {
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
                                     chapterPlain = plain
-                                    readAloud(plain, title, offset)
+                                    readAloud(plain, title, offset, NarrationSource.TAP_WORD)
                                 },
                                 onBack = ::back,
                                 reading = reading,
@@ -535,7 +560,7 @@ class MainActivity : ComponentActivity() {
                                     animatedArt = settings.animatedLibraryHeader,
                                     motionScale = motionScale,
                                     themeSlug = fadeThemeId,
-                                    speaking = speaking && (playbackChapter < 0 || playbackChapter == chapterIndex),
+                                    speaking = speaking,
                                     resumed = resumed,
                                 ),
                                 onDelete = openBook?.let { book -> { deleteBook(book) } },
@@ -555,18 +580,29 @@ class MainActivity : ComponentActivity() {
                                     val movedChapter = !pageMode && place.chapter != chapterIndex
                                     if (movedChapter) chapterIndex = place.chapter
                                     if (place.scrollY >= 0) pendingScroll = place.scrollY
-                                    val active = speaking || playbackChapter >= 0
-                                    if (active && movedChapter) {
-                                        pendingNarration = place
-                                    } else if (active && pageMode) {
-                                        speakPdf(place.chapter)
-                                    } else if (active) {
-                                        val text = reportedPlain.ifBlank { chapterPlain }
-                                        if (text.isBlank()) {
+                                    val text = reportedPlain.ifBlank { chapterPlain }
+                                    savedChar = NarrationGate.resumeChar(text.length, place.fraction)
+                                    savedSentence = 0
+                                    when (NarrationGate.onPageTurn(speaking, continueWhileTurning)) {
+                                        TurnWhileSpeaking.MOVE -> {
+                                            pdfSpeech?.cancel()
+                                            pendingNarration = null
+                                            pendingSeek = false
+                                        }
+                                        TurnWhileSpeaking.PAUSE -> {
+                                            pdfSpeech?.cancel()
+                                            pendingNarration = null
+                                            pendingSeek = false
+                                            transport?.pause()
+                                            playbackChapter = -1
+                                        }
+                                        TurnWhileSpeaking.SEEK -> if (pageMode) {
+                                            speakPdf(place.chapter, null)
+                                        } else if (movedChapter || text.isBlank()) {
                                             pendingNarration = place
+                                            pendingSeek = true
                                         } else {
-                                            val offset = (text.length * place.fraction).toInt().coerceIn(0, (text.length - 1).coerceAtLeast(0))
-                                            readAloud(text, reportedTitle.ifBlank { reading?.title }, offset)
+                                            readAloud(text, reportedTitle.ifBlank { reading?.title }, savedChar, null)
                                         }
                                     }
                                 },
@@ -595,18 +631,18 @@ class MainActivity : ComponentActivity() {
                                     reportedIndex = index
                                     reportedTitle = title
                                     reportedPlain = plain
-                                    if (playbackChapter < 0 || playbackChapter == index) {
-                                        chapterTitle = title
-                                        chapterPlain = plain
-                                    }
+                                    chapterTitle = title
+                                    chapterPlain = plain
                                     val pending = pendingNarration
-                                    if (pending != null && pending.chapter == index && (speaking || playbackChapter >= 0)) {
+                                    if (pending != null && pending.chapter == index && pendingSeek) {
                                         pendingNarration = null
-                                        val offset = (plain.length * pending.fraction).toInt().coerceIn(0, (plain.length - 1).coerceAtLeast(0))
-                                        readAloud(plain, title, offset)
+                                        pendingSeek = false
+                                        val offset = NarrationGate.resumeChar(plain.length, pending.fraction)
+                                        savedChar = offset
+                                        readAloud(plain, title, offset, null)
                                     }
                                 },
-                                marks = if (playbackChapter < 0 || playbackChapter == chapterIndex) marks else kotlinx.coroutines.flow.flowOf(ReaderMark()),
+                                marks = marks,
                                 notice = playbackNotice ?: missingCopy,
                                 playback = app.ebook.feature.reader.ReaderPlaybackBarState(
                                     playing = speaking,
@@ -616,49 +652,31 @@ class MainActivity : ComponentActivity() {
                                         val controls = transport
                                         val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
                                         if (speaking && controls != null) {
+                                            pdfSpeech?.cancel()
                                             controls.pause()
+                                            playbackChapter = -1
                                         } else if (pdf) {
-                                            speakPdf(chapterIndex)
+                                            speakPdf(chapterIndex, NarrationSource.PLAY_BUTTON)
                                         } else {
                                             val text = reportedPlain.ifBlank { chapterPlain }
                                             val title = reportedTitle.ifBlank { chapterTitle }
                                             if (text.isBlank()) {
                                                 playbackNotice = "This book has no readable text."
                                             } else {
-                                                readAloud(text, title, savedChar.takeIf { it > 0 })
+                                                readAloud(text, title, savedChar.takeIf { it > 0 }, NarrationSource.PLAY_BUTTON)
                                             }
                                         }
                                     },
                                     onPrevious = {
-                                        val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
-                                        if (pdf) {
-                                            val next = app.ebook.feature.reader.ReaderNav.step(chapterIndex, reading?.pageCount ?: 0, -1)
-                                            if (next != null) {
-                                                if (speaking || playbackChapter >= 0) speakPdf(next)
-                                                else {
-                                                    placeTouched = true
-                                                    chapterIndex = next
-                                                    savedChar = 0
-                                                }
-                                            }
-                                        } else {
-                                            transport?.previous()
+                                        when (NarrationGate.playBar(forward = false)) {
+                                            SentenceStep.BACK -> transport?.previous()
+                                            SentenceStep.FORWARD -> transport?.next()
                                         }
                                     },
                                     onNext = {
-                                        val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
-                                        if (pdf) {
-                                            val next = PdfPageSpeech.nextPage(chapterIndex, reading?.pageCount ?: 0)
-                                            if (next != null) {
-                                                if (speaking || playbackChapter >= 0) speakPdf(next)
-                                                else {
-                                                    placeTouched = true
-                                                    chapterIndex = next
-                                                    savedChar = 0
-                                                }
-                                            }
-                                        } else {
-                                            transport?.next()
+                                        when (NarrationGate.playBar(forward = true)) {
+                                            SentenceStep.BACK -> transport?.previous()
+                                            SentenceStep.FORWARD -> transport?.next()
                                         }
                                     },
                                     onSpeed = { value ->
@@ -735,7 +753,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class PendingRead(val text: String, val title: String?, val fromSource: Int?)
+private data class PendingRead(
+    val text: String,
+    val title: String?,
+    val fromSource: Int?,
+    val source: NarrationSource,
+)
 
 private fun sendVoiceReport(context: android.content.Context, bookTitle: String?, sentence: String?) {
     val email = context.getString(R.string.voice_report_email)
