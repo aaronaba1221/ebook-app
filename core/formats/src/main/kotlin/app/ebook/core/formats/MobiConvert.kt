@@ -82,7 +82,7 @@ internal object MobiConvert {
         }
     }
 
-    private fun boundedKindleChapters(
+    internal fun boundedKindleChapters(
         title: String,
         html: String,
         plain: String,
@@ -91,8 +91,10 @@ internal object MobiConvert {
         if (plain.length <= ChapterSplit.MAX_CHARS) {
             return listOf(EpubChapter(title, xhtmlDocument(title, html), plain, images))
         }
-        return chaptersFromPlain(title, plain).mapIndexed { index, chapter ->
-            chapter.copy(images = if (index == 0) images else emptyList())
+        val tags = images.joinToString("") { "<p><img src=\"${it.href}\" alt=\"\"/></p>" }
+        return chaptersFromPlain(title, plain).map { chapter ->
+            val xhtml = if (tags.isEmpty()) chapter.xhtml else chapter.xhtml.replace("</body>", "$tags</body>")
+            chapter.copy(xhtml = xhtml, images = images)
         }
     }
 

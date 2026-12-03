@@ -188,6 +188,16 @@ class EbookImporterTest {
         assertFalse(result.drm)
         assertTrue(result.message.contains("DjVu"))
         assertTrue(result.message.contains("not loaded"))
+        val previous = KindleCodecs.djvuPageCount
+        KindleCodecs.djvuPageCount = { 3 }
+        try {
+            val counted = EbookImporter.read(file("pages.djvu", bytes), "pages.djvu") as ImportResult.Ok
+            assertEquals(3, counted.document.pageCount)
+            assertEquals(ReadMode.PAGES, counted.document.mode)
+            assertFalse(File(temp.toFile(), "pages").isDirectory)
+        } finally {
+            KindleCodecs.djvuPageCount = previous
+        }
     }
 
     @Test fun mobiAzaw3AndDrm() {
@@ -240,6 +250,11 @@ class EbookImporterTest {
         assertTrue(withImage.document.speakableText.contains("Hello Kindle."))
         val pictured = EpubPackage.read(file("pictured-out.epub", withImage.document.epubBytes!!))
         assertTrue(pictured.chapters.single().xhtml.contains("images/image-1.jpg"))
+        val images = listOf(EpubBinary("images/image-1.jpg", "image/jpeg", byteArrayOf(1)))
+        val long = MobiConvert.boundedKindleChapters("Long", "<p>body</p>", "word ".repeat(40_000), images)
+        assertTrue(long.size > 1)
+        assertTrue(long.all { it.images.single().href == "images/image-1.jpg" })
+        assertTrue(long.all { it.xhtml.contains("images/image-1.jpg") })
 
         val locked = EbookImporter.read(
             file("locked.mobi", mobiBytes("Secret", "DRM_SECRET_SENTINEL".toByteArray(), encryption = 2)),

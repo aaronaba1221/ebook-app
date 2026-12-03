@@ -3,12 +3,48 @@
 package app.ebook.core.formats
 
 import app.ebook.core.model.BookFormat
+import com.github.junrar.Archive
 import com.github.junrar.Junrar
-import com.github.junrar.exception.RarException
 import java.io.File
+import java.io.FileOutputStream
 
 /** Extracts a clear CBR with junrar. No password is ever supplied. */
 internal object CbrConvert {
+    /** Image names in reading order. The archive bytes stay put until one page is shown. */
+    fun pageNames(file: File): List<String> {
+        val archive = Archive(file)
+        try {
+            return archive.fileHeaders
+                .filter { header -> !header.isDirectory }
+                .map { it.fileName.replace('\\', '/') }
+                .filter { isImageName(it) }
+                .sortedWith { left, right -> naturalCompare(left, right) }
+        } finally {
+            archive.close()
+        }
+    }
+
+    /** Writes one page image. Returns false when [index] is past the end. */
+    fun copyPage(file: File, index: Int, dest: File): Boolean {
+        val archive = Archive(file)
+        try {
+            val headers = archive.fileHeaders
+                .filter { header -> !header.isDirectory && isImageName(header.fileName) }
+                .sortedWith { left, right -> naturalCompare(left.fileName, right.fileName) }
+            val header = headers.getOrNull(index) ?: return false
+            dest.parentFile?.mkdirs()
+            FileOutputStream(dest).use { archive.extractFile(header, it) }
+            return dest.isFile && dest.length() > 0L
+        } finally {
+            archive.close()
+        }
+    }
+
+    private fun isImageName(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in setOf("jpg", "jpeg", "png", "gif", "webp")
+    }
+
     /** Writes page images to [dest]. Callers show one file at a time. */
     fun extract(file: File, dest: File): List<File> {
         dest.mkdirs()
@@ -40,38 +76,31 @@ internal object CbrConvert {
         if (RarProbe.scan(head) == RarProbe.Status.PASSWORD) {
             return ImportResult.Rejected(Messages.rarPassword, drm = true)
         }
-        val dest = File(file.parentFile, file.name + "-pages").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-        try {
-            try {
-                Junrar.extract(file, dest)
-            } catch (error: RarException) {
-                val message = error.message?.lowercase().orEmpty()
-                if ("password" in message || "encrypt" in message) {
-                    return ImportResult.Rejected(Messages.rarPassword, drm = true)
-                }
-                return ImportResult.Rejected(error.message ?: "Could not read that CBR archive.", drm = false)
+        return try {
+            val names = pageNames(file)
+            if (names.isEmpty()) {
+                ImportResult.Rejected("That CBR archive has no page images.", drm = false)
+            } else {
+                ImportResult.Ok(
+                    ImportedDocument(
+                        format = BookFormat.CBR,
+                        title = file.nameWithoutExtension,
+                        authors = emptyList(),
+                        fixedLayout = true,
+                        mode = ReadMode.PAGES,
+                        speakableText = "",
+                        epubBytes = null,
+                        pageCount = names.size,
+                    ),
+                )
             }
-            val images = imageFiles(dest)
-            if (images.isEmpty()) {
-                return ImportResult.Rejected("That CBR archive has no page images.", drm = false)
+        } catch (error: Exception) {
+            val message = error.message?.lowercase().orEmpty()
+            if ("password" in message || "encrypt" in message) {
+                ImportResult.Rejected(Messages.rarPassword, drm = true)
+            } else {
+                ImportResult.Rejected(error.message ?: "Could not read that CBR archive.", drm = false)
             }
-            return ImportResult.Ok(
-                ImportedDocument(
-                    format = BookFormat.CBR,
-                    title = file.nameWithoutExtension,
-                    authors = emptyList(),
-                    fixedLayout = true,
-                    mode = ReadMode.PAGES,
-                    speakableText = "",
-                    epubBytes = null,
-                    pageCount = images.size,
-                ),
-            )
-        } finally {
-            dest.deleteRecursively()
         }
     }
 }

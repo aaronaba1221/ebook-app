@@ -2,6 +2,9 @@
 // Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
 package app.ebook.core.formats
 
+import java.io.File
+import java.nio.charset.Charset
+
 /**
  * Keeps one WebView to a section of about [MAX_CHARS] characters.
  * Headings start a new section. A heading-less block that is still too long
@@ -18,6 +21,143 @@ internal object ChapterSplit {
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n').trim()
         if (normalized.isEmpty()) return listOf(Section(fallbackTitle, ""))
         return splitPlainHeadings(fallbackTitle, normalized).flatMap { pack(it.title, it.text) }
+    }
+
+    private val blockEnd = Regex("(?i)</(p|div|li|h[1-6]|blockquote|section|pre|tr|table)>")
+
+    /** Cuts a heading-less document on block tags and keeps the markup in each piece. */
+    fun splitMarkup(fallbackTitle: String, html: String): List<HtmlSlice> {
+        if (htmlToText(html).length <= MAX_CHARS) return listOf(HtmlSlice(fallbackTitle, html))
+        val ends = blockEnd.findAll(html).map { it.range.last + 1 }.toList()
+        if (ends.isEmpty()) return listOf(HtmlSlice(fallbackTitle, html))
+        val out = mutableListOf<HtmlSlice>()
+        var from = 0
+        var part = 1
+        val buffer = StringBuilder()
+        fun label() = if (out.isEmpty()) fallbackTitle else "$fallbackTitle ($part)"
+        fun flush() {
+            val piece = buffer.toString().trim()
+            if (piece.isNotEmpty()) {
+                out += HtmlSlice(label(), piece)
+                part++
+            }
+            buffer.setLength(0)
+        }
+        for (end in ends) {
+            val chunk = html.substring(from, end)
+            from = end
+            if (buffer.isNotEmpty() && htmlToText(buffer.toString() + chunk).length > MAX_CHARS) flush()
+            buffer.append(chunk)
+        }
+        if (from < html.length) buffer.append(html.substring(from))
+        flush()
+        return out.ifEmpty { listOf(HtmlSlice(fallbackTitle, html)) }
+    }
+
+    /** Reads a text file in lines. The whole file is never held as one byte array. */
+    fun readPlain(file: File, fallbackTitle: String): List<Section> {
+        val out = mutableListOf<Section>()
+        val buffer = StringBuilder()
+        var title = fallbackTitle
+        var part = 1
+        fun label() = if (out.isEmpty()) title else "$title ($part)"
+        fun flush() {
+            val value = buffer.toString().trim()
+            if (value.isNotEmpty()) {
+                out += Section(label(), value)
+                part++
+            }
+            buffer.setLength(0)
+        }
+        reader(file).use { reader ->
+            reader.forEachLine { line ->
+                if (isHeading(line)) {
+                    flush()
+                    title = line.trim().trimStart('#').trim().ifBlank { title }
+                    part = 1
+                } else {
+                    if (buffer.isNotEmpty() && buffer.length + line.length + 1 > MAX_CHARS) flush()
+                    if (buffer.length + line.length + 1 > MAX_CHARS && buffer.isEmpty()) {
+                        var at = 0
+                        while (at < line.length) {
+                            val end = (at + MAX_CHARS).coerceAtMost(line.length)
+                            out += Section(label(), line.substring(at, end))
+                            part++
+                            at = end
+                        }
+                    } else {
+                        if (buffer.isNotEmpty()) buffer.append('\n')
+                        buffer.append(line)
+                    }
+                }
+            }
+        }
+        flush()
+        return out.ifEmpty { listOf(Section(fallbackTitle, "")) }
+    }
+
+    /** Reads HTML in chunks and splits on headings or block tags without one giant byte array. */
+    fun readHtml(file: File, fallbackTitle: String): List<HtmlSlice> {
+        val out = mutableListOf<HtmlSlice>()
+        val buffer = StringBuilder()
+        var title = fallbackTitle
+        var part = 1
+        fun label() = if (out.isEmpty()) title else "$title ($part)"
+        fun flush() {
+            val piece = buffer.toString().trim()
+            if (htmlToText(piece).isNotBlank()) {
+                out += HtmlSlice(label(), piece)
+                part++
+            }
+            buffer.setLength(0)
+        }
+        val chunk = CharArray(8 * 1024)
+        reader(file).use { reader ->
+            while (true) {
+                val read = reader.read(chunk)
+                if (read < 0) break
+                buffer.append(chunk, 0, read)
+                while (htmlToText(buffer.toString()).length > MAX_CHARS) {
+                    val end = blockEnd.findAll(buffer).lastOrNull { it.range.last + 1 < buffer.length }?.range?.last?.plus(1)
+                    if (end == null || end <= 0) break
+                    val piece = buffer.substring(0, end)
+                    buffer.delete(0, end)
+                    if (htmlToText(piece).isNotBlank()) {
+                        out += HtmlSlice(label(), piece.trim())
+                        part++
+                    }
+                }
+            }
+        }
+        val heading = Regex("(?is)<title>(.*?)</title>").find(buffer.toString())?.let { htmlToText(it.groupValues[1]) }?.trim()
+        if (!heading.isNullOrBlank() && title == fallbackTitle && out.isEmpty()) title = heading
+        flush()
+        return out.ifEmpty { listOf(HtmlSlice(title, "")) }
+    }
+
+    private fun reader(file: File): java.io.BufferedReader {
+        val input = file.inputStream().buffered()
+        input.mark(4)
+        val bom = ByteArray(3)
+        val read = input.read(bom)
+        input.reset()
+        val charset: Charset
+        val skip: Long
+        if (read >= 3 && bom[0] == 0xEF.toByte() && bom[1] == 0xBB.toByte() && bom[2] == 0xBF.toByte()) {
+            charset = Charsets.UTF_8
+            skip = 3
+        } else if (read >= 2 && bom[0] == 0xFF.toByte() && bom[1] == 0xFE.toByte()) {
+            charset = Charsets.UTF_16LE
+            skip = 2
+        } else if (read >= 2 && bom[0] == 0xFE.toByte() && bom[1] == 0xFF.toByte()) {
+            charset = Charsets.UTF_16BE
+            skip = 2
+        } else {
+            charset = Charsets.UTF_8
+            skip = 0
+        }
+        if (skip > 0) input.skip(skip)
+        return input.reader(charset).buffered()
     }
 
     fun htmlSlices(fallbackTitle: String, html: String): List<HtmlSlice> {
@@ -107,10 +247,7 @@ internal fun chaptersFromPlain(title: String, text: String): List<EpubChapter> =
 
 internal fun chaptersFromHtml(title: String, html: String): List<EpubChapter> =
     ChapterSplit.htmlSlices(title, html).flatMap { slice ->
-        val text = htmlToText(slice.html).trim()
-        if (text.length <= ChapterSplit.MAX_CHARS) {
-            listOf(EpubChapter(slice.title, xhtmlDocument(slice.title, slice.html), text))
-        } else {
-            chaptersFromPlain(slice.title, text)
+        ChapterSplit.splitMarkup(slice.title, slice.html).map { piece ->
+            EpubChapter(piece.title, xhtmlDocument(piece.title, piece.html), htmlToText(piece.html).trim())
         }
     }

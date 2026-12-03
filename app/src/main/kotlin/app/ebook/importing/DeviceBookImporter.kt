@@ -136,15 +136,25 @@ class DeviceBookImporter(private val context: Context) {
         val listed = library.load(book)?.pages?.getOrNull(index)
         if (listed != null && listed.isFile) return decodeImageFile(listed, targetWidthPx)
         val source = File(dir, "source.bin")
-        if (!source.isFile || book.format != BookFormat.CBZ) return pageBitmap(book, index, targetWidthPx)
-        val name = EbookImporter.comicPageNames(source).getOrNull(index) ?: return null
+        if (!source.isFile) return pageBitmap(book, index, targetWidthPx)
+        if (book.format == BookFormat.PDF) return pageBitmap(book, index, targetWidthPx)
+        if (book.format == BookFormat.DJVU) return djvuBitmap(source, index)
+        if (book.format != BookFormat.CBZ && book.format != BookFormat.CBR) {
+            return pageBitmap(book, index, targetWidthPx)
+        }
         val temp = File.createTempFile("page-", ".img", context.cacheDir)
         return try {
-            java.util.zip.ZipFile(source).use { zip ->
-                val entry = zip.getEntry(name) ?: return null
-                zip.getInputStream(entry).use { input -> temp.outputStream().use { input.copyTo(it) } }
+            val wrote = if (book.format == BookFormat.CBZ) {
+                val name = EbookImporter.comicPageNames(source).getOrNull(index) ?: return null
+                java.util.zip.ZipFile(source).use { zip ->
+                    val entry = zip.getEntry(name) ?: return null
+                    zip.getInputStream(entry).use { input -> temp.outputStream().use { input.copyTo(it) } }
+                }
+                true
+            } else {
+                EbookImporter.copyCbrPage(source, index, temp)
             }
-            decodeImageFile(temp, targetWidthPx)
+            if (!wrote) null else decodeImageFile(temp, targetWidthPx)
         } catch (error: OutOfMemoryError) {
             PdfBitmapCache.evictAll()
             logImport("image page $index ran out of memory", error)
@@ -154,6 +164,36 @@ class DeviceBookImporter(private val context: Context) {
             null
         } finally {
             temp.delete()
+        }
+    }
+
+    private fun djvuBitmap(source: File, index: Int): android.graphics.Bitmap? {
+        return try {
+            val size = IntArray(2)
+            val rgb = DjvuNative.nativeRender(source.absolutePath, index, size)
+            if (rgb == null || size[0] <= 0 || size[1] <= 0) return null
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                size[0],
+                size[1],
+                android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            val pixels = IntArray(size[0] * size[1])
+            var cursor = 0
+            for (pixel in pixels.indices) {
+                val red = rgb[cursor++].toInt() and 0xff
+                val green = rgb[cursor++].toInt() and 0xff
+                val blue = rgb[cursor++].toInt() and 0xff
+                pixels[pixel] = android.graphics.Color.rgb(red, green, blue)
+            }
+            bitmap.setPixels(pixels, 0, size[0], 0, 0, size[0], size[1])
+            bitmap
+        } catch (error: OutOfMemoryError) {
+            PdfBitmapCache.evictAll()
+            logImport("djvu page $index ran out of memory", error)
+            null
+        } catch (error: Exception) {
+            logImport("djvu page $index failed", error)
+            null
         }
     }
 
@@ -187,13 +227,8 @@ class DeviceBookImporter(private val context: Context) {
                     null
                 }
                 else -> {
-                    val pageDir = File(dir, "pages")
-                    val files = EbookImporter.stageFixedPages(source, document.format, pageDir)
-                    if (files.isEmpty()) return "That file has no pages."
-                    val paths = files.map { file ->
-                        file.relativeTo(dir).path.replace('\\', '/')
-                    }
-                    library.updateText(book, document.speakableText, paths, files.size)
+                    if (document.pageCount <= 0) return "That file has no pages."
+                    library.updateText(book, document.speakableText, emptyList(), document.pageCount)
                     null
                 }
             }
@@ -425,9 +460,17 @@ class DeviceBookImporter(private val context: Context) {
                     throw java.io.IOException("DjVu reader is not loaded.", error)
                 }
             }
+            KindleCodecs.djvuPageCount = { file ->
+                try {
+                    DjvuNative.nativePageCount(file.absolutePath)
+                } catch (error: LinkageError) {
+                    throw java.io.IOException("This is a DjVu file, and the DjVu reader is not loaded.", error)
+                }
+            }
         } catch (_: LinkageError) {
             KindleCodecs.huff = null
             KindleCodecs.djvuPages = null
+            KindleCodecs.djvuPageCount = null
         }
     }
 

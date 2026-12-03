@@ -18,4 +18,6 @@ sealed class NativeBook {
 object KindleCodecs {
     @Volatile var huff: ((File) -> NativeBook)? = null
     @Volatile var djvuPages: ((File, File) -> List<File>)? = null
+    /** Page count only. Rendering one page stays on the reader. */
+    @Volatile var djvuPageCount: ((File) -> Int)? = null
 }

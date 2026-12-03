@@ -86,6 +86,31 @@ class ChapterSplitTest {
         assertEquals(ReadMode.PAGES, pages.mode)
     }
 
+    @Test fun headingLessHtmlKeepsItsTags() {
+        val html = "<p><em>AAA</em>${"a".repeat(50_000)}</p><p><em>BBB</em>${"b".repeat(50_000)}</p>"
+        val slices = ChapterSplit.splitMarkup("Doc", html)
+        assertTrue(slices.size > 1)
+        assertTrue(slices.first().html.contains("<em>AAA</em>"))
+        assertFalse(slices.first().html.contains("BBB"))
+        assertTrue(slices.last().html.contains("<em>BBB</em>"))
+    }
+
+    @Test fun textAndHtmlImportStreamTheFile() {
+        val source = File("src/main/kotlin/app/ebook/core/formats/Import.kt").readText()
+        val text = source.substringAfter("private fun readStreamedText").substringBefore("private fun readHtml")
+        val html = source.substringAfter("private fun readHtml").substringBefore("private fun ")
+        assertFalse(text.contains("readBytes()"))
+        assertFalse(html.contains("readBytes()"))
+    }
+
+    @Test fun aTextFileIsSplitWithoutOneByteArray() {
+        val file = file("novel.txt", "Chapter 1\n" + "word ".repeat(20_000) + "\nChapter 2\n" + "line ".repeat(20_000))
+        val sections = ChapterSplit.readPlain(file, "Novel")
+        assertTrue(sections.size >= 2)
+        assertTrue(sections.all { it.text.length <= 80_000 })
+        assertTrue(sections.any { it.title.contains("Chapter 1") })
+    }
+
     private fun file(name: String, text: String) = file(name, text.toByteArray())
 
     private fun file(name: String, bytes: ByteArray): File =
