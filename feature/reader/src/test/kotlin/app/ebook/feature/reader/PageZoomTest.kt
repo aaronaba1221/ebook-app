@@ -15,4 +15,23 @@ class PageZoomTest {
         assertEquals(1, PageZoom.bucket(1f))
         assertEquals(2, PageZoom.bucket(2f))
     }
+
+    @Test fun pinchKeepsTheCentroidAndPanStaysInsideThePage() {
+        val zoomed = PageZoom.zoomAbout(
+            zoom = 1f,
+            newZoom = 2f,
+            panX = 0f,
+            panY = 0f,
+            centroidX = 10f,
+            centroidY = 20f,
+            panDeltaX = 0f,
+            panDeltaY = 0f,
+        )
+        assertEquals(2f, zoomed.zoom)
+        assertEquals(-10f, zoomed.x)
+        assertEquals(-20f, zoomed.y)
+        val clamped = PageZoom.clampPan(-150f, 10f, viewportW = 100f, viewportH = 100f, contentW = 200f, contentH = 80f)
+        assertEquals(-100f, clamped.x)
+        assertEquals(0f, clamped.y)
+    }
 }

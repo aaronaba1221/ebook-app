@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,8 @@ data class ReaderPlaybackBarState(
     val onPlayPause: () -> Unit = {},
     val onPrevious: () -> Unit = {},
     val onNext: () -> Unit = {},
+    val canPrevious: Boolean = true,
+    val canNext: Boolean = true,
     val onSpeed: (Float) -> Unit = {},
     val onOpenPlayer: () -> Unit = {},
 )
@@ -242,7 +245,10 @@ fun ReaderScreen(
                                     title = reading.title,
                                     pageLabel = "${page + 1} / $count",
                                     notice = notice,
-                                    playback = playback,
+                                    playback = playback.copy(
+                                        canPrevious = page > 0,
+                                        canNext = page < count - 1,
+                                    ),
                                     text = Color(colors.text),
                                     onBack = onBack,
                                     onDelete = if (onDelete != null && book != null) {
@@ -672,7 +678,7 @@ private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
     ) {
         TextButton(
             onClick = state.onPrevious,
-            enabled = true,
+            enabled = state.canPrevious,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
         ) { Text("Previous") }
         TextButton(
@@ -681,7 +687,7 @@ private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
         ) { Text(if (state.playing) "Pause" else "Play") }
         TextButton(
             onClick = state.onNext,
-            enabled = true,
+            enabled = state.canNext,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
         ) { Text("Next") }
         Box {
@@ -718,8 +724,10 @@ private fun PageReader(
 ) {
     val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
     var widthPx by remember { mutableIntStateOf(0) }
+    var heightPx by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pan by remember(safe) { mutableStateOf(Offset.Zero) }
+    val currentZoom by rememberUpdatedState(zoom)
     var lastTurnMs by remember { mutableLongStateOf(0L) }
     val bucket = PageZoom.bucket(zoom)
     LaunchedEffect(safe, widthPx, bucket, count) {
@@ -742,12 +750,39 @@ private fun PageReader(
     val image = bitmap
     Box(
         modifier
-            .onSizeChanged { widthPx = it.width }
-            .pointerInput(safe, count, zoom) {
-                detectTransformGestures { _, panChange, zoomChange, _ ->
-                    val next = PageZoom.clamp(zoom * zoomChange)
-                    if (next != zoom) onZoom(next)
-                    if (next > 1.02f) pan += panChange
+            .onSizeChanged {
+                widthPx = it.width
+                heightPx = it.height
+            }
+            .pointerInput(safe, count) {
+                detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                    val current = currentZoom
+                    val next = PageZoom.clamp(current * zoomChange)
+                    val aspect = bitmap?.let { image ->
+                        if (image.width > 0) image.height.toFloat() / image.width else 1.4f
+                    } ?: 1.4f
+                    val moved = PageZoom.zoomAbout(
+                        current,
+                        next,
+                        pan.x,
+                        pan.y,
+                        centroid.x,
+                        centroid.y,
+                        panChange.x,
+                        panChange.y,
+                    )
+                    val contentW = widthPx * next
+                    val contentH = widthPx * aspect * next
+                    val clamped = PageZoom.clampPan(
+                        moved.x,
+                        moved.y,
+                        widthPx.toFloat(),
+                        heightPx.toFloat(),
+                        contentW,
+                        contentH,
+                    )
+                    pan = Offset(clamped.x, clamped.y)
+                    if (next != current) onZoom(next)
                 }
             }
             .pointerInput(safe, count, zoom) {
@@ -787,7 +822,7 @@ private fun PageReader(
                         scaleY = zoom
                         translationX = pan.x
                         translationY = pan.y
-                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        transformOrigin = TransformOrigin(0f, 0f)
                     },
             )
         } else {
