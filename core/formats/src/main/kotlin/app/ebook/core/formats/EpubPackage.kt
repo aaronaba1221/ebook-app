@@ -205,6 +205,52 @@ internal object EpubPackage {
         return out.toByteArray()
     }
 
+    /** One section file at a time. The whole book is not assembled as a single string or byte array. */
+    fun writeSectionDir(dest: File, title: String, authors: List<String>, dir: File, count: Int) {
+        val stubs = (1..count).map { index ->
+            val file = File(dir, "section-%04d.txt".format(index))
+            val heading = file.bufferedReader().use { it.readLine() }.orEmpty().ifBlank { "$title $index" }
+            EpubChapter(heading, "", "")
+        }
+        val spec = EpubSpec(title, authors, stubs)
+        dest.parentFile?.mkdirs()
+        ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(dest))).use { zip ->
+            putStored(zip, "mimetype", "application/epub+zip".toByteArray(Charsets.US_ASCII))
+            putBytes(zip, "META-INF/container.xml", CONTAINER.toByteArray(Charsets.UTF_8))
+            for (index in stubs.indices) {
+                val file = File(dir, "section-%04d.txt".format(index + 1))
+                val raw = if (file.isFile) file.readText() else ""
+                val body = raw.substringAfter('\n', "")
+                val xhtml = xhtmlDocument(stubs[index].title, paragraphsToHtml(body))
+                putBytes(zip, "OEBPS/chap-${index + 1}.xhtml", xhtml.toByteArray(Charsets.UTF_8))
+            }
+            putBytes(zip, "OEBPS/nav.xhtml", nav(title, stubs).toByteArray(Charsets.UTF_8))
+            putBytes(zip, "OEBPS/content.opf", opf(spec, stubs).toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun putBytes(zip: ZipOutputStream, name: String, bytes: ByteArray) {
+        val entry = ZipEntry(name)
+        entry.time = 0L
+        zip.putNextEntry(entry)
+        zip.write(bytes)
+        zip.closeEntry()
+    }
+
+    private fun putStored(zip: ZipOutputStream, name: String, bytes: ByteArray) {
+        val entry = ZipEntry(name)
+        entry.time = 0L
+        entry.method = ZipEntry.STORED
+        entry.size = bytes.size.toLong()
+        entry.compressedSize = bytes.size.toLong()
+        val crc = CRC32()
+        crc.update(bytes)
+        entry.crc = crc.value
+        zip.putNextEntry(entry)
+        zip.write(bytes)
+        zip.closeEntry()
+    }
+
     private val CONTAINER = """
         <?xml version="1.0" encoding="utf-8"?>
         <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -216,24 +262,32 @@ internal object EpubPackage {
 }
 
 internal fun unzipSafely(zipFile: File, dest: File) {
+    ZipSafety.check(zipFile)
     dest.mkdirs()
     val root = dest.canonicalFile
+    var total = 0L
     ZipFile(zipFile).use { zip ->
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
             val entry = entries.nextElement()
             val cleaned = entry.name.replace('\\', '/').trimStart('/')
-            if (cleaned.isEmpty() || cleaned.split('/').any { it == ".." }) continue
+            if (cleaned.isEmpty()) continue
+            if (ZipSafety.isSlip(entry.name)) throw ZipRejected("That archive contains an unsafe path.")
             val target = File(dest, cleaned)
             val canonical = target.canonicalFile
-            if (canonical != root && !canonical.path.startsWith(root.path + File.separator)) continue
+            if (canonical != root && !canonical.path.startsWith(root.path + File.separator)) {
+                throw ZipRejected("That archive contains an unsafe path.")
+            }
             if (entry.isDirectory) {
                 canonical.mkdirs()
             } else {
                 canonical.parentFile?.mkdirs()
-                zip.getInputStream(entry).use { input ->
-                    canonical.outputStream().use { output -> input.copyTo(output) }
+                canonical.outputStream().use { output ->
+                    zip.getInputStream(entry).use { input ->
+                        total += ZipSafety.copyCapped(input, output, ZipSafety.MAX_ENTRY_BYTES)
+                    }
                 }
+                if (total > ZipSafety.MAX_TOTAL_BYTES) throw ZipRejected("That archive expands too far.")
             }
         }
     }

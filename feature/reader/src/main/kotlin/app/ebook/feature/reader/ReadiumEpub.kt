@@ -53,10 +53,12 @@ fun ReadiumEpub(
     highlightOffset: Int = 0,
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
     onRejoinVoice: () -> Unit = {},
+    artBehind: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
+    val appContext = context.applicationContext
     if (activity == null) {
         Text("The Readium navigator needs a fragment host.")
         return
@@ -71,7 +73,7 @@ fun ReadiumEpub(
     var following by remember { mutableStateOf(false) }
 
     LaunchedEffect(file.absolutePath) {
-        when (val opened = ReadiumBooks.open(context, file)) {
+        when (val opened = ReadiumBooks.open(appContext, file)) {
             is ReadiumBooks.Opened.Refused -> {
                 status = opened.message
                 onFailure(opened.message, opened.restricted)
@@ -98,6 +100,7 @@ fun ReadiumEpub(
             factory = { ctx ->
                 FragmentContainerView(ctx).apply {
                     id = containerId
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     host = this
                 }
             },
@@ -136,7 +139,7 @@ fun ReadiumEpub(
         val factory = EpubNavigatorFactory(current)
         fm.fragmentFactory = factory.createFragmentFactory(
             initialLocator = initial.toReadium(),
-            initialPreferences = ReadiumThemes.preferences(theme, scroll),
+            initialPreferences = ReadiumThemes.preferences(theme, scroll, artBehind),
         )
         runCatching {
             fm.commitNow {
@@ -150,8 +153,9 @@ fun ReadiumEpub(
         fragment = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
     }
 
-    LaunchedEffect(fragment, theme, scroll) {
-        fragment?.submitPreferences(ReadiumThemes.preferences(theme, scroll))
+    LaunchedEffect(fragment, theme, scroll, artBehind) {
+        fragment?.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind))
+        if (artBehind) fragment?.view?.let { clearReaderBackground(it) }
     }
 
     LaunchedEffect(fragment) {
@@ -212,6 +216,21 @@ fun ReadiumEpub(
             current.close()
             fragment = null
         }
+    }
+}
+
+private fun clearReaderBackground(view: View, schedule: Boolean = true) {
+    view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    if (view is android.webkit.WebView) {
+        view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    }
+    if (view is android.view.ViewGroup) {
+        for (index in 0 until view.childCount) {
+            clearReaderBackground(view.getChildAt(index), schedule = false)
+        }
+    }
+    if (schedule) {
+        view.post { clearReaderBackground(view, schedule = false) }
     }
 }
 

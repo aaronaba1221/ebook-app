@@ -34,7 +34,7 @@ fun NoticesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             TextButton(onClick = onBack) { Text("Back") }
             Text("Open-source licences & credits", style = MaterialTheme.typography.headlineSmall)
         }
-        items(notices) { n ->
+        items(notices, key = { it.component }) { n ->
             Column(Modifier.padding(vertical = 12.dp)) {
                 Text(n.component, style = MaterialTheme.typography.titleMedium)
                 Text(n.license, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

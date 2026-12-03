@@ -57,43 +57,88 @@ internal object ChapterSplit {
     /** Reads a text file in lines. The whole file is never held as one byte array. */
     fun readPlain(file: File, fallbackTitle: String): List<Section> {
         val out = mutableListOf<Section>()
+        streamPlain(file, fallbackTitle) { out += it }
+        return out.ifEmpty { listOf(Section(fallbackTitle, "")) }
+    }
+
+    /**
+     * Writes each section to its own file and keeps only the first section in memory.
+     * A multi-megabyte TXT with no line breaks stays a sequence of [MAX_CHARS] files.
+     */
+    fun writePlain(file: File, dir: File, fallbackTitle: String): WrittenPlain {
+        dir.mkdirs()
+        var count = 0
+        var first = ""
+        streamPlain(file, fallbackTitle) { section ->
+            count++
+            if (first.isEmpty()) first = section.text
+            File(dir, "section-%04d.txt".format(count)).writeText(section.title + "\n" + section.text)
+        }
+        if (count == 0) {
+            count = 1
+            File(dir, "section-0001.txt").writeText(fallbackTitle + "\n")
+        }
+        return WrittenPlain(count, first, dir)
+    }
+
+    data class WrittenPlain(val count: Int, val firstText: String, val dir: File)
+
+    private fun streamPlain(file: File, fallbackTitle: String, emit: (Section) -> Unit) {
         val buffer = StringBuilder()
         var title = fallbackTitle
+        var emitted = 0
         var part = 1
-        fun label() = if (out.isEmpty()) title else "$title ($part)"
+        fun label() = if (emitted == 0) title else "$title ($part)"
+        fun emitSection(text: String) {
+            val value = text.trim()
+            if (value.isEmpty()) return
+            emit(Section(label(), value))
+            emitted++
+            part++
+        }
         fun flush() {
-            val value = buffer.toString().trim()
-            if (value.isNotEmpty()) {
-                out += Section(label(), value)
-                part++
-            }
+            emitSection(buffer.toString())
             buffer.setLength(0)
         }
         reader(file).use { reader ->
-            reader.forEachLine { line ->
-                if (isHeading(line)) {
+            val buf = CharArray(8 * 1024)
+            val line = StringBuilder()
+            fun takeLine(text: String) {
+                if (isHeading(text)) {
                     flush()
-                    title = line.trim().trimStart('#').trim().ifBlank { title }
+                    title = text.trim().trimStart('#').trim().ifBlank { title }
                     part = 1
-                } else {
-                    if (buffer.isNotEmpty() && buffer.length + line.length + 1 > MAX_CHARS) flush()
-                    if (buffer.length + line.length + 1 > MAX_CHARS && buffer.isEmpty()) {
-                        var at = 0
-                        while (at < line.length) {
-                            val end = (at + MAX_CHARS).coerceAtMost(line.length)
-                            out += Section(label(), line.substring(at, end))
-                            part++
-                            at = end
+                    return
+                }
+                if (buffer.isNotEmpty() && buffer.length + text.length + 1 > MAX_CHARS) flush()
+                if (buffer.isNotEmpty()) buffer.append('\n')
+                buffer.append(text)
+                if (buffer.length >= MAX_CHARS) flush()
+            }
+            while (true) {
+                val n = reader.read(buf)
+                if (n < 0) {
+                    if (line.isNotEmpty()) takeLine(line.toString())
+                    break
+                }
+                var i = 0
+                while (i < n) {
+                    val c = buf[i]
+                    if (c == '\n') {
+                        takeLine(line.toString())
+                        line.setLength(0)
+                    } else if (c != '\r') {
+                        line.append(c)
+                        if (line.length >= MAX_CHARS) {
+                            takeLine(line.toString())
+                            line.setLength(0)
                         }
-                    } else {
-                        if (buffer.isNotEmpty()) buffer.append('\n')
-                        buffer.append(line)
                     }
+                    i++
                 }
             }
         }
         flush()
-        return out.ifEmpty { listOf(Section(fallbackTitle, "")) }
     }
 
     /** Reads HTML in chunks and splits on headings or block tags without one giant byte array. */
@@ -117,11 +162,13 @@ internal object ChapterSplit {
                 val read = reader.read(chunk)
                 if (read < 0) break
                 buffer.append(chunk, 0, read)
-                while (htmlToText(buffer.toString()).length > MAX_CHARS) {
-                    val end = blockEnd.findAll(buffer).lastOrNull { it.range.last + 1 < buffer.length }?.range?.last?.plus(1)
-                    if (end == null || end <= 0) break
-                    val piece = buffer.substring(0, end)
-                    buffer.delete(0, end)
+                while (buffer.length > MAX_CHARS) {
+                    val window = buffer.substring(0, MAX_CHARS.coerceAtMost(buffer.length))
+                    val end = blockEnd.findAll(window).lastOrNull()?.range?.last?.plus(1)
+                    val cut = if (end != null && end > 0) end else MAX_CHARS.coerceAtMost(buffer.length)
+                    if (cut <= 0) break
+                    val piece = buffer.substring(0, cut)
+                    buffer.delete(0, cut)
                     if (htmlToText(piece).isNotBlank()) {
                         out += HtmlSlice(label(), piece.trim())
                         part++
@@ -153,7 +200,7 @@ internal object ChapterSplit {
             charset = Charsets.UTF_16BE
             skip = 2
         } else {
-            charset = Charsets.UTF_8
+            charset = TextCharsets.forFile(file)
             skip = 0
         }
         if (skip > 0) input.skip(skip)

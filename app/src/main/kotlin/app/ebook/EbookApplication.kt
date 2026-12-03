@@ -3,11 +3,24 @@
 package app.ebook
 
 import android.app.Application
+import app.ebook.core.formats.cache.MemoryTrim
 import java.io.File
 
 class EbookApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        AppMemory.appContext = applicationContext
+        AppMemory.install(this)
         CrashLog.install(File(filesDir, "crash.log"))
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AppMemory.trim(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        AppMemory.trim(MemoryTrim.COMPLETE)
     }
 }

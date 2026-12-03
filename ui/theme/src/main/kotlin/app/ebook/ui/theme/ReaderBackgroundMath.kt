@@ -30,8 +30,9 @@ object ReaderBackgroundMath {
     fun effectiveArtUnderGlyphs(artAlpha: Float): Float =
         if (artAlpha <= 0f) 0f else min(artAlpha, MAX_ART_UNDER_TEXT)
 
+    @Suppress("UNUSED_PARAMETER")
     fun showArt(strength: Int, fontScale: Float, pageImageMode: Boolean): Boolean =
-        strength > 0 && fontScale < 1.5f && !pageImageMode
+        strength > 0 && fontScale < 1.5f
 
     /** Page colour over art: `plate * page + (1 - plate) * (artAlpha * art + (1 - artAlpha) * page)`. */
     fun composite(pageArgb: Int, artArgb: Int, artAlpha: Float): Int {

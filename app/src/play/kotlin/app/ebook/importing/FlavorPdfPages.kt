@@ -66,6 +66,10 @@ object FlavorPdfPages {
         drawn ?: PlatformPdfPages.renderBitmapNow(pdf, index, targetWidthPx)
     }
 
+    fun closeOpenDocument() {
+        PdfSessions.closeAll()
+    }
+
     private fun pdfiumPageCount(pdf: File): Int {
         val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
         val document = try {

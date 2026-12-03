@@ -103,6 +103,9 @@ object SafImportPolicy {
 
     fun keepLocalCopy(persistError: Throwable?): Boolean = persistError == null || persistError is SecurityException
 
+    /** A grant already held from an earlier import is reused. Take is only for a new URI. */
+    fun shouldTakePersistable(alreadyHeld: Boolean): Boolean = !alreadyHeld
+
     /** A user delete releases a persisted content URI. It never deletes the provider's file. */
     fun releaseStoredGrant(sourceUri: String): Boolean = sourceUri.startsWith("content:")
 }
@@ -130,8 +133,9 @@ object EbookImporter {
             Kind.DOCX -> runCatching { ZipFormats.convertDocx(file) }.getOrElse { failed(it) }
             Kind.XPS -> runCatching { XpsConvert.convert(file) }.getOrElse { failed(it) }
             Kind.FB2_ZIP -> readFb2Zip(file, name)
-            Kind.FB2 -> runCatching { ZipFormats.convertFb2(file.readBytes(), name.substringBeforeLast('.')) }
-                .getOrElse { failed(it) }
+            Kind.FB2 -> runCatching {
+                ZipFormats.convertFb2(stripFb2Binaries(file.readBytes()), name.substringBeforeLast('.'))
+            }.getOrElse { failed(it) }
             Kind.CBZ -> runCatching { ZipFormats.convertCbz(file) }.getOrElse { failed(it) }
             Kind.CBR -> runCatching { CbrConvert.convert(file) }.getOrElse { failed(it) }
             Kind.MOBI -> runCatching { MobiConvert.convert(file) }.getOrElse { failed(it) }
@@ -172,6 +176,7 @@ object EbookImporter {
         }
         if (isPng(head) || isJpeg(head) || isWebp(head)) return Kind.IMAGE
         if (head.size >= 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()) {
+            ZipSafety.check(file)
             return sniffZip(file)
         }
         if (isMobi(head, file)) return Kind.MOBI
@@ -217,7 +222,7 @@ object EbookImporter {
                         chaptersFromHtml(chapter.title, chapter.xhtml)
                     }
                 }
-                val text = chapters.joinToString("\n\n") { it.text }.trim()
+                val text = boundedSpeakable(chapters)
                 val title = parsed.title.ifBlank { name.substringBeforeLast('.') }
                 val rewritten = chapters.size != parsed.chapters.size
                 ImportResult.Ok(
@@ -326,9 +331,11 @@ object EbookImporter {
     private fun encryptName(window: String): Boolean = Regex("/Encrypt(?![A-Za-z0-9])").containsMatchIn(window)
 
     private fun readFb2Zip(file: File, name: String): ImportResult = runCatching {
+        ZipSafety.check(file)
         ZipFile(file).use { zip ->
             val entry = zip.entries().asSequence().first { it.name.endsWith(".fb2", true) }
-            ZipFormats.convertFb2(zip.getInputStream(entry).use { it.readBytes() }, name.substringBeforeLast('.'))
+            val raw = zip.getInputStream(entry).use { it.readBytes() }
+            ZipFormats.convertFb2(stripFb2Binaries(raw), name.substringBeforeLast('.'))
         }
     }.getOrElse { failed(it) }
 
@@ -358,21 +365,61 @@ object EbookImporter {
 
     private fun readStreamedText(file: File, name: String): ImportResult {
         val title = name.substringBeforeLast('.').ifBlank { "TXT" }
+        if (file.length() > LargeBook.STREAM_BYTES) return readLargePlain(file, title)
         val sections = ChapterSplit.readPlain(file, title)
         val chapters = sections.map { section ->
             EpubChapter(section.title, xhtmlDocument(section.title, paragraphsToHtml(section.text)), section.text)
         }
-        val text = chapters.joinToString("\n\n") { it.text }.trim()
+        val text = boundedSpeakable(chapters)
         return ImportResult.Ok(document(BookFormat.TXT, chapters.firstOrNull()?.title ?: title, emptyList(), text, chapters))
+    }
+
+    private fun readLargePlain(file: File, title: String): ImportResult {
+        val dir = java.nio.file.Files.createTempDirectory("ebook-txt").toFile()
+        val written = ChapterSplit.writePlain(file, dir, title)
+        val epub = File(dir, "book.epub")
+        EpubPackage.writeSectionDir(epub, title, emptyList(), written.dir, written.count)
+        return ImportResult.Ok(
+            ImportedDocument(
+                format = BookFormat.TXT,
+                title = title,
+                authors = emptyList(),
+                fixedLayout = false,
+                mode = ReadMode.REFLOW,
+                speakableText = written.firstText,
+                epubBytes = null,
+                epubSource = epub,
+            ),
+        )
     }
 
     private fun readHtml(file: File, name: String): ImportResult {
         val fallback = name.substringBeforeLast('.').ifBlank { "HTML" }
+        if (file.length() > LargeBook.STREAM_BYTES) return readLargeHtml(file, fallback)
         val slices = ChapterSplit.readHtml(file, fallback)
         val titled = slices.firstOrNull()?.title?.takeIf { it.isNotBlank() } ?: fallback
         val chapters = slices.flatMap { chaptersFromHtml(it.title, it.html) }
-        val text = chapters.joinToString("\n\n") { it.text }.trim()
+        val text = boundedSpeakable(chapters)
         return ImportResult.Ok(document(BookFormat.HTML, titled, emptyList(), text, chapters))
+    }
+
+    private fun readLargeHtml(file: File, title: String): ImportResult {
+        val dir = java.nio.file.Files.createTempDirectory("ebook-html").toFile()
+        val written = ChapterSplit.writePlain(file, dir, title)
+        val epub = File(dir, "book.epub")
+        EpubPackage.writeSectionDir(epub, title, emptyList(), written.dir, written.count)
+        return ImportResult.Ok(
+            ImportedDocument(
+                format = BookFormat.HTML,
+                title = title,
+                authors = emptyList(),
+                fixedLayout = false,
+                mode = ReadMode.REFLOW,
+                speakableText = written.firstText,
+                epubBytes = null,
+                epubSource = epub,
+            ),
+        )
     }
 
     private fun readMarkdown(file: File, name: String): ImportResult {
@@ -517,8 +564,30 @@ object EbookImporter {
         if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
             return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
         }
-        return bytes.toString(Charsets.UTF_8)
+        return TextCharsets.decode(bytes)
     }
+
+    private fun boundedSpeakable(chapters: List<EpubChapter>): String {
+        var total = 0
+        for (chapter in chapters) {
+            total += chapter.text.length
+            if (total > LargeBook.STREAM_BYTES) {
+                return chapters.firstOrNull()?.text?.take(ChapterSplit.MAX_CHARS).orEmpty()
+            }
+        }
+        return chapters.joinToString("\n\n") { it.text }.trim()
+    }
+
+    private fun stripFb2Binaries(bytes: ByteArray): ByteArray {
+        val text = bytes.toString(Charsets.ISO_8859_1)
+        if (!text.contains("<binary", ignoreCase = true)) return bytes
+        val stripped = Regex("(?is)<binary\\b[^>]*>.*?</binary>").replace(text, "")
+        return stripped.toByteArray(Charsets.ISO_8859_1)
+    }
+}
+
+internal object LargeBook {
+    const val STREAM_BYTES = 2L * 1024L * 1024L
 }
 
 /**

@@ -414,6 +414,8 @@ object HtmlInliner {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 6
     }
 
+    fun clearMemory() = synchronized(cache) { cache.clear() }
+
     fun inline(
         html: String,
         baseDir: File,
@@ -422,6 +424,7 @@ object HtmlInliner {
         textColorHex: String? = null,
     ): String {
         val key = html.length.toString() + ":" + html.hashCode() + ":" + baseDir.path + ":" + sandbox.path + ":" + transparentPage + ":" + textColorHex
+        if (html.length > 200_000) return inlineUncached(html, baseDir, sandbox, transparentPage, textColorHex)
         synchronized(cache) { cache[key] }?.let { return it }
         val built = inlineUncached(html, baseDir, sandbox, transparentPage, textColorHex)
         synchronized(cache) { cache[key] = built }

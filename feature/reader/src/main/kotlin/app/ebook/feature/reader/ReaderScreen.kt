@@ -184,13 +184,14 @@ fun ReaderScreen(
         isIdle = idle && chrome.resumed,
         speaking = chrome.speaking,
     )
-    Box(modifier.fillMaxSize().background(Color(colors.page))) {
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().background(Color(colors.page)))
         if (showArt) {
             ReaderArtBackground(
                 slug = chrome.themeSlug,
                 strength = chrome.backgroundStrength,
                 playLoop = playLoop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.matchParentSize(),
             )
         }
         Column(
@@ -199,7 +200,7 @@ fun ReaderScreen(
         ) {
             TextPlate(
                 Color(colors.page),
-                ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(chrome.backgroundStrength)),
+                if (pageMode) 0f else ReaderBackgroundMath.textPlateAlpha(ReaderBackgroundMath.artAlpha(chrome.backgroundStrength)),
                 Modifier.weight(1f),
             ) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -307,6 +308,7 @@ fun ReaderScreen(
                             initial = initialLocator,
                             theme = chrome.pageTheme,
                             scroll = layout == ReaderLayout.SCROLL,
+                            artBehind = showArt,
                             onReady = onReadiumText,
                             onMoved = onReadiumMoved,
                             onTurned = onReadiumTurned,
@@ -849,10 +851,11 @@ private fun PageReader(
         val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
         if (widthPx <= 0 || count <= 0) return@LaunchedEffect
         bitmap = onLoadPage(safe, width)
-        for (neighbor in listOf(safe + 1, safe - 1)) {
-            if (!isActive || neighbor !in 0 until count) continue
+        for (neighbor in app.ebook.core.formats.cache.PageWindow.prefetch(safe, count)) {
+            if (!isActive) return@LaunchedEffect
             onLoadPage(neighbor, width)
         }
+        onLoadPage(safe, width)
     }
     LaunchedEffect(safe, speaking) {
         if (!speaking) {

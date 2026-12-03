@@ -140,7 +140,7 @@ class LookaheadSynthesisQueue(
                 // stall the producer. The in-flight gate still caps how many
                 // sentences are synthesised at once. A rendezvous channel made
                 // N+1 wait until N's audio had been written.
-                val out = Channel<SynthesisQueueEvent>(32)
+                val out = Channel<SynthesisQueueEvent>(2)
                 val producer = launch {
                     try {
                         for (sentence in sentences) {

@@ -69,18 +69,24 @@ data class ReadiumSpan(
  * concatenation of the segment texts the iterator returned, which are the display strings.
  */
 object ReadiumNarration {
+    /** Narration stays a window of text. The navigator still pages the rest of the book. */
+    const val MAX_CHARS = 400_000
     suspend fun spans(publication: Publication): List<ReadiumSpan> {
         val content = publication.content() ?: return emptyList()
         val pieces = ArrayList<String>()
         val locators = ArrayList<Locator>()
         val iterator = content.iterator()
+        var chars = 0
         while (iterator.hasNext()) {
+            if (chars >= MAX_CHARS) break
             val element = iterator.next()
             if (element !is Content.TextElement) continue
             for (segment in element.segments) {
                 if (segment.text.isEmpty()) continue
+                if (chars >= MAX_CHARS) break
                 pieces += segment.text
                 locators += segment.locator
+                chars += segment.text.length
             }
         }
         val assembled = DisplayText.assemble(pieces)

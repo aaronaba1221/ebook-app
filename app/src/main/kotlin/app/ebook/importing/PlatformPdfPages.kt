@@ -33,7 +33,7 @@ import kotlin.math.min
 internal object PlatformPdfPages {
     fun pageCount(pdf: File): Int = PdfRenderGate.call(pdf) { pageCountNow(pdf) }
 
-    internal fun pageCountNow(pdf: File): Int = open(pdf).use { renderer ->
+    internal fun pageCountNow(pdf: File): Int = PdfSessions.withRenderer(pdf) { renderer ->
         PdfRenderTrace.last = "framework:${renderer.pageCount} bytes=${pdf.length()}"
         renderer.pageCount
     }
@@ -68,14 +68,14 @@ internal object PlatformPdfPages {
         onPage: (Int) -> Unit = {},
     ): List<File> {
         pageDir.mkdirs()
-        return open(pdf).use { renderer ->
+        return PdfSessions.withRenderer(pdf) { renderer ->
             val last = minOf(endExclusive, renderer.pageCount)
             val written = ArrayList<File>((last - start).coerceAtLeast(0))
             for (index in start until last) {
                 if (!isActive()) throw CancellationException("PDF render cancelled")
                 renderer.openPage(index).use { page ->
                     val size = pdfPixelSize(page.width, page.height)
-                    val bitmap = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
+                    val bitmap = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.RGB_565)
                     bitmap.eraseColor(Color.WHITE)
                     val matrix = Matrix()
                     val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
@@ -98,14 +98,14 @@ internal object PlatformPdfPages {
         return if (index < 0) {
             null
         } else {
-            open(pdf).use { renderer ->
+            PdfSessions.withRenderer(pdf) { renderer ->
                 if (index >= renderer.pageCount) {
                     null
                 } else {
                     renderer.openPage(index).use { page ->
                         val size = pdfScreenSize(page.width, page.height, targetWidthPx)
                         val bitmap = try {
-                            Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
+                            RenderedBitmapPool.take(size.first, size.second)
                         } catch (error: OutOfMemoryError) {
                             PdfBitmapCache.evictAll()
                             PdfRenderTrace.last = "oom:${error.message}"
@@ -124,11 +124,49 @@ internal object PlatformPdfPages {
             }
         }
     }
+}
 
-    private fun open(pdf: File): PdfRenderer {
+internal object PdfSessions {
+    private val lock = Any()
+    private val open = HashMap<String, Pair<PdfRenderer, ParcelFileDescriptor>>()
+
+    fun <T> withRenderer(pdf: File, block: (PdfRenderer) -> T): T {
+        val key = pdf.absolutePath
+        val renderer = synchronized(lock) {
+            val existing = open[key]
+            if (existing != null) {
+                existing.first
+            } else {
+                val created = openRenderer(pdf)
+                open[key] = created
+                created.first
+            }
+        }
+        return synchronized(renderer) { block(renderer) }
+    }
+
+    fun close(path: String) {
+        val held = synchronized(lock) { open.remove(path) } ?: return
+        runCatching { held.first.close() }
+        runCatching { held.second.close() }
+    }
+
+    fun closeAll() {
+        val held = synchronized(lock) {
+            val copy = open.values.toList()
+            open.clear()
+            copy
+        }
+        held.forEach { (renderer, fd) ->
+            runCatching { renderer.close() }
+            runCatching { fd.close() }
+        }
+    }
+
+    private fun openRenderer(pdf: File): Pair<PdfRenderer, ParcelFileDescriptor> {
         val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
         Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
-        return PdfRenderer(fd)
+        return PdfRenderer(fd) to fd
     }
 }
 
@@ -175,6 +213,7 @@ internal object PdfRenderGate {
             future.cancel(true)
             threads.remove(key, exec)
             exec.shutdownNow()
+            PdfSessions.close(key)
             PdfRenderTrace.last = "stalled:${pdf.length()}"
             throw IllegalStateException("This PDF made no progress for 60 seconds.")
         } catch (failed: ExecutionException) {
@@ -184,31 +223,68 @@ internal object PdfRenderGate {
 }
 
 /**
- * A few screen-sized pages. Entries are dropped, not recycled, because the
- * reader may still be drawing the bitmap that just left the cache.
+ * Screen-sized pages, capped by a fraction of the memory class.
+ * Evicted bitmaps go back to [RenderedBitmapPool] or are recycled.
+ * The reader checks [Bitmap.isRecycled] before drawing.
  */
 internal object PdfBitmapCache {
-    private const val MAX = 5
-    private val lock = Any()
-    private val map = object : LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > MAX
+    private val lru = app.ebook.core.formats.cache.ByteBudgetLru<Bitmap>(
+        maxBytes = app.ebook.core.formats.cache.PageCacheBudget.bytes(128),
+        sizeOf = { bitmap -> if (bitmap.isRecycled) 0L else bitmap.allocationByteCount.toLong() },
+        onEvict = { _, bitmap -> RenderedBitmapPool.offer(bitmap) },
+    )
+
+    fun setBudget(bytes: Long) {
+        lru.maxBytes = bytes
     }
 
-    fun get(key: String): Bitmap? = synchronized(lock) {
-        val hit = map[key] ?: return null
-        if (hit.isRecycled) {
-            map.remove(key)
-            null
-        } else {
-            hit
+    fun bytes(): Long = lru.bytes
+
+    fun get(key: String): Bitmap? {
+        val hit = lru.get(key) ?: return null
+        if (hit.isRecycled) return null
+        return hit
+    }
+
+    fun put(key: String, bitmap: Bitmap) {
+        if (!bitmap.isRecycled) lru.put(key, bitmap)
+    }
+
+    fun evictAll() {
+        lru.clear()
+        RenderedBitmapPool.clear()
+    }
+}
+
+internal object RenderedBitmapPool {
+    private const val SLOTS = 3
+    private val spare = ArrayDeque<Bitmap>()
+
+    fun take(width: Int, height: Int): Bitmap {
+        synchronized(spare) {
+            val index = spare.indexOfFirst { it.width == width && it.height == height && !it.isRecycled }
+            if (index >= 0) {
+                val bitmap = spare.removeAt(index)
+                bitmap.eraseColor(Color.WHITE)
+                return bitmap
+            }
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+    }
+
+    fun offer(bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
+        synchronized(spare) {
+            if (spare.size >= SLOTS) bitmap.recycle() else spare.addLast(bitmap)
         }
     }
 
-    fun put(key: String, bitmap: Bitmap) = synchronized(lock) {
-        if (!bitmap.isRecycled) map[key] = bitmap
+    fun clear() {
+        synchronized(spare) {
+            spare.forEach { bitmap -> runCatching { if (!bitmap.isRecycled) bitmap.recycle() } }
+            spare.clear()
+        }
     }
-
-    fun evictAll() = synchronized(lock) { map.clear() }
 }
 
 internal fun writePdfPng(pageDir: File, index: Int, bitmap: Bitmap): File {
