@@ -68,7 +68,7 @@ internal object PlatformPdfPages {
         onPage: (Int) -> Unit = {},
     ): List<File> {
         pageDir.mkdirs()
-        open(pdf).use { renderer ->
+        return open(pdf).use { renderer ->
             val last = minOf(endExclusive, renderer.pageCount)
             val written = ArrayList<File>((last - start).coerceAtLeast(0))
             for (index in start until last) {
