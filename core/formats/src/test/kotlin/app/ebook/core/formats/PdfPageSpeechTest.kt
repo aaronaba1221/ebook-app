@@ -14,8 +14,9 @@ class PdfPageSpeechTest {
         assertEquals(0, cue.page)
         assertEquals("Page one speaks.", cue.text)
         assertNull(cue.message)
-        assertEquals(PdfPageSpeech.EMPTY_MESSAGE, PdfPageSpeech.play(pages, 1).message)
-        assertEquals("", PdfPageSpeech.play(pages, 1).text)
+        val blank = PdfPageSpeech.play(listOf(""), 0)
+        assertEquals(PdfPageSpeech.EMPTY_MESSAGE, blank.message)
+        assertEquals("", blank.text)
     }
 
     @Test fun offsetsMapBackToThePageThatWasSpoken() {
@@ -26,12 +27,14 @@ class PdfPageSpeechTest {
         assertEquals(0, PdfPageSpeech.pageAt(pages, 0))
     }
 
-    @Test fun finishingAPageAdvancesAndTheLastPageStops() {
-        val next = PdfPageSpeech.afterPage(pages, 0)
-        assertEquals(1, next?.page)
-        assertEquals(PdfPageSpeech.EMPTY_MESSAGE, next?.message)
-        val spoken = PdfPageSpeech.afterPage(pages, 1)
-        assertEquals("Scanned words.", spoken?.text)
+    @Test fun aBlankPageIsSkippedAndTheEndStops() {
+        val skipped = PdfPageSpeech.afterPage(pages, 0)
+        assertEquals(2, skipped?.page)
+        assertEquals("Scanned words.", skipped?.text)
+        assertEquals(PdfPageSpeech.EMPTY_MESSAGE, skipped?.message)
         assertNull(PdfPageSpeech.afterPage(pages, 2))
+        val started = PdfPageSpeech.play(pages, 1)
+        assertEquals(2, started.page)
+        assertEquals("Scanned words.", started.text)
     }
 }

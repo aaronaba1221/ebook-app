@@ -314,6 +314,40 @@ class MainActivity : ComponentActivity() {
                 }
                 return true
             }
+            fun speakPdf(start: Int) {
+                val book = openBook ?: return
+                val count = reading?.pageCount ?: return
+                if (start >= count) return
+                scope.launch {
+                    var page = start
+                    var skipped = 0
+                    while (page < count) {
+                        val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, page) }
+                        val cue = PdfPageSpeech.play(listOf(text), 0)
+                        if (cue.text.isNotBlank()) {
+                            playbackNotice = if (skipped > 0) PdfPageSpeech.EMPTY_MESSAGE else null
+                            placeTouched = true
+                            chapterIndex = page
+                            savedChar = 0
+                            savedSentence = 0
+                            val pageTitle = "Page ${page + 1}"
+                            chapterTitle = pageTitle
+                            chapterPlain = cue.text
+                            reportedPlain = cue.text
+                            reportedTitle = pageTitle
+                            readAloud(cue.text, pageTitle, null)
+                            val follow = page + 1
+                            if (follow < count) withContext(Dispatchers.IO) { importer.pageSpeech(book, follow) }
+                            return@launch
+                        }
+                        skipped++
+                        playbackNotice = PdfPageSpeech.EMPTY_MESSAGE
+                        placeTouched = true
+                        chapterIndex = page
+                        page++
+                    }
+                }
+            }
             LaunchedEffect(stack.last()) {
                 if (stack.last() != Routes.READER && stack.last() != Routes.PLAYER) return@LaunchedEffect
                 withContext(Dispatchers.IO) {
@@ -387,18 +421,7 @@ class MainActivity : ComponentActivity() {
                 savedChar = 0
                 savedSentence = 0
                 if (pages) {
-                    val book = openBook ?: return@LaunchedEffect
-                    val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, next) }
-                    val cue = PdfPageSpeech.play(listOf(text), 0)
-                    if (cue.message != null) {
-                        playbackNotice = cue.message
-                        return@LaunchedEffect
-                    }
-                    reportedIndex = next
-                    reportedTitle = "Page ${next + 1}"
-                    reportedPlain = cue.text
-                    val following = PdfPageSpeech.nextPage(next, count)
-                    if (following != null) withContext(Dispatchers.IO) { importer.pageSpeech(book, following) }
+                    speakPdf(next)
                 } else if (prefetchedNext == next && prefetchedPlain.isNotBlank()) {
                     reportedIndex = next
                     reportedTitle = prefetchedTitle
@@ -536,19 +559,7 @@ class MainActivity : ComponentActivity() {
                                     if (active && movedChapter) {
                                         pendingNarration = place
                                     } else if (active && pageMode) {
-                                        val book = openBook
-                                        val page = place.chapter
-                                        if (book != null) {
-                                            scope.launch {
-                                                val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, page) }
-                                                val cue = PdfPageSpeech.play(listOf(text), 0)
-                                                playbackNotice = cue.message
-                                                if (cue.text.isNotBlank()) {
-                                                    chapterPlain = cue.text
-                                                    readAloud(cue.text, "Page ${page + 1}", null)
-                                                }
-                                            }
-                                        }
+                                        speakPdf(place.chapter)
                                     } else if (active) {
                                         val text = reportedPlain.ifBlank { chapterPlain }
                                         if (text.isBlank()) {
@@ -607,29 +618,7 @@ class MainActivity : ComponentActivity() {
                                         if (speaking && controls != null) {
                                             controls.pause()
                                         } else if (pdf) {
-                                            val book = openBook
-                                            val page = chapterIndex
-                                            if (book != null) {
-                                                scope.launch {
-                                                    val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, page) }
-                                                    val cue = PdfPageSpeech.play(listOf(text), 0)
-                                                    if (cue.message != null) {
-                                                        playbackNotice = cue.message
-                                                    } else {
-                                                        playbackNotice = null
-                                                        val pageTitle = "Page ${page + 1}"
-                                                        chapterTitle = pageTitle
-                                                        chapterPlain = cue.text
-                                                        reportedPlain = cue.text
-                                                        reportedTitle = pageTitle
-                                                        readAloud(cue.text, pageTitle, savedChar.takeIf { it > 0 })
-                                                        val following = PdfPageSpeech.nextPage(page, reading?.pageCount ?: 0)
-                                                        if (following != null) {
-                                                            withContext(Dispatchers.IO) { importer.pageSpeech(book, following) }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            speakPdf(chapterIndex)
                                         } else {
                                             val text = reportedPlain.ifBlank { chapterPlain }
                                             val title = reportedTitle.ifBlank { chapterTitle }
@@ -645,22 +634,11 @@ class MainActivity : ComponentActivity() {
                                         if (pdf) {
                                             val next = app.ebook.feature.reader.ReaderNav.step(chapterIndex, reading?.pageCount ?: 0, -1)
                                             if (next != null) {
-                                                placeTouched = true
-                                                chapterIndex = next
-                                                savedChar = 0
-                                                if (speaking || playbackChapter >= 0) {
-                                                    val book = openBook
-                                                    if (book != null) {
-                                                        scope.launch {
-                                                            val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, next) }
-                                                            val cue = PdfPageSpeech.play(listOf(text), 0)
-                                                            playbackNotice = cue.message
-                                                            if (cue.text.isNotBlank()) {
-                                                                chapterPlain = cue.text
-                                                                readAloud(cue.text, "Page ${next + 1}", null)
-                                                            }
-                                                        }
-                                                    }
+                                                if (speaking || playbackChapter >= 0) speakPdf(next)
+                                                else {
+                                                    placeTouched = true
+                                                    chapterIndex = next
+                                                    savedChar = 0
                                                 }
                                             }
                                         } else {
@@ -672,22 +650,11 @@ class MainActivity : ComponentActivity() {
                                         if (pdf) {
                                             val next = PdfPageSpeech.nextPage(chapterIndex, reading?.pageCount ?: 0)
                                             if (next != null) {
-                                                placeTouched = true
-                                                chapterIndex = next
-                                                savedChar = 0
-                                                if (speaking || playbackChapter >= 0) {
-                                                    val book = openBook
-                                                    if (book != null) {
-                                                        scope.launch {
-                                                            val text = withContext(Dispatchers.IO) { importer.pageSpeech(book, next) }
-                                                            val cue = PdfPageSpeech.play(listOf(text), 0)
-                                                            playbackNotice = cue.message
-                                                            if (cue.text.isNotBlank()) {
-                                                                chapterPlain = cue.text
-                                                                readAloud(cue.text, "Page ${next + 1}", null)
-                                                            }
-                                                        }
-                                                    }
+                                                if (speaking || playbackChapter >= 0) speakPdf(next)
+                                                else {
+                                                    placeTouched = true
+                                                    chapterIndex = next
+                                                    savedChar = 0
                                                 }
                                             }
                                         } else {

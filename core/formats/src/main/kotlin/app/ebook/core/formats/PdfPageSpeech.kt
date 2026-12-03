@@ -40,16 +40,33 @@ object PdfPageSpeech {
 
     fun nextPage(index: Int, count: Int): Int? = if (index >= 0 && index + 1 < count) index + 1 else null
 
-    /** What Play should speak for this page, or a message when the page has no text. */
+    /**
+     * The next page that has text, starting at [start]. Blank pages are skipped.
+     * [Cue.message] is set when at least one blank page was passed. Null means the
+     * book has no further readable page.
+     */
+    fun nextReadable(pages: List<String>, start: Int): Cue? {
+        if (pages.isEmpty() || start >= pages.size) return null
+        var skipped = 0
+        for (index in start.coerceAtLeast(0) until pages.size) {
+            val text = textAt(pages, index)
+            if (text.isNotBlank()) {
+                return Cue(index, text, if (skipped > 0) EMPTY_MESSAGE else null)
+            }
+            skipped++
+        }
+        return null
+    }
+
+    /** What Play should speak from this page onward. */
     fun play(pages: List<String>, index: Int): Cue {
-        val page = index.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-        val text = textAt(pages, page)
-        return if (text.isBlank()) Cue(page, "", EMPTY_MESSAGE) else Cue(page, text, null)
+        return nextReadable(pages, index) ?: Cue(
+            index.coerceAtLeast(0),
+            "",
+            EMPTY_MESSAGE,
+        )
     }
 
     /** The page narration should open after the current one finishes. */
-    fun afterPage(pages: List<String>, index: Int): Cue? {
-        val next = nextPage(index, pages.size) ?: return null
-        return play(pages, next)
-    }
+    fun afterPage(pages: List<String>, index: Int): Cue? = nextReadable(pages, index + 1)
 }
