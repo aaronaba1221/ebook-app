@@ -20,6 +20,9 @@ class TestJournalTest {
         assertEquals(TestVerdict.OK, TestMatch.judge("page 2", "page 2"))
         assertEquals(TestVerdict.MISMATCH, TestMatch.judge("page 3", "page 2"))
         assertEquals(TestVerdict.MISMATCH, TestMatch.judge("start at offset 10", "timeout"))
+        assertEquals(TestVerdict.OK, TestMatch.judge("offset 185", "offset=185"))
+        assertEquals(TestVerdict.OK, TestMatch.judge("mark follows playhead offset 185", "offset=190 word=app"))
+        assertEquals(TestVerdict.MISMATCH, TestMatch.judge("offset 185", "offset=900"))
     }
 
     @Test fun theRingKeepsTheNewestEntriesAndReloads() {

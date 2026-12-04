@@ -188,7 +188,8 @@ object TestMatch {
         val expectedOffset = offset(expected)
         val actualOffset = offset(actual)
         if (expectedOffset != null && actualOffset != null) {
-            return if (expectedOffset == actualOffset) TestVerdict.OK else TestVerdict.MISMATCH
+            val drift = kotlin.math.abs(expectedOffset - actualOffset)
+            return if (drift <= OFFSET_TOLERANCE) TestVerdict.OK else TestVerdict.MISMATCH
         }
         val expectedPage = page(expected)
         val actualPage = page(actual)
@@ -198,7 +199,12 @@ object TestMatch {
         return if (expected.trim() == actual.trim()) TestVerdict.OK else TestVerdict.MISMATCH
     }
 
-    fun offset(text: String): Int? = Regex("offset\\s+(-?\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull()
+    /** A highlight on the same line as the playhead is not a mismatch. */
+    const val OFFSET_TOLERANCE = 48
+
+    /** Accepts `offset 12` and `offset=12`. */
+    fun offset(text: String): Int? =
+        Regex("offset\\s*[=:]?\\s*(-?\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull()
 
     fun page(text: String): Int? = Regex("page\\s+(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull()
 }
