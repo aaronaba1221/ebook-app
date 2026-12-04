@@ -46,4 +46,28 @@ class SpineNarrationTest {
         assertTrue(narration.retainedChars() <= "text-4".length + "text-5".length)
         assertEquals("c5", narration.advance()?.id)
     }
+
+    @Test fun focusMatchesTheFileNameWhenTheDirectoryDiffers() = runBlocking {
+        val chapters = listOf(
+            NarrationChapter("/OEBPS/contents.xhtml", "Contents of the book."),
+            NarrationChapter("/OEBPS/chapter1.xhtml", "Chapter I starts here."),
+        ).iterator()
+        val narration = SpineNarration(pull = { if (chapters.hasNext()) chapters.next() else null })
+        narration.start()
+        val focused = narration.focus("chapter1.xhtml")
+        assertEquals("chapter1.xhtml", ResourceRef.key(focused?.id.orEmpty()))
+        assertTrue(focused?.text?.startsWith("Chapter I") == true)
+    }
+
+    @Test fun advanceSkipsABlankSeparatorAndReadsTheNextChapter() = runBlocking {
+        val chapters = listOf(
+            NarrationChapter("contents.xhtml", "Contents of the book."),
+            NarrationChapter("blank.xhtml", "*******"),
+            NarrationChapter("chapter1.xhtml", "Chapter I starts here."),
+        ).iterator()
+        val narration = SpineNarration(pull = { if (chapters.hasNext()) chapters.next() else null })
+        narration.start()
+        val next = narration.advanceSpeakable()
+        assertEquals("chapter1.xhtml", next?.id)
+    }
 }

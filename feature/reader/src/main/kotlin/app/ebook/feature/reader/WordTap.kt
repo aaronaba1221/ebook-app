@@ -271,6 +271,30 @@ object PageTap {
     }
 
     /**
+     * A text page whose word boxes are missing still has line rectangles.
+     * The tap's horizontal position picks the word inside that line.
+     */
+    fun wordOnLine(text: String, lines: List<PageSpan>, xFraction: Float, yFraction: Float): Int? {
+        if (text.isEmpty() || lines.isEmpty()) return null
+        fun pick(y: Float): Int? {
+            val line = lines.firstOrNull { span ->
+                span.end > span.start &&
+                    xFraction >= span.left && xFraction <= span.right &&
+                    y >= span.top && y <= span.bottom
+            } ?: return null
+            val width = (line.right - line.left).coerceAtLeast(0.0001f)
+            val fraction = ((xFraction - line.left) / width).coerceIn(0f, 0.999f)
+            val at = (line.start + ((line.end - line.start) * fraction).toInt())
+                .coerceIn(line.start, (line.end - 1).coerceAtLeast(line.start))
+                .coerceIn(0, text.lastIndex)
+            var start = at
+            while (start > line.start && start > 0 && !text[start - 1].isWhitespace()) start--
+            return start
+        }
+        return pick(yFraction) ?: pick(1f - yFraction)
+    }
+
+    /**
      * Page fractions for a tap in the reader box. The page image is scaled about the top left.
      * A point outside the image is not a word.
      */

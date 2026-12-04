@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.reader
+
+import app.ebook.core.model.Locator
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * Activity recreate leaves the navigator fragment registered against the destroyed
+ * container. The new composition has a different host id, so the fragment is not
+ * on screen. Reusing it is the blank page; replacing it is what shows the book again.
+ */
+class NavigatorAttachTest {
+    @Test fun aFragmentInTheLiveContainerIsReused() {
+        assertTrue(NavigatorAttach.reuse(fragmentParentId = 44, hostId = 44, attachedToHost = true))
+    }
+
+    @Test fun aFragmentFromTheDestroyedActivityIsReplaced() {
+        assertFalse(NavigatorAttach.reuse(fragmentParentId = 7, hostId = 44, attachedToHost = false))
+        assertFalse(NavigatorAttach.reuse(fragmentParentId = 44, hostId = 44, attachedToHost = false))
+        assertFalse(NavigatorAttach.reuse(fragmentParentId = -1, hostId = 44, attachedToHost = false))
+    }
+
+    @Test fun aSavedWordIsNotTheStartOfTheBook() {
+        val parked = Locator.reflowStart().withResume(6499, 12, "x".repeat(8000))
+        assertTrue(ResumePlace.awayFromStart(parked.charOffset(), parked.progression))
+        val start = Locator.reflowStart()
+        assertFalse(ResumePlace.awayFromStart(start.charOffset(), start.progression))
+    }
+
+    @Test fun aSpineHrefMatchesOnTheFileName() {
+        assertTrue(ResourceRef.same("/OEBPS/chapter1.xhtml", "chapter1.xhtml"))
+        assertFalse(ResourceRef.same("/OEBPS/contents.xhtml", "/OEBPS/chapter1.xhtml"))
+        assertEquals("chapter1.xhtml", ResourceRef.key("/OEBPS/chapter1.xhtml#frag"))
+    }
+}

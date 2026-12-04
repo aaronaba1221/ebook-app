@@ -1050,6 +1050,7 @@ private fun PageReader(
                                 val pageText = layoutNow?.text.orEmpty().ifBlank { spokenText }
                                 val word = fractions?.let { (x, y) ->
                                     PageTap.wordStart(layoutNow?.words.orEmpty(), x, y)
+                                        ?: layoutNow?.let { PageTap.wordOnLine(it.text, it.lines, x, y) }
                                 }
                                 val now = android.os.SystemClock.uptimeMillis()
                                 ebookTts("page-tap x=${origin.x.toInt()} y=${origin.y.toInt()} word=${word ?: "none"}")

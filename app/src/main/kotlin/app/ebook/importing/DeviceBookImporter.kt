@@ -136,7 +136,7 @@ class DeviceBookImporter(private val context: Context) {
         val textFile = File(dir, "pages/text-%04d.txt".format(index + 1))
         val boxFile = File(dir, "pages/boxes-%04d.txt".format(index + 1))
         if (textFile.isFile && boxFile.isFile) {
-            return@withContext PageLayout.decode(textFile.readText(), boxFile.readText())
+            return@withContext PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
         }
         val source = File(dir, "source.bin")
         val hash = if (source.isFile) sourceHash(book, source) else null
@@ -144,7 +144,7 @@ class DeviceBookImporter(private val context: Context) {
             val textHit = pageDisk().get(hash, "ocr-text", index.toString())
             val boxHit = pageDisk().get(hash, "ocr-box", index.toString())
             if (textHit != null && boxHit != null) {
-                val layout = PageLayout.decode(textHit.readText(), boxHit.readText())
+                val layout = PageLayout.fitFractions(PageLayout.decode(textHit.readText(), boxHit.readText()))
                 textFile.parentFile?.mkdirs()
                 textFile.writeText(layout.text)
                 boxFile.writeText(layout.encodeBoxes())
@@ -170,7 +170,7 @@ class DeviceBookImporter(private val context: Context) {
                 }
             }
         }
-        layout
+        PageLayout.fitFractions(layout)
     }
 
     /**

@@ -87,7 +87,7 @@ fun ReadiumEpub(
     var status by remember(file.absolutePath) { mutableStateOf("Opening…") }
     var publication by remember(file.absolutePath) { mutableStateOf<org.readium.r2.shared.publication.Publication?>(null) }
     var spans by remember(file.absolutePath) { mutableStateOf<List<ReadiumSpan>>(emptyList()) }
-    val containerId = remember { View.generateViewId() }
+    val containerId = remember { ReadiumRestore.containerId() }
     var host by remember { mutableStateOf<FragmentContainerView?>(null) }
     var fragment by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
     var userMoved by remember { mutableStateOf(false) }
@@ -97,6 +97,7 @@ fun ReadiumEpub(
     var narrationStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var consumedStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var followedHref by remember(file.absolutePath) { mutableStateOf<String?>(null) }
+    var appliedResume by remember(file.absolutePath) { mutableStateOf(false) }
     var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
     var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
     var arrowUntil by remember { mutableLongStateOf(0L) }
@@ -192,9 +193,18 @@ fun ReadiumEpub(
         val view = host ?: return@LaunchedEffect
         val fm = activity.supportFragmentManager
         val restored = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
-        if (restored != null) {
+        val parentId = (restored?.view?.parent as? android.view.View)?.id ?: -1
+        val attached = restored?.view?.isAttachedToWindow == true && restored.view?.parent === view
+        val sameBook = ReadiumRestore.fragmentPath == file.absolutePath
+        if (restored != null && sameBook && NavigatorAttach.reuse(parentId, view.id, attached)) {
             fragment = restored
+            if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) {
+                initial.toReadium()?.let { runCatching { restored.go(it, false) } }
+            }
             return@LaunchedEffect
+        }
+        if (restored != null) {
+            runCatching { fm.commitNow { remove(restored) } }
         }
         val factory = EpubNavigatorFactory(current)
         val created = factory.createFragmentFactory(
@@ -202,6 +212,7 @@ fun ReadiumEpub(
             initialPreferences = ReadiumThemes.preferences(theme, scroll, artBehind, textPercent),
         )
         ReadiumRestore.rememberFactory(created)
+        ReadiumRestore.fragmentPath = file.absolutePath
         fm.fragmentFactory = created
         runCatching {
             fm.commitNow {
@@ -213,6 +224,10 @@ fun ReadiumEpub(
             return@LaunchedEffect
         }
         fragment = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
+        val opened = fragment
+        if (opened != null && ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) {
+            initial.toReadium()?.let { runCatching { opened.go(it, false) } }
+        }
     }
 
     LaunchedEffect(fragment, theme, scroll, artBehind, textPercent) {
@@ -222,13 +237,21 @@ fun ReadiumEpub(
         val captured = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
         nav.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
         if (artBehind) nav.view?.let { clearReaderBackground(it) }
-        val target = captured ?: latestLocator.toReadium()
+        val resume = if (!appliedResume) {
+            appliedResume = true
+            if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) initial.toReadium() else null
+        } else {
+            null
+        }
+        val target = resume ?: captured ?: latestLocator.toReadium()
         if (target != null) nav.go(target, false)
     }
 
     val tapSpans = rememberUpdatedState(spans)
     val tapOffset = rememberUpdatedState(highlightOffset)
     val chapterNow = remember(file.absolutePath) { mutableStateOf("") }
+    val chapterHrefNow = remember(file.absolutePath) { mutableStateOf("") }
+    val narrationNow = rememberUpdatedState(narration)
     val reportVisible = rememberUpdatedState(onVisible)
     val tokenNow = rememberUpdatedState(visibleToken)
     val wordNow = rememberUpdatedState(onWord)
@@ -238,9 +261,21 @@ fun ReadiumEpub(
         val token = tokenNow.value()
         visibleJob.value = tapScope.launch {
             kotlinx.coroutines.delay(320)
-            val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+            val locatedHref = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.href?.toString()
+            var chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+            var href = chapterHrefNow.value
+            if (!locatedHref.isNullOrBlank() && href.isNotBlank() && !ResourceRef.same(href, locatedHref)) {
+                val focused = narrationNow.value?.focus(locatedHref)
+                if (focused != null && focused.text.any { it.isLetterOrDigit() }) {
+                    chapter = focused.text
+                    href = focused.id
+                    chapterNow.value = chapter
+                    chapterHrefNow.value = href
+                    spans = focused.spans
+                }
+            }
             if (chapter.isBlank()) return@launch
-            val offset = readVisibleOffset(nav, chapter)
+            val offset = readVisibleOffset(nav, chapter, href.ifBlank { null })
             if (offset == null) {
                 ebookTts("page-start offset=none chars=${chapter.length}")
                 return@launch
@@ -248,6 +283,22 @@ fun ReadiumEpub(
             ebookTts("page-start offset=$offset chars=${chapter.length}")
             reportVisible.value(chapter, offset, token)
         }
+    }
+    suspend fun chapterForVisible(nav: EpubNavigatorFragment): String {
+        val locatedHref = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.href?.toString()
+        var chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+        if (!locatedHref.isNullOrBlank() && chapterHrefNow.value.isNotBlank() &&
+            !ResourceRef.same(chapterHrefNow.value, locatedHref)
+        ) {
+            val focused = narrationNow.value?.focus(locatedHref)
+            if (focused != null && focused.text.any { it.isLetterOrDigit() }) {
+                chapter = focused.text
+                chapterNow.value = chapter
+                chapterHrefNow.value = focused.id
+                spans = focused.spans
+            }
+        }
+        return chapter
     }
     DisposableEffect(fragment) {
         val nav = fragment ?: return@DisposableEffect onDispose {}
@@ -259,7 +310,7 @@ fun ReadiumEpub(
                 val element = event.targetElement?.content as? Content.TextElement
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
                 tapScope.launch {
-                    val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+                    val chapter = chapterForVisible(nav)
                     val found = resolveTap(nav, point.x, point.y, chapter, tapOffset.value)
                     ebookTts("tap-word word=${found?.first?.take(40)} offset=${found?.second}")
                     if (found != null) wordNow.value(chapter, found.second)
@@ -279,7 +330,7 @@ fun ReadiumEpub(
                 ebookTts("decoration-tap group=${event.group} quote=${quote?.take(40)}")
                 suppressTurnUntil = android.os.SystemClock.uptimeMillis() + 800L
                 tapScope.launch {
-                    val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+                    val chapter = chapterForVisible(nav)
                     val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, chapter, tapOffset.value)
                     ebookTts("decoration-word word=${found?.first?.take(40)} offset=${found?.second}")
                     if (found != null) wordNow.value(chapter, found.second)
@@ -293,8 +344,8 @@ fun ReadiumEpub(
         nav.addDecorationListener(SENTENCE_GROUP, decoration)
         nav.addDecorationListener(LINE_GROUP, decoration)
         anchor?.captureVisible = suspend {
-            val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-            val offset = if (chapter.isBlank()) null else readVisibleOffset(nav, chapter)
+            val chapter = chapterForVisible(nav)
+            val offset = if (chapter.isBlank()) null else readVisibleOffset(nav, chapter, chapterHrefNow.value.ifBlank { null })
             if (chapter.isBlank() || offset == null) {
                 null
             } else {
@@ -316,7 +367,10 @@ fun ReadiumEpub(
             val ours = raw.toOurs() ?: return@collect
             latestLocator = ours
             val chapter = stream.focus(ours.href)
-            if (chapter != null) spans = chapter.spans
+            if (chapter != null) {
+                spans = chapter.spans
+                chapterHrefNow.value = chapter.id
+            }
             val spoken = chapter?.text ?: ReadiumNarration.text(spans)
             if (spoken.isNotBlank()) chapterNow.value = spoken
             val now = android.os.SystemClock.uptimeMillis()
@@ -334,7 +388,14 @@ fun ReadiumEpub(
                 arrowUntil = 0L
                 following = false
                 onTurned(ours, spoken)
-                publishVisible(tapScope, nav, spoken, tokenNow.value(), reportVisible.value)
+                publishVisible(
+                    tapScope,
+                    nav,
+                    spoken,
+                    tokenNow.value(),
+                    reportVisible.value,
+                    chapter?.id,
+                )
             } else {
                 if (following) following = false
                 onMoved(ours)
@@ -347,21 +408,15 @@ fun ReadiumEpub(
     }
     LaunchedEffect(narrationStep, voiceFollow, narration, continueReading) {
         if (narrationStep == 0 || narrationStep == consumedStep) return@LaunchedEffect
-        val intoNext = SentenceWindow.advance(
-            sentenceIndex = 0,
-            sentenceCount = 1,
-            chapterIndex = 0,
-            chapterCount = 2,
-            continueReading = continueReading,
-        )?.newChapter == true
-        if (!intoNext) {
+        if (!continueReading) {
             consumedStep = narrationStep
             return@LaunchedEffect
         }
-        val next = narration?.advance()
+        val next = narration?.advanceSpeakable()
         consumedStep = narrationStep
-        if (next == null || next.text.isBlank()) return@LaunchedEffect
+        if (next == null || !next.text.any { it.isLetterOrDigit() }) return@LaunchedEffect
         spans = next.spans
+        chapterHrefNow.value = next.id
         val href = next.spans.firstOrNull()?.locator?.href?.toString()?.substringBefore('#') ?: next.id
         onNarrationChapter(next.text, href)
     }
@@ -492,10 +547,11 @@ private fun publishVisible(
     chapter: String,
     token: Int,
     onVisible: (String, Int, Int) -> Unit,
+    chapterHref: String? = null,
 ) {
     if (chapter.isBlank()) return
     scope.launch {
-        val offset = readVisibleOffset(nav, chapter) ?: run {
+        val offset = readVisibleOffset(nav, chapter, chapterHref) ?: run {
             ebookTts("page-start offset=none chars=${chapter.length}")
             return@launch
         }
@@ -504,13 +560,29 @@ private fun publishVisible(
     }
 }
 
-private suspend fun readVisibleOffset(nav: EpubNavigatorFragment, chapter: String): Int? {
+private suspend fun readVisibleOffset(
+    nav: EpubNavigatorFragment,
+    chapter: String,
+    chapterHref: String? = null,
+): Int? {
     val located = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.toOurs()
+    val visibleHref = located?.href
+    if (!chapterHref.isNullOrBlank() && !visibleHref.isNullOrBlank() && !ResourceRef.same(chapterHref, visibleHref)) {
+        ebookTts(
+            "visible-resolve offset=none resource=${ResourceRef.key(visibleHref)} chapter=${ResourceRef.key(chapterHref)}",
+        )
+        return null
+    }
     val raw = runCatching { nav.evaluateJavascript(WordTap.firstVisibleScript()) }.getOrNull()
     val hit = WordTap.parseTapHit(raw)
     val near = located?.progression?.let { (it.coerceIn(0.0, 1.0) * chapter.length).toInt() } ?: (chapter.length / 2)
     val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, near) }
     val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
+    // A snippet that is not in this chapter belongs to the resource now on screen.
+    if (fromWord == null && !snippet.isNullOrBlank() && !chapter.contains(snippet)) {
+        ebookTts("visible-resolve offset=none highlight=${snippet.take(40)} chars=${chapter.length}")
+        return null
+    }
     val offset = fromWord ?: snippet?.let { VisiblePage.start(chapter, located?.progression, null, it) }
     ebookTts(
         "visible-resolve offset=${offset ?: "none"} progression=${located?.progression} " +

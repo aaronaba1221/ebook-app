@@ -71,6 +71,19 @@ class FixedPageLayoutTest {
         assertTrue(hello.top < next.top)
     }
 
+    @Test fun pointSizedBoxesBecomePageFractionsATapCanHit() {
+        val points = PageLayout(
+            "Hello there",
+            listOf(PageSpan(0, 5, 72f, 100f, 140f, 112f)),
+            listOf(PageSpan(0, 11, 72f, 100f, 200f, 112f)),
+        )
+        val fitted = PageLayout.fitFractions(points)
+        val word = fitted.words.single { fitted.text.substring(it.start, it.end) == "Hello" }
+        assertTrue(word.left in 0f..1f && word.top in 0f..1f)
+        assertTrue(word.right > word.left)
+        assertTrue(word.bottom - word.top < 0.2f)
+    }
+
     @Test fun pdfUserSpaceFlipsTheVerticalAxis() {
         val span = PageLayout.pdfUserBox(
             left = 10f,

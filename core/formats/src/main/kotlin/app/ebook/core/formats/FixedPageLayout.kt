@@ -233,6 +233,66 @@ data class PageLayout(
             return fromLineRuns(runs)
         }
 
+        /**
+         * Boxes from a text layer are sometimes still in page points, or were divided
+         * by the page size twice and collapsed into a corner. Either way a tap misses
+         * and the highlight is invisible. Boxes already in 0..1 are left alone.
+         * A single box that covers most of the page is too coarse to be a word.
+         */
+        fun fitFractions(layout: PageLayout): PageLayout {
+            if (layout.words.isEmpty() && layout.lines.isEmpty()) return layout
+            val boxes = layout.words + layout.lines
+            val minX = boxes.minOf { min(it.left, it.right) }
+            val maxX = boxes.maxOf { max(it.left, it.right) }
+            val minY = boxes.minOf { min(it.top, it.bottom) }
+            val maxY = boxes.maxOf { max(it.top, it.bottom) }
+            val width = maxX - minX
+            val height = maxY - minY
+            val fractions = minX >= -0.02f && minY >= -0.02f && maxX <= 1.02f && maxY <= 1.02f &&
+                width > 0.05f && height > 0.02f
+            fun scale(span: PageSpan): PageSpan {
+                if (fractions || width <= 0f || height <= 0f) return span
+                val left = (min(span.left, span.right) - minX) / width
+                val right = (max(span.left, span.right) - minX) / width
+                val top = (min(span.top, span.bottom) - minY) / height
+                val bottom = (max(span.top, span.bottom) - minY) / height
+                return span.copy(
+                    left = left.coerceIn(0f, 1f),
+                    right = right.coerceIn(0f, 1f),
+                    top = top.coerceIn(0f, 1f),
+                    bottom = bottom.coerceIn(0f, 1f),
+                )
+            }
+            val scaledLines = layout.lines.map { limitHeight(scale(it)) }
+            val sourceWords = if (layout.words.isNotEmpty()) {
+                layout.words
+            } else {
+                scaledLines.map { line ->
+                    line.copy(
+                        start = line.start.coerceIn(0, layout.text.length),
+                        end = line.end.coerceIn(0, layout.text.length),
+                    )
+                }
+            }
+            val words = sourceWords.flatMap { word ->
+                val scaled = if (layout.words.isEmpty()) word else limitHeight(scale(word))
+                val slice = layout.text.substring(
+                    scaled.start.coerceIn(0, layout.text.length),
+                    scaled.end.coerceIn(0, layout.text.length),
+                )
+                val wide = scaled.right - scaled.left > 0.45f && slice.any { it.isWhitespace() }
+                if (wide) sliceWords(slice, scaled.start, scaled) else listOf(scaled)
+            }
+            return layout.copy(words = words, lines = scaledLines)
+        }
+
+        private fun limitHeight(span: PageSpan): PageSpan {
+            val height = span.bottom - span.top
+            if (height <= 0.12f) return span
+            val mid = (span.top + span.bottom) / 2f
+            return span.copy(top = (mid - 0.03f).coerceAtLeast(0f), bottom = (mid + 0.03f).coerceAtMost(1f))
+        }
+
         fun decode(text: String, encoded: String): PageLayout {
             val words = ArrayList<PageSpan>()
             val lines = ArrayList<PageSpan>()

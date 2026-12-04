@@ -95,9 +95,8 @@ object PageStart {
     fun restart(playhead: Int, visibleStart: Int, text: String, pageChanged: Boolean): Boolean {
         if (pageChanged) return true
         if (text.isEmpty()) return false
-        val visibleSentence = VisibleSpeech.sentenceIndex(text, visibleStart)
-        val playSentence = VisibleSpeech.sentenceIndex(text, playhead)
-        if (visibleSentence != playSentence) return true
+        // Scroll mode's first visible word is often the sentence above the paused
+        // word. That word is still on the page, so Play continues there.
         return playhead < visibleStart
     }
 }

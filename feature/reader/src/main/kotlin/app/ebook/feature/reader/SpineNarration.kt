@@ -38,6 +38,19 @@ class SpineNarration(
     }
 
     /**
+     * The next chapter that has something to read. A separator of stars, or an
+     * empty spine item between Contents and Chapter I, is not the end of the book.
+     */
+    suspend fun advanceSpeakable(limit: Int = 8): NarrationChapter? {
+        var left = limit
+        while (left-- > 0) {
+            val next = advance() ?: return null
+            if (next.text.any { it.isLetterOrDigit() }) return next
+        }
+        return null
+    }
+
+    /**
      * Makes [id] the current chapter. Chapters already passed are dropped.
      * An earlier id reopens the book when [reopen] was supplied.
      */
@@ -56,8 +69,8 @@ class SpineNarration(
     private suspend fun scan(id: String): NarrationChapter? {
         fill()
         while (true) {
-            if (buffer.any { it.id == id }) {
-                while (buffer.first().id != id) buffer.removeFirst()
+            if (buffer.any { ResourceRef.same(it.id, id) }) {
+                while (!ResourceRef.same(buffer.first().id, id)) buffer.removeFirst()
                 fill()
                 return buffer.firstOrNull()
             }

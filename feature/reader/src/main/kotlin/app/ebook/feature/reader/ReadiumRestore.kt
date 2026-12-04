@@ -21,6 +21,16 @@ object ReadiumRestore {
     @Volatile var publication: Publication? = null
     @Volatile var factory: FragmentFactory? = null
 
+    /** The book the navigator fragment was built for. A later book must not reuse it. */
+    @Volatile var fragmentPath: String? = null
+    @Volatile private var container = android.view.View.NO_ID
+
+    /** The same id across an activity recreate, so the navigator can find its container. */
+    fun containerId(): Int {
+        if (container == android.view.View.NO_ID) container = android.view.View.generateViewId()
+        return container
+    }
+
     fun hold(bookPath: String, open: Publication) {
         path = bookPath
         publication = open

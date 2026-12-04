@@ -210,6 +210,14 @@ class DisplayAndGestureTest {
         assertTrue(PageStart.restart(playhead = 0, visibleStart = 0, text = chapter, pageChanged = true))
         assertFalse(PageStart.restart(playhead = 4, visibleStart = 0, text = chapter, pageChanged = false))
         assertTrue(PageStart.restart(playhead = 0, visibleStart = chapter.indexOf("Two"), text = chapter, pageChanged = false))
+        val scrolled = "word ".repeat(400)
+        assertFalse(PageStart.restart(playhead = 945, visibleStart = 646, text = scrolled, pageChanged = false))
+        assertTrue(PageStart.restart(playhead = 100, visibleStart = 646, text = scrolled, pageChanged = false))
+        val line = app.ebook.core.formats.PageSpan(0, 11, 0.1f, 0.2f, 0.9f, 0.28f)
+        val tapped = PageTap.wordOnLine("Hello there", listOf(line), 0.2f, 0.24f)
+        assertEquals(0, tapped)
+        val there = PageTap.wordOnLine("Hello there", listOf(line), 0.7f, 0.24f)
+        assertEquals("Hello there".indexOf("there"), there)
     }
 
     @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {
