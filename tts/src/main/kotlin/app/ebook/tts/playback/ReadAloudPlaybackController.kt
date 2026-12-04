@@ -105,6 +105,8 @@ class ReadAloudPlaybackController(
     private var held: PlayheadSnapshot? = null
     private var sinkLoading = false
     private var trimming = false
+    /** pause() inside a seek reports the old buffer as ended and must not start another skip. */
+    private var ignoreEnded = false
     private var stopped = false
 
     // After the StateFlows and [prepared]: the clock samples immediately and calls [snapshot].
@@ -170,7 +172,7 @@ class ReadAloudPlaybackController(
         sink.setListener { frame, _, ended ->
             // load() pauses the old buffer, which looks like the sentence ended.
             // Acting on that cancels the seek that caused the load.
-            if (trimming || sinkLoading) return@setListener
+            if (trimming || sinkLoading || ignoreEnded) return@setListener
             val heard = timeline.locate(frame)
             if (heard != null && pendingSeekFrame == null &&
                 heard.segment.sentenceIndex != _currentSentenceIndex.value
@@ -426,13 +428,16 @@ class ReadAloudPlaybackController(
             // Drop the old timeline before the new audio arrives, but keep [held]
             // so a poll does not clear the highlight or read a stale playhead.
             timeline.reset(0L)
-            sink.pause()
-            sink.flush()
-            _isPlaying.value = false
-            // Abort the in-flight producer. cancelFrom(target + lookahead) still
-            // synthesises every sentence before the target, and the next collector
-            // waits on that job. A natural end must not cancel the speak() that
-            // just finished, or awaitClose stops the next utterance.
+            ignoreEnded = true
+            try {
+                sink.pause()
+                sink.flush()
+            } finally {
+                ignoreEnded = false
+            }
+            // A skip, a speed change, or a page seek is not Pause. Stay in the
+            // playing state while the new audio is synthesised.
+            _isPlaying.value = playWhenReady
             if (fromPlayheadEnd) {
                 readAloudLog("natural end resynthesize index=$clamped")
                 scope.launch { startCollectionFrom(clamped, abortInFlight = false) }
@@ -492,9 +497,14 @@ class ReadAloudPlaybackController(
         timeline.reset(0L)
         held = null
         sentenceFinished.clear()
-        sink.pause()
-        sink.flush()
-        _isPlaying.value = false
+        ignoreEnded = true
+        try {
+            sink.pause()
+            sink.flush()
+        } finally {
+            ignoreEnded = false
+        }
+        _isPlaying.value = playWhenReady
         if (engine.producesPcm || playWhenReady) {
             startCollectionFrom(index, abortInFlight = true)
         }
