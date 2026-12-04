@@ -169,7 +169,9 @@ jobs:
 
       - name: Release builds (both flavours, R8 on, unsigned)
         run: |
-          ./gradlew --stacktrace assemblePlayRelease assembleFreeRelease
+          # Gradle 9.9 disables Maven Central after one HTTP 429. Retry that
+          # case in a new process. Any other failure still fails this step.
+          scripts/ci-gradle-retry.sh ./gradlew --stacktrace assemblePlayRelease assembleFreeRelease
           mkdir -p ci-out/apk
           cp app/build/outputs/apk/play/release/app-play-release-unsigned.apk \
             app/build/outputs/apk/free/release/app-free-release-unsigned.apk ci-out/apk/
