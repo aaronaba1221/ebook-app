@@ -251,12 +251,23 @@ object ViewportScroll {
 /** A tap on a fixed page. A word starts narration there. Empty page space does not. */
 object PageTap {
     fun wordStart(words: List<PageSpan>, xFraction: Float, yFraction: Float): Int? {
-        val hit = words.firstOrNull { span ->
+        fun hit(x: Float, y: Float): PageSpan? = words.firstOrNull { span ->
             span.end > span.start &&
-                xFraction >= span.left && xFraction <= span.right &&
-                yFraction >= span.top && yFraction <= span.bottom
+                x >= span.left && x <= span.right &&
+                y >= span.top && y <= span.bottom
+        }
+        hit(xFraction, yFraction)?.let { return it.start }
+        // Some text layers report PDF user space (origin at the bottom).
+        hit(xFraction, 1f - yFraction)?.let { return it.start }
+        val nearest = words.filter { it.end > it.start }.minByOrNull { span ->
+            val dx = xFraction - (span.left + span.right) / 2f
+            val dy = yFraction - (span.top + span.bottom) / 2f
+            dx * dx + dy * dy
         } ?: return null
-        return hit.start
+        val dx = xFraction - (nearest.left + nearest.right) / 2f
+        val dy = yFraction - (nearest.top + nearest.bottom) / 2f
+        if (dx * dx + dy * dy > 0.08f * 0.08f) return null
+        return nearest.start
     }
 
     /**

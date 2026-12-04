@@ -14,6 +14,11 @@ object DisplayText {
         val ranges = ArrayList<IntRange>(pieces.size)
         val text = buildString {
             for (piece in pieces) {
+                if (isNotEmpty() && piece.isNotEmpty() &&
+                    !last().isWhitespace() && !piece.first().isWhitespace()
+                ) {
+                    append('\n')
+                }
                 val start = length
                 append(piece)
                 ranges += start until length

@@ -56,13 +56,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -246,6 +246,8 @@ fun ReaderScreen(
                                     style.copy(fontSize = style.fontSize * 0.4f)
                                 },
                                 color = Color(colors.text),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             if (onDelete != null && book != null) {
@@ -941,7 +943,13 @@ private fun PageReader(
     LaunchedEffect(safe, widthPx, bucket, count) {
         val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
         if (widthPx <= 0 || count <= 0) return@LaunchedEffect
-        val loaded = onLoadPage(safe, width)
+        var loaded: Bitmap? = null
+        repeat(PageDraw.ATTEMPTS) {
+            if (!isActive || loaded != null) return@repeat
+            loaded = kotlinx.coroutines.withTimeoutOrNull(PageDraw.ATTEMPT_MS) {
+                onLoadPage(safe, width)
+            }
+        }
         if (!isActive) return@LaunchedEffect
         bitmap = loaded
         pageFailed = loaded == null
@@ -1075,12 +1083,19 @@ private fun PageReader(
             },
     ) {
         if (image != null && !image.isRecycled && !pageFailed) {
-            val layout = pageLayout?.takeIf { it.text.isNotEmpty() && it.text == spokenText }
+            val layout = pageLayout?.takeIf { it.text.isNotEmpty() && laidPage == safe }
             val pageText = layout?.text.orEmpty()
+            val layoutOffset = if (layout == null) {
+                highlightOffset
+            } else if (spokenText.isEmpty() || layout.text == spokenText) {
+                highlightOffset
+            } else {
+                (highlightOffset.toDouble() / spokenText.length.coerceAtLeast(1) * layout.text.length).toInt()
+            }
             val sentences = DisplayText.sentences(pageText)
             val plan = if (pageText.isEmpty()) emptyList() else DecorationPlanner.plan(
                 pageText,
-                highlightOffset,
+                layoutOffset,
                 sentences,
                 lineBand = true,
                 wordMark = highlightStyle != HighlightStyle.OFF,
@@ -1088,13 +1103,15 @@ private fun PageReader(
             val wordRange = plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
             val lineRange = plan.firstOrNull { it.kind == DecorationKind.LINE }?.range
             val sentenceRange = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
-            val bands = if (layout == null || sentenceRange == null) null else layout.bands(highlightOffset, listOf(sentenceRange))
+            val bands = if (layout == null || sentenceRange == null) null else layout.bands(layoutOffset, listOf(sentenceRange))
             val wordBoxes = if (layout == null || wordRange == null) emptyList() else layout.words.filter { it.overlaps(wordRange) }
             val lineBox = if (layout == null || lineRange == null) null else layout.lines.firstOrNull { it.overlaps(lineRange) }
+            val pageColor = if (pageDark) Color.Black else Color.White
             Box(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = topInset)
+                    .background(pageColor)
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
                         scaleX = zoom
@@ -1110,21 +1127,15 @@ private fun PageReader(
                             .fillMaxWidth()
                             .aspectRatio(image.width.coerceAtLeast(1).toFloat() / image.height.coerceAtLeast(1)),
                     ) {
+                        // An opaque page. Multiply/Screen let the decorative art tint the letters.
+                        drawRect(pageColor)
                         drawImage(
                             image.asImageBitmap(),
                             dstSize = androidx.compose.ui.unit.IntSize(
                                 size.width.toInt().coerceAtLeast(1),
                                 size.height.toInt().coerceAtLeast(1),
                             ),
-                            // Light and sepia pages are paper-white, so Multiply lets the art show in the
-                            // paper and leaves dark text dark. A dark page is paper-black with light
-                            // text: Multiply would paint that text with the art and hide it, while
-                            // Screen keeps the light text and lets the art show in the black paper.
-                            blendMode = if (pageDark) {
-                                androidx.compose.ui.graphics.BlendMode.Screen
-                            } else {
-                                androidx.compose.ui.graphics.BlendMode.Multiply
-                            },
+                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
                         )
                     }
                 } else {

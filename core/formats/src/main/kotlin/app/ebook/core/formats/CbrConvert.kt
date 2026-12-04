@@ -67,7 +67,7 @@ internal object CbrConvert {
             .toList()
     }
 
-    fun convert(file: File): ImportResult {
+    fun convert(file: File, displayName: String? = null): ImportResult {
         val head = file.inputStream().use { input ->
             val buffer = ByteArray(1024 * 1024)
             val read = input.read(buffer)
@@ -84,7 +84,7 @@ internal object CbrConvert {
                 ImportResult.Ok(
                     ImportedDocument(
                         format = BookFormat.CBR,
-                        title = file.nameWithoutExtension,
+                        title = bookTitle(displayName, file),
                         authors = emptyList(),
                         fixedLayout = true,
                         mode = ReadMode.PAGES,

@@ -107,6 +107,9 @@ datastore = "1.3.0"
 # (<release>8.1.2</release>, lastUpdated 20261009091308). Checked 2026-12-01.
 # Licence is the UnRAR licence. Owner accepted it on 2026-12-01 for clear CBR only.
 junrar = "8.1.2"
+# jsoup 1.23.2 is already on the classpath via Readium (verification-metadata).
+# MIT. Used to read HTML leniently instead of as XHTML.
+jsoup = "1.23.2"
 # LeakCanary 2.14 is the newest stable in
 # https://repo1.maven.org/maven2/com/squareup/leakcanary/leakcanary-android/maven-metadata.xml
 # (2.14, lastUpdated 2023-10-05). Checked 2026-12-03. Apache-2.0. Debug builds only.
@@ -165,6 +168,8 @@ androidx-datastore-preferences = { module = "androidx.datastore:datastore-prefer
 androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
 # UnRAR licence. Owner-accepted 2026-12-01 for extracting clear CBR. Password archives are refused.
 junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
+# MIT. Same version Readium already resolves. HTML import, not XHTML.
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 # Apache-2.0. Debug classpath only. Not on the free or play release runtime classpath.
 leakcanary-android = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanary" }
 # BSD-3-Clause. Maven Central. The navigator renders EPUB. The streamer opens it. Shared is the model.

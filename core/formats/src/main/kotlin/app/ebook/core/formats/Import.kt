@@ -130,14 +130,14 @@ object EbookImporter {
         return when (sniff(head, name, file)) {
             Kind.EPUB -> readEpub(file, name)
             Kind.PDF -> readPdf(file, name)
-            Kind.DOCX -> runCatching { ZipFormats.convertDocx(file) }.getOrElse { failed(it) }
-            Kind.XPS -> runCatching { XpsConvert.convert(file) }.getOrElse { failed(it) }
+            Kind.DOCX -> runCatching { ZipFormats.convertDocx(file, name) }.getOrElse { failed(it) }
+            Kind.XPS -> runCatching { XpsConvert.convert(file, name) }.getOrElse { failed(it) }
             Kind.FB2_ZIP -> readFb2Zip(file, name)
             Kind.FB2 -> runCatching {
                 ZipFormats.convertFb2(stripFb2Binaries(file.readBytes()), name.substringBeforeLast('.'))
             }.getOrElse { failed(it) }
-            Kind.CBZ -> runCatching { ZipFormats.convertCbz(file) }.getOrElse { failed(it) }
-            Kind.CBR -> runCatching { CbrConvert.convert(file) }.getOrElse { failed(it) }
+            Kind.CBZ -> runCatching { ZipFormats.convertCbz(file, name) }.getOrElse { failed(it) }
+            Kind.CBR -> runCatching { CbrConvert.convert(file, name) }.getOrElse { failed(it) }
             Kind.MOBI -> runCatching { MobiConvert.convert(file) }.getOrElse { failed(it) }
             Kind.TOPAZ -> ImportResult.Rejected(Messages.topaz, drm = false)
             Kind.KFX -> ImportResult.Rejected(Messages.kfx, drm = false)

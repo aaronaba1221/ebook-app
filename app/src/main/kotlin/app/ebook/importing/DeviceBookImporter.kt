@@ -1022,11 +1022,17 @@ class DeviceBookImporter(private val context: Context) {
 
     private fun displayName(uri: Uri): String? {
         val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?: return null
-        cursor.use {
-            if (!it.moveToFirst()) return null
-            val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            return if (index >= 0) it.getString(index) else null
+        val fromCursor = cursor?.use {
+            if (!it.moveToFirst()) null
+            else {
+                val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) it.getString(index) else null
+            }
         }
+        if (!fromCursor.isNullOrBlank()) return fromCursor
+        return uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.takeIf { it.isNotBlank() && !it.startsWith("import-") }
     }
 }

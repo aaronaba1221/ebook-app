@@ -13,6 +13,11 @@ class DisplayAndGestureTest {
         val pieces = listOf("Hello ", "world.", " Next line")
         val assembled = DisplayText.assemble(pieces)
         assertEquals("Hello world. Next line", assembled.text)
+        val joined = DisplayText.assemble(listOf("Quadrille", "CHAPTER", "Wonderland", "by"))
+        assertFalse(joined.text.contains("QuadrilleCHAPTER"))
+        assertFalse(joined.text.contains("Wonderlandby"))
+        assertTrue(joined.text.contains("Quadrille"))
+        assertTrue(joined.text.contains("CHAPTER"))
         assertEquals(listOf(0 until 6, 6 until 12, 12 until 22), assembled.ranges)
         assertEquals(assembled.text.substring(assembled.ranges[1]), "world.")
     }
@@ -138,6 +143,16 @@ class DisplayAndGestureTest {
             listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.4f, 0.5f, 0.5f)),
             xFraction = 0.9f,
             yFraction = 0.9f,
+        ))
+        assertEquals(12, PageTap.wordStart(
+            listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.4f, 0.5f, 0.5f)),
+            xFraction = 0.41f,
+            yFraction = 0.52f,
+        ))
+        assertEquals(12, PageTap.wordStart(
+            listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.1f, 0.5f, 0.2f)),
+            xFraction = 0.3f,
+            yFraction = 0.85f,
         ))
         val script = WordTap.caretScript(12f, 40f)
         assertTrue(script.contains("var x = 12, y = 40"))
