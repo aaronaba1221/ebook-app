@@ -587,7 +587,15 @@ class MainActivity : FragmentActivity() {
                 if (pageModeNow) {
                     speakPdf(placeNow.pageIndex(), null)
                 } else if (controls != null && controls.session()?.bookId == openBookId) {
-                    controls.seekTo(target)
+                    val source = target.sourceChar
+                    val located = source?.let { ReadAloudTextRequests.locate(chapterPlan, it) }
+                    if (located != null) {
+                        controls.seekTo(app.ebook.core.model.SeekTo(located.first, located.second))
+                    } else {
+                        controls.seekTo(target)
+                    }
+                } else if (target.sourceChar != null) {
+                    readAloud(reportedPlain.ifBlank { chapterPlain }, reportedTitle, target.sourceChar, null)
                 } else {
                     readAloud(reportedPlain, reportedTitle, target.spokenOffset.takeIf { it > 0 }, null)
                 }

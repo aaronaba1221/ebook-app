@@ -4,6 +4,7 @@ package app.ebook.feature.reader
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -57,5 +58,54 @@ class DisplayAndGestureTest {
         assertEquals(wordText, quote?.highlight)
         assertTrue((quote?.highlight?.length ?: text.length) < text.length)
         assertFalse(quote?.highlight?.contains("First line") == true)
+    }
+
+    @Test fun everyDecorationStaysOnTheSpokenLine() {
+        val pieces = listOf(
+            "About\n",
+            "This book explains Python.\n",
+            "It has many lines.\n",
+            "The end is here.",
+        )
+        val assembled = DisplayText.assemble(pieces)
+        val text = assembled.text
+        val offset = text.indexOf("explains")
+        val sentences = DisplayText.sentences(text)
+        val limit = assembled.ranges.first { offset in it }
+        val plan = DecorationPlanner.plan(text, offset, sentences, lineBand = true, wordMark = true, limit = limit)
+        assertTrue(plan.isNotEmpty())
+        for (item in plan) {
+            val painted = text.substring(item.range)
+            assertFalse(painted.contains("About"), item.kind.name)
+            assertFalse(painted.contains("The end"), item.kind.name)
+            assertTrue(painted.length < text.length, item.kind.name)
+            val quotes = assembled.ranges.mapNotNull { range ->
+                val end = item.range.last + 1
+                val spanEnd = range.last + 1
+                if (range.first >= end || item.range.first >= spanEnd) null
+                else DecorationPlanner.quote(text.substring(range), range, item.range)?.highlight
+            }
+            assertTrue(quotes.none { it.contains("About") || it.contains("many lines") || it == text })
+            assertTrue(quotes.all { it.length < text.length })
+        }
+        val word = plan.single { it.kind == DecorationKind.WORD }
+        val moved = DecorationPlanner.plan(
+            text,
+            text.indexOf("end"),
+            sentences,
+            lineBand = true,
+            wordMark = true,
+        ).single { it.kind == DecorationKind.WORD }
+        assertEquals("explains", text.substring(word.range))
+        assertEquals("end", text.substring(moved.range))
+        assertNotEquals(word.range, moved.range)
+    }
+
+    @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {
+        val first = 0 until 6
+        val second = 7 until 20
+        assertTrue(SpokenFollow.moveViewport(scrollMode = true, previousLine = first, spokenLine = second))
+        assertFalse(SpokenFollow.moveViewport(scrollMode = false, previousLine = first, spokenLine = second))
+        assertFalse(SpokenFollow.moveViewport(scrollMode = true, previousLine = second, spokenLine = second))
     }
 }

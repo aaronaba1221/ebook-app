@@ -128,17 +128,34 @@ class ReaderSession(
     fun turn(kind: PageTurn, next: Locator, text: String) {
         check(!NarrationGate.startsSpeech(kind)) { "a page turn must not start speech" }
         val current = states.value
-        val parked = next.withResume(next.charOffset(), next.sentenceIndex(), text.ifBlank { null })
+        val visible = if (text.isBlank()) null else {
+            val offset = VisibleSpeech.startOffset(text, next.progression, next.highlight)
+            val index = VisibleSpeech.sentenceIndex(text, offset)
+            val char = DisplayText.sentences(text).getOrNull(index)?.first ?: offset
+            index to char
+        }
+        val parked = if (visible == null) {
+            next.withResume(next.charOffset(), next.sentenceIndex(), null)
+        } else {
+            next.withResume(visible.second, visible.first, text)
+        }
+        val restart = visible?.let { (index, char) ->
+            app.ebook.core.model.SeekTo(index, 0, sourceChar = char)
+        }
         when (NarrationGate.onPageTurn(current.play == Play.PLAYING, current.continueWhenTurning)) {
-            TurnWhileSpeaking.MOVE -> states.value = current.copy(
-                locator = parked,
-                touched = true,
-                ready = true,
-                pendingSeek = false,
-                voiceFollow = VoiceFollow.DETACHED,
-            )
+            TurnWhileSpeaking.MOVE -> {
+                restart?.let { speech.seekTo(it) }
+                states.value = current.copy(
+                    locator = parked,
+                    touched = true,
+                    ready = true,
+                    pendingSeek = false,
+                    voiceFollow = VoiceFollow.DETACHED,
+                )
+            }
             TurnWhileSpeaking.PAUSE -> {
                 speech.pause()
+                restart?.let { speech.seekTo(it) }
                 states.value = current.copy(
                     locator = parked,
                     play = Play.PAUSED,
@@ -149,19 +166,18 @@ class ReaderSession(
                 )
             }
             TurnWhileSpeaking.SEEK -> {
-                val start = next.withResume(0, 0, text.ifBlank { null })
-                if (text.isBlank()) {
+                if (restart == null) {
                     states.value = current.copy(
-                        locator = start,
+                        locator = parked,
                         touched = true,
                         ready = true,
                         pendingSeek = true,
                         voiceFollow = VoiceFollow.FOLLOWING,
                     )
                 } else {
-                    speech.seekTo(app.ebook.core.model.SeekTo(0, 0))
+                    speech.seekTo(restart)
                     states.value = current.copy(
-                        locator = start,
+                        locator = parked,
                         play = Play.PLAYING,
                         touched = true,
                         ready = true,

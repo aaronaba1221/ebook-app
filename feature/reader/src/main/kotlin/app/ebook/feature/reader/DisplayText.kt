@@ -58,20 +58,48 @@ object DecorationPlanner {
         sentences: List<IntRange>,
         lineBand: Boolean,
         wordMark: Boolean = true,
+        limit: IntRange? = null,
     ): List<PlannedDecoration> {
         if (text.isEmpty()) return emptyList()
         val at = offset.coerceIn(0, text.lastIndex)
-        val sentence = sentences.firstOrNull { at in it }
-            ?: (at until (at + 1).coerceAtMost(text.length))
-        val line = lineRange(text, at)
+        val focus = focusRange(text, at, sentences, limit)
         val planned = mutableListOf<PlannedDecoration>()
         if (wordMark) {
-            planned += PlannedDecoration("word", DecorationKind.WORD, clampTo(wordRange(text, at), clampTo(sentence, line)))
+            planned += PlannedDecoration("word", DecorationKind.WORD, clampTo(wordRange(text, at), focus))
         }
-        planned += PlannedDecoration("sentence", DecorationKind.SENTENCE, sentence)
-        if (lineBand) planned += PlannedDecoration("line", DecorationKind.LINE, line)
+        // Sentence tint and the line band share the focus, so neither can paint the rest of the resource.
+        planned += PlannedDecoration("sentence", DecorationKind.SENTENCE, focus)
+        if (lineBand) planned += PlannedDecoration("line", DecorationKind.LINE, focus)
         return planned
     }
+
+    /**
+     * The current sentence clipped to the current line, and to [limit] when the
+     * caller knows which content block contains [at]. A missing newline must not
+     * turn the whole chapter into the line.
+     */
+    fun focusRange(
+        text: String,
+        at: Int,
+        sentences: List<IntRange>,
+        limit: IntRange? = null,
+    ): IntRange {
+        if (text.isEmpty()) return 0 until 0
+        val offset = at.coerceIn(0, text.lastIndex)
+        var sentence = sentences.firstOrNull { offset in it }
+            ?: (offset until (offset + 1).coerceAtMost(text.length))
+        var line = lineRange(text, offset)
+        if (limit != null && !limit.isEmpty()) {
+            sentence = clampTo(sentence, limit)
+            line = clampTo(line, limit)
+        }
+        if (coversAll(line, text) && !coversAll(sentence, text)) line = sentence
+        if (coversAll(sentence, text) && !coversAll(line, text)) sentence = line
+        return clampTo(sentence, line)
+    }
+
+    private fun coversAll(range: IntRange, text: String): Boolean =
+        text.isNotEmpty() && !range.isEmpty() && range.first <= 0 && range.last + 1 >= text.length
 
     /** The line that contains [offset]. A chapter with no newlines is one line. */
     fun lineRange(text: String, offset: Int): IntRange {
@@ -115,5 +143,40 @@ object DecorationPlanner {
         var end = at + 1
         while (end < text.length && !text[end].isWhitespace()) end++
         return start until end
+    }
+}
+
+/**
+ * Scroll mode moves the viewport when the spoken line changes.
+ * Paged mode leaves the page where it is and only moves the mark.
+ */
+object SpokenFollow {
+    fun moveViewport(scrollMode: Boolean, previousLine: IntRange?, spokenLine: IntRange): Boolean =
+        scrollMode && !spokenLine.isEmpty() && spokenLine != previousLine
+}
+
+/**
+ * First sentence on the page that just became visible.
+ * [progression] is the position inside one resource, which is how scroll mode reports a new screen.
+ */
+object VisibleSpeech {
+    fun startOffset(text: String, progression: Double?, highlight: String?): Int {
+        if (text.isEmpty()) return 0
+        val fromQuote = highlight?.takeIf { it.isNotBlank() }?.let { needle ->
+            text.indexOf(needle).takeIf { it >= 0 }
+        }
+        val approx = fromQuote ?: progression?.let { fraction ->
+            (fraction.coerceIn(0.0, 1.0) * text.length).toInt().coerceIn(0, text.lastIndex)
+        } ?: 0
+        val sentences = DisplayText.sentences(text)
+        return sentences.firstOrNull { approx in it }?.first
+            ?: sentences.firstOrNull { it.first >= approx }?.first
+            ?: approx
+    }
+
+    fun sentenceIndex(text: String, offset: Int): Int {
+        val sentences = DisplayText.sentences(text)
+        val index = sentences.indexOfFirst { offset in it }
+        return if (index >= 0) index else 0
     }
 }

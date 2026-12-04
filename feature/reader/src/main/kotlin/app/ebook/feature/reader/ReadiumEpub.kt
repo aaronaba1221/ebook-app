@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -84,6 +85,7 @@ fun ReadiumEpub(
     var narrationStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var consumedStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var followedHref by remember(file.absolutePath) { mutableStateOf<String?>(null) }
+    var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
 
     LaunchedEffect(file.absolutePath) {
         when (val opened = ReadiumBooks.open(appContext, file)) {
@@ -180,12 +182,13 @@ fun ReadiumEpub(
             if (!seen) {
                 seen = true
                 onMoved(ours)
+            } else if (userMoved) {
+                userMoved = false
+                following = false
+                onTurned(ours, spoken)
             } else if (following) {
                 following = false
                 onMoved(ours)
-            } else if (userMoved) {
-                userMoved = false
-                onTurned(ours, spoken)
             } else {
                 onTurned(ours, spoken)
             }
@@ -219,21 +222,25 @@ fun ReadiumEpub(
         nav.go(span.locator, false)
     }
 
-    LaunchedEffect(fragment, theme, highlight) {
+    val liveSpans = rememberUpdatedState(spans)
+    val liveOffset = rememberUpdatedState(highlightOffset)
+    LaunchedEffect(fragment, theme, highlight, scroll) {
         val nav = fragment ?: return@LaunchedEffect
         val gate = DecorationApplicator()
-        snapshotFlow { spans to highlightOffset }
+        snapshotFlow { liveSpans.value to liveOffset.value }
             .conflate()
             .collect { (spansNow, offset) ->
                 if (!coroutineContext.isActive || spansNow.isEmpty()) return@collect
                 val text = ReadiumNarration.text(spansNow)
                 val colors = ReaderPalettes.of(theme)
+                val here = spansNow.firstOrNull { offset in it.range }
                 val plan = DecorationPlanner.plan(
                     text,
                     offset,
                     DisplayText.sentences(text),
                     lineBand = highlight.highlightLine,
                     wordMark = highlight.style != HighlightStyle.OFF,
+                    limit = here?.range,
                 )
                 if (!coroutineContext.isActive) return@collect
                 gate.apply(WORD_GROUP, styled(spansNow, plan, DecorationKind.WORD, highlight, colors.readerHighlight)) {
@@ -257,6 +264,13 @@ fun ReadiumEpub(
                         emptyList()
                     },
                 ) { nav.applyDecorations(it, LINE_GROUP) }
+                val spoken = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
+                    ?: plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
+                if (spoken != null && SpokenFollow.moveViewport(scroll, scrolledLine, spoken) && here != null) {
+                    scrolledLine = spoken
+                    following = true
+                    nav.go(narrowed(here, spoken), false)
+                }
             }
     }
 
@@ -318,7 +332,9 @@ private fun decorations(
     val out = ArrayList<Decoration>()
     for (item in planned) {
         spans.forEachIndexed { index, span ->
-            if (span.range.first >= item.range.last || item.range.first >= span.range.last) return@forEachIndexed
+            val itemEnd = item.range.last + 1
+            val spanEnd = span.range.last + 1
+            if (span.range.first >= itemEnd || item.range.first >= spanEnd) return@forEachIndexed
             out += Decoration(
                 id = "${item.id}-$index",
                 locator = narrowed(span, item.range),

@@ -49,7 +49,7 @@ class ReaderSessionTest {
         paused.setContinueWhenTurning(false)
         paused.turn(PageTurn.EDGE_TAP, nextPage(), text)
         assertEquals(1, pauseEngine.pauses)
-        assertTrue(pauseEngine.seeks.isEmpty())
+        assertEquals(listOf(SeekTo(0, 0, sourceChar = 0)), pauseEngine.seeks)
         assertEquals(ReaderSession.Play.PAUSED, paused.state.value.play)
         assertEquals(ReaderSession.VoiceFollow.DETACHED, paused.state.value.voiceFollow)
         assertEquals("spine/1.xhtml", paused.state.value.locator.href)
@@ -62,7 +62,7 @@ class ReaderSessionTest {
         seeking.setContinueWhenTurning(true)
         seeking.turn(PageTurn.SWIPE, nextPage(), text)
         assertEquals(0, seekEngine.pauses)
-        assertEquals(listOf(SeekTo(0, 0)), seekEngine.seeks)
+        assertEquals(listOf(SeekTo(0, 0, sourceChar = 0)), seekEngine.seeks)
         assertEquals(ReaderSession.Play.PLAYING, seeking.state.value.play)
         assertEquals(ReaderSession.VoiceFollow.FOLLOWING, seeking.state.value.voiceFollow)
         assertEquals("spine/1.xhtml", seeking.state.value.locator.href)
@@ -74,7 +74,7 @@ class ReaderSessionTest {
         idle.setContinueWhenTurning(true)
         idle.turn(PageTurn.CHEVRON, nextPage(), text)
         assertTrue(idleEngine.starts.isEmpty())
-        assertTrue(idleEngine.seeks.isEmpty())
+        assertEquals(listOf(SeekTo(0, 0, sourceChar = 0)), idleEngine.seeks)
         assertEquals(0, idleEngine.pauses)
         assertEquals(ReaderSession.Play.IDLE, idle.state.value.play)
     }
@@ -166,6 +166,34 @@ class ReaderSessionTest {
         assertEquals(5, session.highlightOffset(0, 1_000, 10))
         clock.advance(5_000)
         assertEquals(9, session.highlightOffset(0, 1_000, 10))
+    }
+
+    @Test fun scrollModeRestartsAtTheSentenceNowOnScreen() {
+        val chapter = "One sentence. Two sentence. Three sentence."
+        val screen = Locator.reflow(href = "spine/0.xhtml", progression = 0.55)
+        val (playing, engine) = session()
+        playing.restore(Locator.reflow(href = "spine/0.xhtml", progression = 0.0).withResume(0, 0, chapter))
+        playing.play(NarrationSource.PLAY_BUTTON, chapter, "Chapter")
+        playing.setContinueWhenTurning(true)
+        playing.turn(PageTurn.SWIPE, screen, chapter)
+        val visible = VisibleSpeech.startOffset(chapter, 0.55, null)
+        val index = VisibleSpeech.sentenceIndex(chapter, visible)
+        assertEquals(1, index)
+        assertEquals(listOf(SeekTo(index, 0, sourceChar = visible)), engine.seeks)
+        assertEquals(0, engine.pauses)
+        assertEquals(ReaderSession.Play.PLAYING, playing.state.value.play)
+        assertEquals(visible, playing.state.value.locator.charOffset())
+
+        val (stopped, stopEngine) = session()
+        stopped.restore(Locator.reflow(href = "spine/0.xhtml", progression = 0.0))
+        stopped.play(NarrationSource.PLAY_BUTTON, chapter, "Chapter")
+        stopped.setContinueWhenTurning(false)
+        stopped.turn(PageTurn.CHEVRON, screen, chapter)
+        assertEquals(1, stopEngine.pauses)
+        assertEquals(listOf(SeekTo(index, 0, sourceChar = visible)), stopEngine.seeks)
+        assertEquals(ReaderSession.Play.PAUSED, stopped.state.value.play)
+        assertEquals(visible, stopped.state.value.locator.charOffset())
+        assertEquals(1, stopEngine.starts.size)
     }
 
     @Test fun rapidSkipsStayInsideTheSentences() {
