@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import app.ebook.ui.theme.HighlightSettings
+import app.ebook.ui.theme.HighlightStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +39,7 @@ import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 
 private const val READIUM_TAG = "readium-epub"
+private const val WORD_GROUP = "tts-word"
 private const val SENTENCE_GROUP = "tts-sentence"
 private const val LINE_GROUP = "tts-line"
 
@@ -56,6 +60,7 @@ fun ReadiumEpub(
     onToggleChrome: () -> Unit,
     onFailure: (String, Boolean) -> Unit,
     highlightOffset: Int = 0,
+    highlight: HighlightSettings = HighlightSettings(),
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
     onRejoinVoice: () -> Unit = {},
     artBehind: Boolean = false,
@@ -147,6 +152,15 @@ fun ReadiumEpub(
                 },
             )
         }
+        ReaderTurnArrows(
+            canBack = true,
+            canForward = true,
+            onTurn = { delta ->
+                userMoved = true
+                if (delta < 0) fragment?.goBackward(animated = true) else fragment?.goForward(animated = true)
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 
     LaunchedEffect(current, host) {
@@ -223,7 +237,7 @@ fun ReadiumEpub(
         nav.go(span.locator, false)
     }
 
-    LaunchedEffect(fragment, theme) {
+    LaunchedEffect(fragment, theme, highlight) {
         val nav = fragment ?: return@LaunchedEffect
         val gate = DecorationApplicator()
         snapshotFlow { spans to highlightOffset }
@@ -232,18 +246,35 @@ fun ReadiumEpub(
                 if (!coroutineContext.isActive || spansNow.isEmpty()) return@collect
                 val text = ReadiumNarration.text(spansNow)
                 val colors = ReaderPalettes.of(theme)
-                val plan = DecorationPlanner.plan(text, offset, DisplayText.sentences(text), lineBand = true)
-                val sentence = plan.filter { it.kind == DecorationKind.SENTENCE }
-                val line = plan.filter { it.kind == DecorationKind.LINE }
+                val plan = DecorationPlanner.plan(
+                    text,
+                    offset,
+                    DisplayText.sentences(text),
+                    lineBand = highlight.highlightLine,
+                    wordMark = highlight.style != HighlightStyle.OFF,
+                )
+                if (!coroutineContext.isActive) return@collect
+                gate.apply(WORD_GROUP, styled(spansNow, plan, DecorationKind.WORD, highlight, colors.readerHighlight)) {
+                    nav.applyDecorations(it, WORD_GROUP)
+                }
+                if (!coroutineContext.isActive) return@collect
                 gate.apply(
                     SENTENCE_GROUP,
-                    decorations(spansNow, sentence, withAlpha(colors.readerHighlight, 0.28f)),
-                ) { list -> nav.applyDecorations(list, SENTENCE_GROUP) }
+                    if (highlight.tintCurrentSentence) {
+                        styled(spansNow, plan, DecorationKind.SENTENCE, highlight, colors.readerHighlight)
+                    } else {
+                        emptyList()
+                    },
+                ) { nav.applyDecorations(it, SENTENCE_GROUP) }
                 if (!coroutineContext.isActive) return@collect
                 gate.apply(
                     LINE_GROUP,
-                    decorations(spansNow, line, withAlpha(colors.readerHighlight, 0.45f)),
-                ) { list -> nav.applyDecorations(list, LINE_GROUP) }
+                    if (highlight.highlightLine) {
+                        styled(spansNow, plan, DecorationKind.LINE, highlight, colors.readerHighlight)
+                    } else {
+                        emptyList()
+                    },
+                ) { nav.applyDecorations(it, LINE_GROUP) }
             }
     }
 
@@ -277,10 +308,30 @@ private fun clearReaderBackground(view: View, schedule: Boolean = true) {
     }
 }
 
+private fun styled(
+    spans: List<ReadiumSpan>,
+    planned: List<PlannedDecoration>,
+    kind: DecorationKind,
+    settings: HighlightSettings,
+    color: Int,
+): List<Decoration> {
+    val items = planned.filter { it.kind == kind }
+    val style = when (kind) {
+        DecorationKind.WORD -> when (settings.style) {
+            HighlightStyle.PILL -> Decoration.Style.Highlight(tint = withAlpha(color, 0.72f), isActive = true)
+            HighlightStyle.UNDERLINE -> Decoration.Style.Underline(tint = color, isActive = true)
+            HighlightStyle.OFF -> return emptyList()
+        }
+        DecorationKind.SENTENCE -> Decoration.Style.Highlight(tint = withAlpha(color, 0.28f))
+        DecorationKind.LINE -> Decoration.Style.Underline(tint = color, isActive = true)
+    }
+    return decorations(spans, items, style)
+}
+
 private fun decorations(
     spans: List<ReadiumSpan>,
     planned: List<PlannedDecoration>,
-    tint: Int,
+    style: Decoration.Style,
 ): List<Decoration> {
     val out = ArrayList<Decoration>()
     for (item in planned) {
@@ -289,7 +340,7 @@ private fun decorations(
             out += Decoration(
                 id = "${item.id}-$index",
                 locator = narrowed(span, item.range),
-                style = Decoration.Style.Highlight(tint = tint, isActive = item.kind == DecorationKind.LINE),
+                style = style,
             )
         }
     }

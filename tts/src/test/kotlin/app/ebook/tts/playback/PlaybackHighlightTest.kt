@@ -81,4 +81,27 @@ class PlaybackHighlightTest {
         assertEquals("Alpha", display.substring(atSpeed.word.start, atSpeed.word.end))
         assertEquals(playing, PlaybackHighlight.at(90L, playing = false, listOf(anchor), map, display, held = playing))
     }
+
+    @Test fun thePlayheadResyncsToTheSentenceItIsActuallyIn() {
+        val display = "First line.\nSecond line stays."
+        val map = SpokenDisplayMap.of(display)
+        val first = "First line."
+        val second = "Second line stays."
+        val anchors = listOf(
+            SentenceAnchor(0, startFrame = 0L, frameCount = 1_000L, spokenStart = 0, spoken = first),
+            SentenceAnchor(1, startFrame = 1_000L, frameCount = 1_000L, spokenStart = first.length + 1, spoken = second),
+        )
+        val mark = PlaybackHighlight.at(1_500L, playing = true, anchors, map, display)!!
+        assertEquals(1, mark.sentenceIndex)
+        assertEquals(second, display.substring(mark.line.start, mark.line.end))
+        assertEquals(second, display.substring(mark.sentence.start, mark.sentence.end))
+        assertEquals(
+            mark.sentence.start,
+            HighlightSync.displayOffset(mark.sentence.start, mark.sentence.end, wordStart = 0),
+        )
+        assertEquals(
+            mark.word.start,
+            HighlightSync.displayOffset(mark.sentence.start, mark.sentence.end, mark.word.start),
+        )
+    }
 }

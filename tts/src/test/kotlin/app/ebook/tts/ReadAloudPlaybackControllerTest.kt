@@ -590,6 +590,24 @@ class ReadAloudPlaybackControllerTest {
             holdNext.complete(Unit)
         }
     }
+
+    @Test fun rapidSkipsAndPlayPauseStayInsideTheChapter() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session()); runCurrent(); assertTrue(player.play()); runCurrent()
+            repeat(200) { step ->
+                if (step % 2 == 0) player.skipToNext() else player.skipToPrevious()
+                if (step % 11 == 0) {
+                    player.pause()
+                    player.play()
+                }
+                runCurrent()
+            }
+            repeat(6) { player.skipToNext(); runCurrent() }
+            assertTrue(player.currentSentenceIndex.value in 0..2)
+            assertTrue(player.isEnded.value || player.currentSentenceIndex.value == 2)
+        }
+    }
 }
 
 /** Queues playback applies until [open] is set, so a skip can land before a clause. */

@@ -64,6 +64,7 @@ class ReadAloudPlaybackController(
     private val focus: AudioFocusGate,
     private val scope: CoroutineScope,
     private val lookahead: Int = 1,
+    private val commandLock: Any = Any(),
     private val prefetchEnabled: () -> Boolean = { true },
     private val playbackDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) : PlayheadSource, WordHighlightClock, AutoCloseable {
@@ -263,7 +264,9 @@ class ReadAloudPlaybackController(
      * A frame seeks inside the current sentence's samples. Any other target
      * moves to that sentence and, once its audio exists, to [SeekTo.spokenOffset] or [SeekTo.frame].
      */
-    fun seekTo(target: SeekTo) {
+    fun seekTo(target: SeekTo) = synchronized(commandLock) { seekToNow(target) }
+
+    private fun seekToNow(target: SeekTo) {
         val sentences = session?.sentences ?: return
         if (sentences.isEmpty()) return
         val min = sentences.minOf { it.index }
@@ -300,7 +303,10 @@ class ReadAloudPlaybackController(
         seekToWord(index, target.spokenOffset)
     }
 
-    fun skipToSentence(index: Int, fromPlayheadEnd: Boolean = false) {
+    fun skipToSentence(index: Int, fromPlayheadEnd: Boolean = false) =
+        synchronized(commandLock) { skipToSentenceNow(index, fromPlayheadEnd) }
+
+    private fun skipToSentenceNow(index: Int, fromPlayheadEnd: Boolean = false) {
         resumeCharOffset = 0
         val sentences = session?.sentences ?: return
         if (sentences.isEmpty()) return

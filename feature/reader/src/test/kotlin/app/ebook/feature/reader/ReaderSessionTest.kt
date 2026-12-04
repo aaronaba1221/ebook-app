@@ -167,4 +167,18 @@ class ReaderSessionTest {
         clock.advance(5_000)
         assertEquals(9, session.highlightOffset(0, 1_000, 10))
     }
+
+    @Test fun rapidSkipsStayInsideTheSentences() {
+        val (session, _) = session()
+        session.restore(Locator.reflowStart().withResume(0, 0, text))
+        session.play(NarrationSource.PLAY_BUTTON, text, "Chapter")
+        repeat(200) { step ->
+            session.skipSentence(forward = step % 2 == 0, sentences, text)
+            if (step % 9 == 0) {
+                session.pause()
+                session.play(NarrationSource.PLAY_BUTTON, text, "Chapter")
+            }
+        }
+        assertTrue(session.state.value.locator.sentenceIndex() in sentences.indices)
+    }
 }

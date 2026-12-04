@@ -650,12 +650,23 @@ class MainActivity : FragmentActivity() {
                                 },
                             )
                             Routes.READER -> {
-                                val pageHighlight = chapterPlan.utterances.getOrNull(sentenceIndex)?.let { utterance ->
-                                    val word = (transport?.highlight ?: idleHighlight).value?.word
-                                    if (word == null) place.locator.charOffset()
-                                    else ReadAloudTextRequests.plainWord(chapterPlan, sentenceIndex, word)?.start
-                                        ?: utterance.sourceRange.start
-                                } ?: place.locator.charOffset()
+                                val heard = (transport?.highlight ?: idleHighlight).value
+                                val heardIndex = heard?.sentenceIndex ?: sentenceIndex
+                                val utterance = chapterPlan.utterances.getOrNull(heardIndex)
+                                val word = if (heard != null && heard.sentenceIndex == heardIndex) {
+                                    ReadAloudTextRequests.plainWord(chapterPlan, heardIndex, heard.word)
+                                } else {
+                                    null
+                                }
+                                val pageHighlight = if (utterance == null) {
+                                    place.locator.charOffset()
+                                } else {
+                                    app.ebook.tts.playback.HighlightSync.displayOffset(
+                                        utterance.sourceRange.start,
+                                        utterance.sourceRange.end,
+                                        word?.start,
+                                    )
+                                }
                                 LaunchedEffect(pageHighlight, speaking, pageModeNow) {
                                     if (!pageModeNow || !speaking) return@LaunchedEffect
                                     if (session.state.value.voiceFollow != app.ebook.feature.reader.ReaderSession.VoiceFollow.FOLLOWING) {

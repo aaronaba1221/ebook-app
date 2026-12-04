@@ -40,7 +40,7 @@ object DisplayText {
     }
 }
 
-enum class DecorationKind { SENTENCE, LINE }
+enum class DecorationKind { WORD, SENTENCE, LINE }
 
 data class PlannedDecoration(val id: String, val kind: DecorationKind, val range: IntRange)
 
@@ -49,17 +49,36 @@ data class PlannedDecoration(val id: String, val kind: DecorationKind, val range
  * Both ranges are indexes into the same display string [DisplayText] assembled.
  */
 object DecorationPlanner {
-    fun plan(text: String, offset: Int, sentences: List<IntRange>, lineBand: Boolean): List<PlannedDecoration> {
+    fun plan(
+        text: String,
+        offset: Int,
+        sentences: List<IntRange>,
+        lineBand: Boolean,
+        wordMark: Boolean = true,
+    ): List<PlannedDecoration> {
         if (text.isEmpty()) return emptyList()
         val at = offset.coerceIn(0, text.lastIndex)
         val sentence = sentences.firstOrNull { at in it }
             ?: (at until (at + 1).coerceAtMost(text.length))
-        val planned = mutableListOf(PlannedDecoration("sentence", DecorationKind.SENTENCE, sentence))
+        val planned = mutableListOf<PlannedDecoration>()
+        if (wordMark) planned += PlannedDecoration("word", DecorationKind.WORD, wordRange(text, at))
+        planned += PlannedDecoration("sentence", DecorationKind.SENTENCE, sentence)
         if (lineBand) {
             val lineStart = text.lastIndexOf('\n', at).let { if (it < 0) 0 else it + 1 }
             val lineEnd = text.indexOf('\n', at).let { if (it < 0) text.length else it }
             planned += PlannedDecoration("line", DecorationKind.LINE, lineStart until lineEnd.coerceAtLeast(lineStart))
         }
         return planned
+    }
+
+    /** The word that contains [offset], used by the pill and the underline. */
+    fun wordRange(text: String, offset: Int): IntRange {
+        if (text.isEmpty()) return 0 until 0
+        val at = offset.coerceIn(0, text.lastIndex)
+        var start = at
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        var end = at + 1
+        while (end < text.length && !text[end].isWhitespace()) end++
+        return start until end
     }
 }

@@ -59,6 +59,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +76,7 @@ import app.ebook.core.model.PageTurn
 import app.ebook.core.model.TextRange
 import app.ebook.ui.theme.ArtThemes
 import app.ebook.ui.theme.HighlightSettings
+import app.ebook.ui.theme.HighlightStyle
 import app.ebook.ui.theme.MotionPolicy
 import app.ebook.ui.theme.PageTheme
 import app.ebook.ui.theme.ReaderArtBackground
@@ -286,6 +289,7 @@ fun ReaderScreen(
                                 spokenText = spokenText,
                                 highlightOffset = highlightOffset,
                                 highlight = Color(colors.readerHighlight),
+                                highlightStyle = chrome.highlight.style,
                                 tintSentence = chrome.highlight.tintCurrentSentence,
                                 highlightLine = chrome.highlight.highlightLine,
                                 throughArt = throughPageArt,
@@ -323,6 +327,12 @@ fun ReaderScreen(
                                     onDisplay = { displayOpen = true },
                                     modifier = Modifier.fillMaxSize(),
                                 )
+                                ReaderTurnArrows(
+                                    canBack = page > 0,
+                                    canForward = page < count - 1,
+                                    onTurn = { delta -> turnPage(delta, PageTurn.CHEVRON) },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                         }
                     } else if (readiumFile != null && initialLocator != null) {
@@ -344,6 +354,7 @@ fun ReaderScreen(
                             onToggleChrome = onToggleChrome,
                             onFailure = onReadiumFailed,
                             highlightOffset = highlightOffset,
+                            highlight = chrome.highlight,
                             voiceFollow = voiceFollow,
                             onRejoinVoice = onRejoinVoice,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -411,11 +422,11 @@ private fun ReaderPlaybackBar(state: ReaderPlaybackBarState, text: Color) {
     var drag by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(state.speed) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = state.onPrevious, enabled = state.enabled, modifier = Modifier.weight(1f)) { Text("Previous") }
+            Button(onClick = state.onPrevious, enabled = state.enabled, modifier = Modifier.weight(1f)) { Text("‹") }
             Button(onClick = state.onPlayPause, modifier = Modifier.weight(1f)) {
                 Text(if (state.playing) "Pause" else "Play")
             }
-            Button(onClick = state.onNext, enabled = state.enabled, modifier = Modifier.weight(1f)) { Text("Next") }
+            Button(onClick = state.onNext, enabled = state.enabled, modifier = Modifier.weight(1f)) { Text("›") }
         }
         Text("Speed ${"%.2f".format(if (dragging) drag else state.speed)}×", color = text, style = MaterialTheme.typography.bodyMedium)
         Slider(
@@ -828,6 +839,33 @@ private fun PageChrome(
 }
 
 @Composable
+internal fun ReaderTurnArrows(
+    canBack: Boolean,
+    canForward: Boolean,
+    onTurn: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chip = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(modifier) {
+        TextButton(
+            onClick = { onTurn(-1) },
+            enabled = canBack,
+            modifier = Modifier.align(Alignment.CenterStart).padding(4.dp)
+                .defaultMinSize(48.dp, 48.dp)
+                .background(chip, CircleShape),
+        ) { Text("‹", color = ink, style = MaterialTheme.typography.headlineSmall) }
+        TextButton(
+            onClick = { onTurn(1) },
+            enabled = canForward,
+            modifier = Modifier.align(Alignment.CenterEnd).padding(4.dp)
+                .defaultMinSize(48.dp, 48.dp)
+                .background(chip, CircleShape),
+        ) { Text("›", color = ink, style = MaterialTheme.typography.headlineSmall) }
+    }
+}
+
+@Composable
 private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
     var speedOpen by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(state.speed) }
@@ -840,7 +878,7 @@ private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
             onClick = state.onPrevious,
             enabled = state.enabled,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
-        ) { Text("Previous") }
+        ) { Text("‹") }
         TextButton(
             onClick = state.onPlayPause,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
@@ -849,7 +887,7 @@ private fun CompactPlayback(state: ReaderPlaybackBarState, text: Color) {
             onClick = state.onNext,
             enabled = state.enabled,
             modifier = Modifier.weight(1f).defaultMinSize(48.dp, 48.dp),
-        ) { Text("Next") }
+        ) { Text("›") }
         Box {
             TextButton(
                 onClick = { drag = state.speed; speedOpen = true },
@@ -882,6 +920,7 @@ private fun PageReader(
     spokenText: String = "",
     highlightOffset: Int = 0,
     highlight: Color = Color.Unspecified,
+    highlightStyle: HighlightStyle = HighlightStyle.PILL,
     tintSentence: Boolean = false,
     highlightLine: Boolean = false,
     throughArt: Boolean = false,
@@ -999,7 +1038,10 @@ private fun PageReader(
     ) {
         if (image != null && !image.isRecycled) {
             val layout = pageLayout?.takeIf { it.text.isNotEmpty() && it.text == spokenText }
-            val bands = layout?.bands(highlightOffset, DisplayText.sentences(layout.text))
+            val sentences = DisplayText.sentences(layout?.text.orEmpty())
+            val bands = layout?.bands(highlightOffset, sentences)
+            val wordRange = layout?.text?.let { DecorationPlanner.wordRange(it, highlightOffset) }
+            val wordBoxes = if (layout == null || wordRange == null) emptyList() else layout.words.filter { it.overlaps(wordRange) }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1044,16 +1086,24 @@ private fun PageReader(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (bands != null && highlight != Color.Unspecified && (tintSentence || highlightLine)) {
+                if (layout != null && highlight != Color.Unspecified &&
+                    (highlightStyle != HighlightStyle.OFF || tintSentence || highlightLine)
+                ) {
                     Canvas(Modifier.matchParentSize()) {
-                        if (tintSentence) {
+                        if (tintSentence && bands != null) {
                             val sentence = highlight.copy(alpha = 0.28f)
-                            for (span in bands.sentence) {
-                                drawPageSpan(span, sentence)
-                            }
+                            for (span in bands.sentence) drawPageSpan(span, sentence)
                         }
-                        if (highlightLine) {
+                        if (highlightLine && bands != null) {
                             bands.line?.let { drawPageSpan(it, highlight.copy(alpha = 0.45f)) }
+                        }
+                        val mark = highlight.copy(alpha = if (highlightStyle == HighlightStyle.PILL) 0.72f else 1f)
+                        for (span in wordBoxes) {
+                            when (highlightStyle) {
+                                HighlightStyle.PILL -> drawPagePill(span, mark)
+                                HighlightStyle.UNDERLINE -> drawPageUnderline(span, mark)
+                                HighlightStyle.OFF -> Unit
+                            }
                         }
                     }
                 }
@@ -1068,6 +1118,34 @@ private fun PageReader(
             ) { Text("Back to voice") }
         }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPagePill(
+    span: app.ebook.core.formats.PageSpan,
+    color: Color,
+) {
+    val width = ((span.right - span.left) * size.width).coerceAtLeast(0f)
+    val height = ((span.bottom - span.top) * size.height).coerceAtLeast(0f)
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(span.left * size.width, span.top * size.height),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(height / 2f, height / 2f),
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageUnderline(
+    span: app.ebook.core.formats.PageSpan,
+    color: Color,
+) {
+    val width = ((span.right - span.left) * size.width).coerceAtLeast(0f)
+    val stroke = (size.height * 0.012f).coerceAtLeast(3f)
+    val bottom = span.bottom * size.height
+    drawRect(
+        color = color,
+        topLeft = Offset(span.left * size.width, (bottom - stroke).coerceAtLeast(0f)),
+        size = Size(width, stroke),
+    )
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageSpan(
