@@ -167,6 +167,15 @@ android {
 
 }
 
+// Zipflinger holds each stored APK entry in the heap. The two release packages both
+// contain model.ort, so they must not run at the same time. Other work still uses
+// org.gradle.workers.max.
+tasks.configureEach {
+    if (name == "packageFreeRelease") {
+        mustRunAfter("packagePlayRelease")
+    }
+}
+
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
