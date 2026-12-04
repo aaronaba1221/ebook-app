@@ -17,7 +17,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.isActive
+import kotlin.coroutines.coroutineContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
@@ -219,22 +223,28 @@ fun ReadiumEpub(
         nav.go(span.locator, false)
     }
 
-    LaunchedEffect(fragment, spans, theme, highlightOffset) {
+    LaunchedEffect(fragment, theme) {
         val nav = fragment ?: return@LaunchedEffect
-        if (spans.isEmpty()) return@LaunchedEffect
-        val text = ReadiumNarration.text(spans)
-        val colors = ReaderPalettes.of(theme)
-        val plan = DecorationPlanner.plan(text, highlightOffset, DisplayText.sentences(text), lineBand = true)
-        val sentence = plan.filter { it.kind == DecorationKind.SENTENCE }
-        val line = plan.filter { it.kind == DecorationKind.LINE }
-        nav.applyDecorations(
-            decorations(spans, sentence, withAlpha(colors.readerHighlight, 0.28f)),
-            SENTENCE_GROUP,
-        )
-        nav.applyDecorations(
-            decorations(spans, line, withAlpha(colors.readerHighlight, 0.45f)),
-            LINE_GROUP,
-        )
+        val gate = DecorationApplicator()
+        snapshotFlow { spans to highlightOffset }
+            .conflate()
+            .collect { (spansNow, offset) ->
+                if (!coroutineContext.isActive || spansNow.isEmpty()) return@collect
+                val text = ReadiumNarration.text(spansNow)
+                val colors = ReaderPalettes.of(theme)
+                val plan = DecorationPlanner.plan(text, offset, DisplayText.sentences(text), lineBand = true)
+                val sentence = plan.filter { it.kind == DecorationKind.SENTENCE }
+                val line = plan.filter { it.kind == DecorationKind.LINE }
+                gate.apply(
+                    SENTENCE_GROUP,
+                    decorations(spansNow, sentence, withAlpha(colors.readerHighlight, 0.28f)),
+                ) { list -> nav.applyDecorations(list, SENTENCE_GROUP) }
+                if (!coroutineContext.isActive) return@collect
+                gate.apply(
+                    LINE_GROUP,
+                    decorations(spansNow, line, withAlpha(colors.readerHighlight, 0.45f)),
+                ) { list -> nav.applyDecorations(list, LINE_GROUP) }
+            }
     }
 
     DisposableEffect(current) {
