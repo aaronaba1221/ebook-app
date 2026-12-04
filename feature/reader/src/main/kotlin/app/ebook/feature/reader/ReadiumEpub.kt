@@ -99,28 +99,39 @@ fun ReadiumEpub(
     var followedHref by remember(file.absolutePath) { mutableStateOf<String?>(null) }
     var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
     var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
+    var arrowUntil by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(file.absolutePath) {
-        when (val opened = ReadiumBooks.open(appContext, file)) {
-            is ReadiumBooks.Opened.Refused -> {
-                status = opened.message
-                onFailure(opened.message, opened.restricted)
-            }
-            is ReadiumBooks.Opened.Ready -> {
-                val pull = ReadiumNarration.source(opened.publication)
-                val stream = SpineNarration(
-                    pull,
-                    lookAhead = SpineNarration.LOOK_AHEAD,
-                    reopen = { ReadiumNarration.source(opened.publication) },
-                )
-                val first = stream.start()
-                narration = stream
-                spans = first?.spans.orEmpty()
-                onReady(first?.text.orEmpty())
-                publication = opened.publication
-                status = ""
+        val held = ReadiumRestore.publication?.takeIf { ReadiumRestore.path == file.absolutePath }
+        val openedPublication = if (held != null) {
+            held
+        } else {
+            if (ReadiumRestore.path != null) ReadiumRestore.release()
+            when (val opened = ReadiumBooks.open(appContext, file)) {
+                is ReadiumBooks.Opened.Refused -> {
+                    status = opened.message
+                    onFailure(opened.message, opened.restricted)
+                    null
+                }
+                is ReadiumBooks.Opened.Ready -> {
+                    ReadiumRestore.hold(file.absolutePath, opened.publication)
+                    opened.publication
+                }
             }
         }
+        if (openedPublication == null) return@LaunchedEffect
+        val pull = ReadiumNarration.source(openedPublication)
+        val stream = SpineNarration(
+            pull,
+            lookAhead = SpineNarration.LOOK_AHEAD,
+            reopen = { ReadiumNarration.source(openedPublication) },
+        )
+        val first = stream.start()
+        narration = stream
+        spans = first?.spans.orEmpty()
+        onReady(first?.text.orEmpty())
+        publication = openedPublication
+        status = ""
     }
 
     val current = publication
@@ -155,6 +166,7 @@ fun ReadiumEpub(
             canForward = true,
             onTurn = { delta ->
                 val nav = fragment
+                arrowUntil = android.os.SystemClock.uptimeMillis() + 1_500L
                 tapScope.launch {
                     val stayed = if (scroll && nav != null) scrollWithinChapter(nav, delta > 0) else false
                     if (!stayed) {
@@ -179,12 +191,18 @@ fun ReadiumEpub(
     LaunchedEffect(current, host) {
         val view = host ?: return@LaunchedEffect
         val fm = activity.supportFragmentManager
-        if (fm.findFragmentByTag(READIUM_TAG) != null) return@LaunchedEffect
+        val restored = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
+        if (restored != null) {
+            fragment = restored
+            return@LaunchedEffect
+        }
         val factory = EpubNavigatorFactory(current)
-        fm.fragmentFactory = factory.createFragmentFactory(
+        val created = factory.createFragmentFactory(
             initialLocator = initial.toReadium(),
             initialPreferences = ReadiumThemes.preferences(theme, scroll, artBehind, textPercent),
         )
+        ReadiumRestore.rememberFactory(created)
+        fm.fragmentFactory = created
         runCatching {
             fm.commitNow {
                 setReorderingAllowed(true)
@@ -199,12 +217,13 @@ fun ReadiumEpub(
 
     LaunchedEffect(fragment, theme, scroll, artBehind, textPercent) {
         val nav = fragment ?: return@LaunchedEffect
-        val back = latestLocator
+        // Scroll mode often never emits a new locator, so latestLocator can still
+        // be the cover. Capture the element on screen before the layout rebuilds.
+        val captured = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
         nav.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
         if (artBehind) nav.view?.let { clearReaderBackground(it) }
-        // Changing scroll or type size rebuilds the page at the resource start.
-        // Put the viewport back on the locator the reader already had.
-        back.toReadium()?.let { nav.go(it, false) }
+        val target = captured ?: latestLocator.toReadium()
+        if (target != null) nav.go(target, false)
     }
 
     val tapSpans = rememberUpdatedState(spans)
@@ -300,22 +319,25 @@ fun ReadiumEpub(
             if (chapter != null) spans = chapter.spans
             val spoken = chapter?.text ?: ReadiumNarration.text(spans)
             if (spoken.isNotBlank()) chapterNow.value = spoken
-            if (!seen) {
-                seen = true
-                onMoved(ours)
-            } else if (android.os.SystemClock.uptimeMillis() < suppressTurnUntil) {
-                onMoved(ours)
-            } else if (userMoved) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val turn = LocatorTurns.isPageTurn(
+                firstEvent = !seen,
+                suppressed = now < suppressTurnUntil,
+                userMoved = userMoved,
+                arrow = now < arrowUntil,
+                following = following,
+                scroll = scroll,
+            )
+            seen = true
+            if (turn) {
                 userMoved = false
+                arrowUntil = 0L
                 following = false
                 onTurned(ours, spoken)
                 publishVisible(tapScope, nav, spoken, tokenNow.value(), reportVisible.value)
-            } else if (following) {
-                following = false
-                onMoved(ours)
             } else {
-                onTurned(ours, spoken)
-                publishVisible(tapScope, nav, spoken, tokenNow.value(), reportVisible.value)
+                if (following) following = false
+                onMoved(ours)
             }
         }
     }
@@ -349,6 +371,10 @@ fun ReadiumEpub(
         if (voiceFollow != ReaderSession.VoiceFollow.FOLLOWING || spans.isEmpty()) return@LaunchedEffect
         val span = spans.firstOrNull { highlightOffset in it.range } ?: return@LaunchedEffect
         val href = span.locator.href.toString()
+        // A pause can report offset 0 on the chapter already on screen.
+        // Following that jumps the viewport to the start. A new resource still moves.
+        val sameResource = href.substringBefore('#') == followedHref?.substringBefore('#')
+        if (highlightOffset <= 1 && sameResource) return@LaunchedEffect
         if (href == followedHref) return@LaunchedEffect
         followedHref = href
         following = true
@@ -408,6 +434,9 @@ fun ReadiumEpub(
 
     DisposableEffect(current) {
         onDispose {
+            // Rotation recreates the activity. The fragment is restored from
+            // the factory installed before super.onCreate, so leave it in place.
+            if (activity.isChangingConfigurations) return@onDispose
             val fm = activity.supportFragmentManager
             fm.findFragmentByTag(READIUM_TAG)?.let { existing ->
                 runCatching {
@@ -415,7 +444,7 @@ fun ReadiumEpub(
                 }
             }
             fm.fragmentFactory = androidx.fragment.app.FragmentFactory()
-            current.close()
+            if (!ReadiumRestore.release()) current.close()
             fragment = null
         }
     }

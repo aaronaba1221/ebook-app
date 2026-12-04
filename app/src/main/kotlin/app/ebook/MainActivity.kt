@@ -117,6 +117,11 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The navigator fragment is recreated inside super.onCreate. Its factory
+        // has to be installed first. After a process death the publication is
+        // gone, so the unrestorable fragment state is dropped instead of crash-looping.
+        app.ebook.feature.reader.ReadiumRestore.install(supportFragmentManager)
+        app.ebook.feature.reader.ReadiumRestore.dropIfUnrestorable(savedInstanceState)
         super.onCreate(savedInstanceState)
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(
@@ -383,8 +388,8 @@ class MainActivity : FragmentActivity() {
                         controls.sentenceCount() == plan.utterances.size &&
                         controls.ended.value == false
                     when (ReadAloudStart.choose(same, fromSource)) {
-                        ListenStart.SEEK -> if (located != null) {
-                            controls.seekToWord(located.first, located.second)
+                        ListenStart.SEEK -> {
+                            if (located != null) controls.seekToWord(located.first, located.second)
                             if (!controls.isPlaying.value) controls.play()
                         }
                         ListenStart.RESUME -> if (!controls.isPlaying.value) controls.play()
@@ -464,8 +469,11 @@ class MainActivity : FragmentActivity() {
                     runCatching { ReadAloudHost.warm(context) }
                 }
             }
-            LaunchedEffect(stack.last(), openBookId, reportedPlain, reportedTitle, voiceKind, dismissed, speaking) {
+            LaunchedEffect(stack.last(), openBookId, reportedPlain, reportedTitle, voiceKind, dismissed, speaking, place.play) {
                 if (stack.last() != Routes.READER || speaking) return@LaunchedEffect
+                // Play was pressed and the page text is still being read (OCR).
+                // Preparing now loads a paused session over the play that is about to start.
+                if (place.play == ReaderSession.Play.PLAYING) return@LaunchedEffect
                 val text = reportedPlain
                 val bookId = openBookId
                 if (text.isBlank() || bookId == null) return@LaunchedEffect
@@ -726,6 +734,9 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
                                 LaunchedEffect(pageHighlight, word, speaking) {
+                                    if (speaking && !pageModeNow && chapterPlain.isNotBlank() && pageHighlight > 0) {
+                                        session.noteSpoken(heardIndex, pageHighlight, chapterPlain)
+                                    }
                                     if (!speaking && word == null) return@LaunchedEffect
                                     val snippet = word?.let { range ->
                                         val end = range.end.coerceAtMost(chapterPlain.length)
@@ -950,6 +961,9 @@ class MainActivity : FragmentActivity() {
                                         app.ebook.qa.QaRuntime.event(if (speaking) "pause" else "play")
                                         if (speaking) {
                                             app.ebook.testlog.TestLog.event("pause", "", "paused", "paused")
+                                            if (!pageModeNow && chapterPlain.isNotBlank() && pageHighlight > 0) {
+                                                session.noteSpoken(heardIndex, pageHighlight, chapterPlain)
+                                            }
                                             session.pause()
                                         } else {
                                             if (android.os.Build.VERSION.SDK_INT >= 33 &&

@@ -109,4 +109,11 @@ class ReadAloudPlaybackStateTest {
         assertTrue(ForegroundPlayback.promote(playbackActive = true, notificationsAllowed = true))
         assertFalse(ForegroundPlayback.promote(playbackActive = false, notificationsAllowed = true))
     }
+
+    @Test fun aPauseDoesNotReloadTheSameChapter() {
+        val chapter = listOf("Alice was beginning.", "The rabbit was late.")
+        assertTrue(samePreparedSpeech(chapter, chapter))
+        assertFalse(samePreparedSpeech(chapter, listOf("Next chapter.")))
+        assertFalse(samePreparedSpeech(chapter, chapter + "More."))
+    }
 }

@@ -33,6 +33,8 @@ class PdfRenderGateTest {
         assertTrue(rules.contains("inputListener"))
         assertTrue(rules.contains("CompositeInputListener"))
         assertTrue(rules.contains("java.util.List listeners"))
+        assertTrue(rules.contains("EpubNavigatorFragment"))
+        assertTrue(rules.contains("androidx.fragment.app.Fragment"))
     }
 
     @Test

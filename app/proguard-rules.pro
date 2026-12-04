@@ -10,3 +10,7 @@
 -keepclassmembers class org.readium.r2.navigator.input.CompositeInputListener {
     private java.util.List listeners;
 }
+# The navigator fragment has no zero-arg constructor. R8 must not rename it,
+# or a rotation restore looks up the obfuscated name and crash-loops.
+-keep class org.readium.r2.navigator.** extends androidx.fragment.app.Fragment { *; }
+-keep class org.readium.r2.navigator.epub.EpubNavigatorFragment { *; }

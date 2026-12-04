@@ -705,6 +705,26 @@ class ReadAloudPlaybackControllerTest {
         }
     }
 
+    @Test fun previousWhilePlayingStaysPlaying() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session())
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            player.skipToNext()
+            runCurrent()
+            repeat(20) {
+                player.skipToPrevious()
+                runCurrent()
+                assertTrue(player.isPlaying.value, "previous $it")
+                player.skipToNext()
+                runCurrent()
+                assertTrue(player.isPlaying.value, "next $it")
+            }
+        }
+    }
+
     @Test fun aReadySentenceStartsAtTheTappedWord() = runTest {
         val text = "alpha bravo charlie delta echo foxtrot golf hotel"
         val sink = FakeSink()

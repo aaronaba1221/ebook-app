@@ -308,6 +308,16 @@ class ReadAloudPlaybackController(
         clock.refresh()
     }
 
+    /**
+     * Synthesise the sentences just past the playhead. The service calls this on
+     * the player looper so a stopped activity does not stall the chapter after
+     * the first prefetched window.
+     */
+    fun keepAhead() {
+        if (!playWhenReady || session == null) return
+        scheduleAhead(finishedJob = false)
+    }
+
     fun skipToNext() = seekTo(SeekTo(_currentSentenceIndex.value + 1))
 
     fun skipToPrevious() = seekTo(SeekTo((_currentSentenceIndex.value - 1).coerceAtLeast(0)))

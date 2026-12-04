@@ -11,7 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
-import android.os.HandlerThread
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
@@ -37,13 +37,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -57,6 +57,10 @@ object ForegroundPlayback {
         return true || notificationsAllowed
     }
 }
+
+/** Same words already loaded. A new chapter title string is not a new chapter. */
+internal fun samePreparedSpeech(existing: List<String>, incoming: List<String>): Boolean =
+    existing.size == incoming.size && existing == incoming
 
 /**
  * Android 12 through 16 refuse a foreground start from the background, a missing
@@ -99,7 +103,6 @@ class ReadAloudPlaybackService : MediaSessionService() {
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(serviceJob + Dispatchers.Default)
 
-    private var playbackThread: HandlerThread? = null
     private var session: MediaSession? = null
     private var player: Media3PcmReadAloudPlayer? = null
     private var controller: ReadAloudPlaybackController? = null
@@ -118,8 +121,9 @@ class ReadAloudPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val thread = HandlerThread("read-aloud-playback").also { it.start() }
-        playbackThread = thread
+        // MediaSessionService calls the player from the main thread in onTaskRemoved
+        // and onDestroy. The player has to be built on that same looper.
+        val looper = Looper.getMainLooper()
         val audioManager = applicationContext.getSystemService(AudioManager::class.java)
             ?: error("AudioManager is required for read-aloud playback")
         val pcmSink = AudioTrackPcmSink(audioManager)
@@ -146,19 +150,18 @@ class ReadAloudPlaybackService : MediaSessionService() {
             focus = focus,
             scope = serviceScope,
             prefetchEnabled = { thermalPolicy.snapshot().prefetchEnabled },
-            playbackDispatcher = Handler(thread.looper).asCoroutineDispatcher(),
+            playbackDispatcher = Handler(looper).asCoroutineDispatcher(),
         )
         controller = ctrl
         // Listener updates the policy only. The engine rebuilds threads on the next clause.
-        // Prefetch bookkeeping touches the controller, so it runs on the playback looper
-        // rather than on Dispatchers.Default.
-        val handler = Handler(thread.looper)
+        // Prefetch bookkeeping touches the controller, so it runs on the player looper.
+        val handler = Handler(looper)
         thermalHandler = handler
         thermalMonitor = DeviceThermalMonitor(applicationContext, thermalPolicy) {
             handler.post { controller?.onPrefetchPolicyChanged() }
         }
         val pcmPlayer = Media3PcmReadAloudPlayer(
-            looper = thread.looper,
+            looper = looper,
             controller = ctrl,
             becomingNoisy = noisy,
             scope = serviceScope,
@@ -181,6 +184,18 @@ class ReadAloudPlaybackService : MediaSessionService() {
                     if (session == null) return@withContext
                     enterForeground()
                     triggerNotificationUpdate()
+                }
+            }
+        }
+        // The playhead used to be the only thing that asked for the next sentence.
+        // Once the activity is stopped that callback can stall after the first
+        // window, so the service keeps the queue fed on its own scope.
+        serviceScope.launch {
+            while (isActive) {
+                delay(1_000)
+                withContext(Dispatchers.Main) {
+                    val ctrlNow = controller ?: return@withContext
+                    if (ctrlNow.isPlaying.value) ctrlNow.keepAhead()
                 }
             }
         }
@@ -241,6 +256,12 @@ class ReadAloudPlaybackService : MediaSessionService() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+        // Swiping the app away calls player.isPlaying() on this thread.
+        // The player was built on the main looper, so the callback is legal.
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         clear(this)
         thermalHandler?.removeCallbacksAndMessages(null)
@@ -248,33 +269,27 @@ class ReadAloudPlaybackService : MediaSessionService() {
         thermalMonitor?.close()
         thermalMonitor = null
         becomingNoisy?.setListening(false)
-        val thread = playbackThread
+        releasePlayer()
+        audioFocus = null
+        becomingNoisy = null
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    /** The player lives on the main looper. These callbacks already run there. */
+    private fun releasePlayer() {
         val heldSession = session
-        val looper = thread?.looper
-        if (heldSession != null && looper != null) {
-            val done = CountDownLatch(1)
-            Handler(looper).post {
-                try {
-                    heldSession.player.release()
-                    heldSession.release()
-                } catch (error: RuntimeException) {
-                    Log.w(TAG, "player release", error)
-                } finally {
-                    done.countDown()
-                }
-            }
-            done.await(2, TimeUnit.SECONDS)
-        }
         session = null
         player = null
         controller = null
         sink = null
-        audioFocus = null
-        becomingNoisy = null
-        serviceScope.cancel()
-        thread?.quitSafely()
-        playbackThread = null
-        super.onDestroy()
+        if (heldSession == null) return
+        try {
+            heldSession.player.release()
+            heldSession.release()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "player release", error)
+        }
     }
 
     private val engineLock = Any()
@@ -398,13 +413,16 @@ class ReadAloudPlaybackService : MediaSessionService() {
             val ctrl = controller ?: return@withLock
             if (ctrl.isPlaying.value) return@withLock
             val existing = ctrl.session
-            if (existing != null &&
+            val sameText = existing != null &&
                 existing.bookId == bookId &&
-                existing.chapterTitle == chapterTitle &&
-                existing.sentences.size == requests.size
-            ) {
-                // An ended chapter stays ended. Reloading it here speaks the opening
-                // sentences again and then leaves the transport paused.
+                bookId != null &&
+                samePreparedSpeech(
+                    existing.sentences.map { it.request.text },
+                    requests.map { it.text },
+                )
+            if (sameText) {
+                // Pausing an EPUB reports a new chapter title for the same words.
+                // Reloading here speaks the opening and jumps the view to the top.
                 return@withLock
             }
             if (startSentence != null) ctrl.armWord(startSentence, startChar)
