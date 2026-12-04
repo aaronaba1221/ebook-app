@@ -18,6 +18,14 @@ class ReadAloudTextRequestsTest {
         assertTrue(requests.all { it.utteranceId.startsWith("book-") })
     }
 
+    @Test fun aSeparatorOfStarsIsNotASentence() {
+        val text = "One. Two. Three. Four. Five. Six.\n*******\n"
+        val plan = ReadAloudTextRequests.plan(text)
+        assertTrue(plan.utterances.isNotEmpty())
+        assertTrue(plan.utterances.none { it.request.text.contains('*') })
+        assertTrue(plan.utterances.all { utterance -> utterance.request.text.any { it.isLetterOrDigit() } })
+    }
+
     @Test fun blankTextDoesNotStartPlayback() {
         assertTrue(ReadAloudTextRequests.requests("   \n").isEmpty())
     }

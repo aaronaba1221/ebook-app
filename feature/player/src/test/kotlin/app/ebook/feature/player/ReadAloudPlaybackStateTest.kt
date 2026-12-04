@@ -35,6 +35,13 @@ class ReadAloudPlaybackStateTest {
         )
     }
 
+    @Test fun anUnchangedPlayheadIsNotPublishedAgain() {
+        val sample = PlaybackSample(playing = true, index = 4, ended = false, frame = 3310)
+        assertFalse(PlaybackSample.changed(sample, sample))
+        assertTrue(PlaybackSample.changed(sample, sample.copy(index = 5)))
+        assertTrue(PlaybackSample.changed(null, sample))
+    }
+
     @Test fun sessionEndsAfterTheLastSentence() {
         assertEquals(
             Player.STATE_ENDED,

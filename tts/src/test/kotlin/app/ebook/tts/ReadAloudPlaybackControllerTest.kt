@@ -68,6 +68,7 @@ class ReadAloudPlaybackControllerTest {
         private var listener: PcmSink.Listener? = null
         private val total: Long get() = loadStartFrame + loaded.size
 
+        override fun retainedFrames(): Long = loaded.size.toLong()
         override fun configure(sampleRateHz: Int) { this.sampleRateHz = sampleRateHz }
         override fun load(samples: ShortArray, startFrame: Long) {
             loaded = samples.copyOf(); loadStartFrame = startFrame; playheadFrame = startFrame
@@ -782,6 +783,52 @@ class ReadAloudPlaybackControllerTest {
             assertTrue(player.isEnded.value, "index=${player.currentSentenceIndex.value} steps=$steps")
             assertEquals(count - 1, player.currentSentenceIndex.value)
         }
+    }
+
+    @Test fun aTrailingRunOfStarsStopsInsteadOfFlippingTheLastTwoItems() = runTest {
+        val spoken = (0..4).map { index -> sentence(index, "s$index", "Sentence $index is spoken here.") }
+        val stars = sentence(5, "stars", "*******")
+        val sentences = spoken + stars
+        val audio = spoken.associate { it.request.utteranceId to ShortArray(8) } + ("stars" to ShortArray(0))
+        val sink = FakeSink()
+        val chapter = ReadAloudSession(
+            bookTitle = "Book",
+            chapterTitle = "Chapter One",
+            voiceKind = ReadAloudVoiceKind.CLONED,
+            sentences = sentences,
+        )
+        ReadAloudPlaybackController(FakeEngine(audio), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(chapter)
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            var steps = 0
+            var flips = 0
+            var previous = player.currentSentenceIndex.value
+            while (!player.isEnded.value && steps < 24) {
+                val end = (sink.loadStartFrame + sink.loaded.size).coerceAtLeast(sink.playheadFrame + 1)
+                sink.advanceTo(end)
+                runCurrent()
+                val index = player.currentSentenceIndex.value
+                if (index != previous) flips++
+                previous = index
+                steps++
+            }
+            assertTrue(player.isEnded.value, "index=${player.currentSentenceIndex.value} steps=$steps")
+            assertFalse(player.isPlaying.value)
+            assertTrue(flips < 12, "item id flipped $flips times")
+            assertTrue(player.currentSentenceIndex.value <= 5)
+        }
+    }
+
+    @Test fun theSameTransitionStopsAfterAHandfulOfRepeats() {
+        val guard = app.ebook.tts.playback.AdvanceGuard(limit = 4)
+        assertFalse(guard.repeated(4, 5))
+        assertFalse(guard.repeated(4, 5))
+        assertFalse(guard.repeated(4, 5))
+        assertTrue(guard.repeated(4, 5))
+        guard.reset()
+        assertFalse(guard.repeated(4, 5))
     }
 }
 

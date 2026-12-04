@@ -37,6 +37,7 @@ object ReadAloudTextRequests {
             val trail = raw.indexOfLast { !it.isWhitespace() }
             val spokenRange = TextRange(range.start + lead, range.start + trail + 1)
             val said = spoken.spoken.substring(spokenRange.start, spokenRange.end)
+            if (!said.any { it.isLetterOrDigit() }) return@mapIndexedNotNull null
             PlannedUtterance(
                 request = SpeechRequest(utteranceId = "book-$index", text = said, locale = locale),
                 sourceRange = spoken.toDisplay(spokenRange),
