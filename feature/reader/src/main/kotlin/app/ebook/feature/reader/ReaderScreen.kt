@@ -13,9 +13,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
@@ -306,6 +309,7 @@ fun ReaderScreen(
                                 onZoom = onZoom,
                                 onToggleChrome = { chromeOn = !chromeOn },
                                 onTurn = { delta -> turnPage(delta, PageTurn.SWIPE) },
+                                topInset = if (chromeOn) 64.dp else 0.dp,
                             )
                             if (chromeOn) {
                                 PageChrome(
@@ -802,15 +806,17 @@ private fun PageChrome(
             Text(pageLabel, color = text, style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = onDisplay, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Aa") }
             TextButton(onClick = onReportProblem, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Report") }
-            TextButton(
-                onClick = playback.onOpenPlayer,
-                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
-            ) { Text(if (playback.playing) "Now playing" else "Paused") }
             if (onDelete != null) {
                 TextButton(onClick = onDelete, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Delete") }
             }
         }
         Column(Modifier.fillMaxWidth().background(scrim)) {
+            Text(
+                if (playback.playing) "Now playing" else "Paused",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                color = text,
+                maxLines = 1,
+            )
             if (!notice.isNullOrBlank()) {
                 Text(
                     notice,
@@ -918,6 +924,7 @@ private fun PageReader(
     onZoom: (Float) -> Unit,
     onToggleChrome: () -> Unit,
     onTurn: (Int) -> Unit,
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
     var widthPx by remember { mutableIntStateOf(0) }
@@ -929,6 +936,7 @@ private fun PageReader(
     var pan by remember(safe) { mutableStateOf(Offset.Zero) }
     val currentZoom by rememberUpdatedState(zoom)
     var lastTurnMs by remember { mutableLongStateOf(0L) }
+    var lastTapMs by remember { mutableLongStateOf(0L) }
     val bucket = PageZoom.bucket(zoom)
     LaunchedEffect(safe, widthPx, bucket, count) {
         val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
@@ -943,14 +951,9 @@ private fun PageReader(
         }
         onLoadPage(safe, width)
     }
-    LaunchedEffect(safe, speaking) {
-        if (!speaking) {
-            if (laidPage != safe) pageLayout = null
-            return@LaunchedEffect
-        }
-        if (laidPage != safe) pageLayout = null
+    LaunchedEffect(safe) {
         val layout = onLoadLayout(safe)
-        if (!isActive || layout == null) return@LaunchedEffect
+        if (!isActive) return@LaunchedEffect
         pageLayout = layout
         laidPage = safe
     }
@@ -1003,39 +1006,59 @@ private fun PageReader(
                     if (next != current) onZoom(next)
                 }
             }
-            .pointerInput(safe, count, zoom) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        pan = Offset.Zero
-                        onZoom(PageZoom.doubleTap(zoom))
-                    },
-                    onTap = { tap ->
-                        val imageNow = tapBitmap.value
-                        val layoutNow = tapLayout.value?.takeIf { it.text.isNotEmpty() }
-                        val fractions = if (imageNow == null) {
-                            null
-                        } else {
-                            PageTap.fractions(
-                                tap.x,
-                                tap.y,
-                                size.width.toFloat(),
-                                imageNow.width,
-                                imageNow.height,
-                                zoom,
-                                tapPan.value.x,
-                                tapPan.value.y,
-                            )
+            .pointerInput(safe, count, zoom, topInset) {
+                // Initial pass so a transform gesture cannot swallow the tap.
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
+                    val origin = down.position
+                    var tap = true
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.positionChange().getDistance() > slop ||
+                            (change.position - origin).getDistance() > slop
+                        ) {
+                            tap = false
                         }
-                        val pageText = layoutNow?.text.orEmpty().ifBlank { spokenText }
-                        val word = fractions?.let { (x, y) -> PageTap.wordStart(layoutNow?.words.orEmpty(), x, y) }
-                        if (word != null && pageText.isNotEmpty()) {
-                            ebookTts("page-tap offset=$word")
-                            onWord(pageText, word)
-                        } else {
-                            onToggleChrome()
+                        if (!change.pressed) {
+                            if (tap && event.changes.size == 1) {
+                                val imageNow = tapBitmap.value
+                                val layoutNow = tapLayout.value?.takeIf { it.text.isNotEmpty() }
+                                val fractions = if (imageNow == null) {
+                                    null
+                                } else {
+                                    PageTap.fractions(
+                                        origin.x,
+                                        origin.y - topInset.toPx(),
+                                        size.width.toFloat(),
+                                        imageNow.width,
+                                        imageNow.height,
+                                        zoom,
+                                        tapPan.value.x,
+                                        tapPan.value.y,
+                                    )
+                                }
+                                val pageText = layoutNow?.text.orEmpty().ifBlank { spokenText }
+                                val word = fractions?.let { (x, y) ->
+                                    PageTap.wordStart(layoutNow?.words.orEmpty(), x, y)
+                                }
+                                val now = android.os.SystemClock.uptimeMillis()
+                                ebookTts("page-tap x=${origin.x.toInt()} y=${origin.y.toInt()} word=${word ?: "none"}")
+                                if (now - lastTapMs < 300L) {
+                                    pan = Offset.Zero
+                                    onZoom(PageZoom.doubleTap(zoom))
+                                } else if (word != null && pageText.isNotEmpty()) {
+                                    onWord(pageText, word)
+                                } else {
+                                    onToggleChrome()
+                                }
+                                lastTapMs = now
+                            }
+                            break
                         }
-                    },
-                )
+                    }
+                }
             }
             .pointerInput(safe, count, zoom) {
                 if (zoom > 1.05f) return@pointerInput
@@ -1071,6 +1094,7 @@ private fun PageReader(
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .padding(top = topInset)
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
                         scaleX = zoom

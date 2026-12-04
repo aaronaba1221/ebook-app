@@ -185,6 +185,8 @@ class DisplayAndGestureTest {
         assertTrue(scroll.contains("\"page\""))
         assertTrue(scroll.contains("\"chapter\""))
         assertTrue(ViewportScroll.script(forward = false).contains("y - step"))
+        assertTrue(ViewportScroll.toEndScript().contains("scrollTo"))
+        assertTrue(ViewportScroll.toEndScript().contains("\"end\""))
     }
 
     @Test fun playRestartsWhenThePageChangedEvenIfTheOffsetIsZero() {

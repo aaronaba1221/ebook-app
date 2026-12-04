@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +91,7 @@ fun ReadiumEpub(
     var host by remember { mutableStateOf<FragmentContainerView?>(null) }
     var fragment by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
     var userMoved by remember { mutableStateOf(false) }
+    var suppressTurnUntil by remember { mutableLongStateOf(0L) }
     var following by remember { mutableStateOf(false) }
     var narration by remember(file.absolutePath) { mutableStateOf<SpineNarration?>(null) }
     var narrationStep by remember(file.absolutePath) { mutableIntStateOf(0) }
@@ -157,7 +159,15 @@ fun ReadiumEpub(
                     val stayed = if (scroll && nav != null) scrollWithinChapter(nav, delta > 0) else false
                     if (!stayed) {
                         userMoved = true
-                        if (delta < 0) nav?.goBackward(animated = true) else nav?.goForward(animated = true)
+                        if (delta < 0) {
+                            nav?.goBackward(animated = false)
+                            if (scroll && nav != null) {
+                                kotlinx.coroutines.delay(350)
+                                runCatching { nav.evaluateJavascript(ViewportScroll.toEndScript()) }
+                            }
+                        } else {
+                            nav?.goForward(animated = true)
+                        }
                     }
                     if (nav != null) scheduleVisible.value(nav)
                 }
@@ -221,6 +231,7 @@ fun ReadiumEpub(
         val listener = object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
                 visibleJob.value?.cancel()
+                suppressTurnUntil = android.os.SystemClock.uptimeMillis() + 800L
                 val point = event.point
                 val element = event.targetElement?.content as? Content.TextElement
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
@@ -243,6 +254,7 @@ fun ReadiumEpub(
                 val quote = event.decoration.locator.text.highlight
                 val point = event.point
                 ebookTts("decoration-tap group=${event.group} quote=${quote?.take(40)}")
+                suppressTurnUntil = android.os.SystemClock.uptimeMillis() + 800L
                 tapScope.launch {
                     val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
                     val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, chapter, tapOffset.value)
@@ -285,6 +297,8 @@ fun ReadiumEpub(
             if (spoken.isNotBlank()) chapterNow.value = spoken
             if (!seen) {
                 seen = true
+                onMoved(ours)
+            } else if (android.os.SystemClock.uptimeMillis() < suppressTurnUntil) {
                 onMoved(ours)
             } else if (userMoved) {
                 userMoved = false
@@ -431,8 +445,9 @@ private fun putTapListenerFirst(nav: EpubNavigatorFragment, listener: InputListe
         list.remove(listener)
         @Suppress("UNCHECKED_CAST")
         (list as MutableList<Any>).add(0, listener)
+        ebookTts("tap-listener-order first")
     }.onFailure { error ->
-        ebookTts("tap-listener-order ${error.javaClass.simpleName}")
+        ebookTts("tap-listener-order ${error.javaClass.simpleName}: ${error.message}")
     }
 }
 
@@ -458,10 +473,10 @@ private suspend fun readVisibleOffset(nav: EpubNavigatorFragment, chapter: Strin
     val near = located?.progression?.let { (it.coerceIn(0.0, 1.0) * chapter.length).toInt() } ?: (chapter.length / 2)
     val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, near) }
     val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
-    val offset = fromWord ?: VisiblePage.start(chapter, located?.progression, located?.highlight, snippet)
+    val offset = fromWord ?: VisiblePage.start(chapter, located?.progression, null, snippet)
     ebookTts(
         "visible-resolve offset=$offset progression=${located?.progression} " +
-            "highlight=${located?.highlight?.take(40)} snippet=${snippet?.take(40)}",
+            "highlight=${snippet?.take(40)}",
     )
     return offset
 }

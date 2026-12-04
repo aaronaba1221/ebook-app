@@ -51,6 +51,26 @@ class FixedPageLayoutTest {
         assertTrue(bands.sentence[0].right < bands.sentence[1].right)
     }
 
+    @Test fun lineRectsFollowReadingOrderInsteadOfThePdfOrigin() {
+        val down = listOf(
+            RawRect(10f, 20f, 90f, 40f),
+            RawRect(10f, 50f, 90f, 70f),
+        )
+        val topDown = PageLayout.placeLines("Hello there\nNext line", down, 100f, 200f)
+        assertTrue(topDown.lines[0].top < topDown.lines[1].top)
+        assertEquals(topDown.text.indexOf("Hello"), topDown.words.first().start)
+        val up = listOf(
+            RawRect(10f, 180f, 90f, 160f),
+            RawRect(10f, 140f, 90f, 120f),
+        )
+        val topUp = PageLayout.placeLines("Hello there\nNext line", up, 100f, 200f)
+        assertTrue(topUp.lines[0].top < topUp.lines[1].top)
+        assertTrue(topUp.lines[0].top < 0.2f)
+        val hello = topUp.words.first { topUp.text.substring(it.start, it.end) == "Hello" }
+        val next = topUp.words.first { topUp.text.substring(it.start, it.end) == "Next" }
+        assertTrue(hello.top < next.top)
+    }
+
     @Test fun pdfUserSpaceFlipsTheVerticalAxis() {
         val span = PageLayout.pdfUserBox(
             left = 10f,

@@ -9,10 +9,8 @@ import android.os.ext.SdkExtensions
 import androidx.annotation.RequiresApi
 import app.ebook.core.formats.EmbeddedTextIndex
 import app.ebook.core.formats.PageLayout
-import app.ebook.core.formats.PageSpan
+import app.ebook.core.formats.RawRect
 import java.io.File
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Framework text runs on API 35. Each run's bounds are the line rectangle.
@@ -44,33 +42,31 @@ internal object PlatformPageText {
                 val contents = page.textContents
                 if (contents.isEmpty()) return null
                 val raw = StringBuilder()
-                val ranges = ArrayList<Pair<IntRange, PageSpan>>()
+                val rects = ArrayList<RawRect>()
                 val width = page.width.toFloat().coerceAtLeast(1f)
                 val height = page.height.toFloat().coerceAtLeast(1f)
                 for (content in contents) {
                     val piece = content.text
                     if (piece.isEmpty()) continue
-                    if (raw.isNotEmpty()) raw.append('\n')
-                    val textStart = raw.length
+                    if (raw.isNotEmpty() && !raw.endsWith("\n")) raw.append('\n')
                     raw.append(piece)
-                    val boxes = content.bounds.mapNotNull { rect ->
-                        PageLayout.pdfUserBox(
-                            rect.left,
-                            rect.right,
-                            min(rect.top, rect.bottom),
-                            max(rect.top, rect.bottom),
-                            width,
-                            height,
-                        )
+                    content.bounds.forEach { rect ->
+                        rects += RawRect(rect.left, rect.top, rect.right, rect.bottom)
                     }
-                    ranges += slices(piece, textStart, boxes)
                 }
-                val indexed = EmbeddedTextIndex.clean(raw.toString())
-                if (indexed.text.isBlank()) return null
-                if (ranges.isEmpty()) {
-                    PageLayout(indexed.text, emptyList(), emptyList())
+                val source = raw.toString()
+                val indexed = EmbeddedTextIndex.clean(source)
+                val spoken = if (indexed.text.isBlank()) {
+                    return null
+                } else if (indexed.text.count { it == '\n' } == source.count { it == '\n' }) {
+                    indexed.text
                 } else {
-                    PageLayout.fromRawLines(ranges, indexed.text, indexed.rawIndex)
+                    source
+                }
+                if (rects.isEmpty()) {
+                    PageLayout(spoken, emptyList(), emptyList())
+                } else {
+                    PageLayout.placeLines(spoken, rects, width, height)
                 }
             }
         } finally {
@@ -79,17 +75,4 @@ internal object PlatformPageText {
         }
     }
 
-    private fun slices(piece: String, origin: Int, boxes: List<PageSpan>): List<Pair<IntRange, PageSpan>> {
-        if (boxes.isEmpty()) return emptyList()
-        if (boxes.size == 1) return listOf((origin until origin + piece.length) to boxes[0])
-        val out = ArrayList<Pair<IntRange, PageSpan>>(boxes.size)
-        var cursor = 0
-        val share = piece.length.toFloat() / boxes.size
-        for (index in boxes.indices) {
-            val end = if (index == boxes.lastIndex) piece.length else (share * (index + 1)).toInt().coerceIn(cursor, piece.length)
-            if (end > cursor) out += (origin + cursor until origin + end) to boxes[index]
-            cursor = end
-        }
-        return out
-    }
 }

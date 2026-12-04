@@ -117,7 +117,7 @@ internal object PlatformPdfPages {
                             renderPdfPage(page, bitmap, matrix)
                             PdfRenderTrace.last = "framework:page=$index ${bitmap.width}x${bitmap.height} ink=${pdfInk(bitmap)}"
                         }
-                        bitmap
+                        bitmap?.let { shrinkForDisplay(it) }
                     }
                 }
             }
@@ -200,6 +200,14 @@ internal fun renderPdfPage(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matri
         bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         fresh.recycle()
     }
+}
+
+/** The screen cache does not need the ARGB buffer PdfRenderer required. */
+internal fun shrinkForDisplay(bitmap: Bitmap): Bitmap {
+    if (bitmap.config == Bitmap.Config.RGB_565 || bitmap.isRecycled) return bitmap
+    val copy = bitmap.copy(Bitmap.Config.RGB_565, false) ?: return bitmap
+    if (copy !== bitmap && !bitmap.isRecycled) bitmap.recycle()
+    return copy
 }
 
 internal fun pdfPixelSize(widthPt: Int, heightPt: Int, maxLongSide: Int = 2000): Pair<Int, Int> {

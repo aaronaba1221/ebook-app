@@ -11,6 +11,9 @@ import kotlin.math.min
  * One rectangle on a fixed page, in fractions of the page (0..1, origin at the top left).
  * [start] and [end] are offsets into [PageLayout.text], end exclusive.
  */
+/** A line rectangle in page points, before it is mapped onto the view. */
+data class RawRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
 data class PageSpan(
     val start: Int,
     val end: Int,
@@ -54,6 +57,97 @@ data class PageLayout(
 
     companion object {
         val EMPTY = PageLayout("", emptyList(), emptyList())
+
+        /**
+         * Line rectangles in the order they are read, in page points.
+         * Android's text API lists lines top to bottom. When the next line's top is
+         * greater, y grows down and the rect is already in view space. When the next
+         * line's top is smaller, y grows up (PDF user space) and the axis is flipped.
+         * Each line of [text] is paired with one rectangle. A blob with no newlines is
+         * split on spaces so a word is not painted across the wrong line.
+         */
+        fun placeLines(
+            text: String,
+            rects: List<RawRect>,
+            pageWidth: Float,
+            pageHeight: Float,
+        ): PageLayout {
+            if (text.isBlank() || pageWidth <= 0f || pageHeight <= 0f || rects.isEmpty()) {
+                return PageLayout(text, emptyList(), emptyList())
+            }
+            val down = yGrowsDown(rects)
+            val boxes = rects.map { rect ->
+                val y0 = min(rect.top, rect.bottom)
+                val y1 = max(rect.top, rect.bottom)
+                val top = if (down) y0 / pageHeight else (pageHeight - y1) / pageHeight
+                val bottom = if (down) y1 / pageHeight else (pageHeight - y0) / pageHeight
+                PageSpan(
+                    0,
+                    0,
+                    min(rect.left, rect.right) / pageWidth,
+                    top.coerceIn(0f, 1f),
+                    max(rect.left, rect.right) / pageWidth,
+                    bottom.coerceIn(0f, 1f),
+                )
+            }
+            val lines = splitToRects(text, boxes)
+            return fromLineRuns(lines)
+        }
+
+        private fun splitToRects(text: String, boxes: List<PageSpan>): List<Pair<String, PageSpan>> {
+            val explicit = text.split('\n')
+            val pieces = if (explicit.size == boxes.size) {
+                explicit
+            } else {
+                chunks(text, boxes.size)
+            }
+            return pieces.mapIndexedNotNull { index, piece ->
+                val box = boxes.getOrNull(index) ?: return@mapIndexedNotNull null
+                val trimmed = piece.trim()
+                if (trimmed.isEmpty()) null else trimmed to box
+            }
+        }
+
+        /** [count] pieces of [text], breaking on whitespace near each share. */
+        private fun chunks(text: String, count: Int): List<String> {
+            if (count <= 1) return listOf(text)
+            val out = ArrayList<String>(count)
+            var cursor = 0
+            for (index in 0 until count) {
+                if (index == count - 1) {
+                    out += text.substring(cursor)
+                    break
+                }
+                val share = text.length * (index + 1) / count
+                var cut = share.coerceIn(cursor, text.length)
+                val window = text.substring(cursor, text.length)
+                val relative = (cut - cursor).coerceIn(0, window.length)
+                val back = window.lastIndexOf(' ', relative)
+                val forward = window.indexOf(' ', relative)
+                cut = when {
+                    back >= 0 && relative - back < 24 -> cursor + back
+                    forward >= 0 && forward - relative < 24 -> cursor + forward
+                    else -> cut
+                }
+                if (cut <= cursor) cut = (cursor + 1).coerceAtMost(text.length)
+                out += text.substring(cursor, cut)
+                cursor = cut
+                while (cursor < text.length && text[cursor].isWhitespace()) cursor++
+            }
+            return out
+        }
+
+        /** True when successive line tops move downward. */
+        fun yGrowsDown(rects: List<RawRect>): Boolean {
+            var down = 0
+            var up = 0
+            for (index in 0 until rects.lastIndex) {
+                val delta = rects[index + 1].top - rects[index].top
+                if (delta > 0.5f) down++ else if (delta < -0.5f) up++
+            }
+            if (down == 0 && up == 0) return true
+            return down >= up
+        }
 
         /** PDF user space: origin at the bottom left, y growing up. */
         fun pdfUserBox(

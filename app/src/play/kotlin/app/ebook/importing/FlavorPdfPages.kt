@@ -158,7 +158,7 @@ object FlavorPdfPages {
                     return null
                 }
                 drawn.renderPageBitmap(bitmap, 0, 0, size.first, size.second, true, false, Color.WHITE, Color.WHITE)
-                bitmap
+                shrinkForDisplay(bitmap)
             }
         } finally {
             runCatching { document.close() }

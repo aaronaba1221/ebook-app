@@ -233,6 +233,19 @@ object ViewportScroll {
             })()
         """.trimIndent()
     }
+
+    /** Bottom of the resource. Used after moving to the previous chapter. */
+    fun toEndScript(): String = """
+        (function() {
+          var doc = document;
+          var view = doc.defaultView || window;
+          var scroller = doc.scrollingElement || doc.documentElement;
+          var h = view.innerHeight || doc.documentElement.clientHeight || 0;
+          var max = Math.max(scroller.scrollHeight || 0, doc.body ? doc.body.scrollHeight : 0) - h;
+          view.scrollTo(0, Math.max(0, max));
+          return "end";
+        })()
+    """.trimIndent()
 }
 
 /** A tap on a fixed page. A word starts narration there. Empty page space does not. */
