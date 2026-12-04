@@ -85,7 +85,12 @@ class ReadAloudPlaybackControllerTest {
             samples.copyInto(grown, loaded.size)
             loaded = grown
         }
-        override fun pause() { pauseCalls++; isPlaying = false }
+        var onPause: () -> Unit = {}
+        override fun pause() {
+            pauseCalls++
+            isPlaying = false
+            onPause()
+        }
         override fun flush() {
             flushCalls++
             loaded = ShortArray(0)
@@ -113,6 +118,40 @@ class ReadAloudPlaybackControllerTest {
     )
 
     private val pcm = mapOf("a" to ShortArray(10), "b" to ShortArray(20), "c" to ShortArray(30))
+
+    @Test fun playProducesAudioFramesAndAdvancesToTheNextSentence() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session()); runCurrent()
+            assertTrue(player.play()); runCurrent()
+            assertTrue(sink.loaded.isNotEmpty(), "play must write PCM frames")
+            assertTrue(player.isPlaying.value)
+            assertEquals(0, player.currentSentenceIndex.value)
+            sink.advanceTo(10)
+            runCurrent()
+            assertEquals(1, player.currentSentenceIndex.value)
+            assertTrue(sink.loaded.isNotEmpty(), "the next sentence must have frames")
+        }
+    }
+
+    @Test fun aPauseThatReportsThePlayheadDoesNotReenterSkip() = runTest {
+        val sink = FakeSink()
+        var pauseCallbacks = 0
+        sink.onPause = {
+            val n = ++pauseCallbacks
+            if (n > 4) error("skip re-entered from the sink callback")
+            sink.advanceTo(sink.playheadFrame + sink.loaded.size.coerceAtLeast(1))
+        }
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 0).use { player ->
+            player.load(session()); runCurrent()
+            assertTrue(player.play()); runCurrent()
+            assertTrue(sink.loaded.isNotEmpty())
+            sink.advanceTo(sink.loaded.size.toLong())
+            runCurrent()
+            assertTrue(pauseCallbacks <= 4)
+            assertTrue(player.currentSentenceIndex.value in 0..2)
+        }
+    }
 
     @Test fun playRequestsFocusAndFeedsTheCurrentSentenceToTheSink() = runTest {
         val sink = FakeSink(); val focus = FakeFocus()

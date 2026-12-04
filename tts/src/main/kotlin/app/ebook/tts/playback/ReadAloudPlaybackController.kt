@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Book / chapter / voice identity applied to a list of sentences. */
 data class ReadAloudSession(
@@ -127,6 +128,8 @@ class ReadAloudPlaybackController(
         }
 
     private var collectJob: Job? = null
+    /** Sink pause/play reports the playhead on the calling thread. Advancing inline would re-enter [commandLock]. */
+    private val sentenceAdvanceQueued = AtomicBoolean(false)
     private var playWhenReady = false
     private var pausedForTransientFocus = false
     private var pauseReason: ReadAloudPauseReason? = null
@@ -142,7 +145,16 @@ class ReadAloudPlaybackController(
             }
             val index = _currentSentenceIndex.value
             if (ended && playWhenReady && sentenceFinished.contains(index)) {
-                skipToSentence(index + 1, fromPlayheadEnd = true)
+                if (sentenceAdvanceQueued.compareAndSet(false, true)) {
+                    val next = index + 1
+                    scope.launch {
+                        try {
+                            skipToSentence(next, fromPlayheadEnd = true)
+                        } finally {
+                            sentenceAdvanceQueued.set(false)
+                        }
+                    }
+                }
             } else if (playWhenReady) {
                 clock.refresh()
             }
@@ -220,6 +232,8 @@ class ReadAloudPlaybackController(
             clock.refresh(force = true)
         } else if (preparedCurrent != null) {
             startCurrent(preparedCurrent)
+        } else if (collectJob?.isActive != true) {
+            startCollectionFrom(_currentSentenceIndex.value)
         }
         return true
     }

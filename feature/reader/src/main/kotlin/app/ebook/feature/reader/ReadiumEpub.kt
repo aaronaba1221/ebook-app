@@ -3,10 +3,7 @@
 package app.ebook.feature.reader
 
 import android.view.View
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
@@ -45,8 +42,8 @@ private const val LINE_GROUP = "tts-line"
 
 /**
  * EPUB navigator spike. Paginated unless [scroll] is on. Themes come from [theme].
- * A [ManualClock] moves a sentence tint and a line band. The spoken string is the content iterator's text.
- * Edge quarters turn a page. The centre toggles chrome. Volume keys are not handled here.
+ * The spoken string is the content iterator's text. Page turns are the side arrows
+ * and the navigator's own swipe. A tap does not turn the page.
  */
 @Composable
 fun ReadiumEpub(
@@ -57,7 +54,6 @@ fun ReadiumEpub(
     onReady: (String) -> Unit,
     onMoved: (Locator) -> Unit,
     onTurned: (Locator, String) -> Unit,
-    onToggleChrome: () -> Unit,
     onFailure: (String, Boolean) -> Unit,
     highlightOffset: Int = 0,
     highlight: HighlightSettings = HighlightSettings(),
@@ -87,6 +83,7 @@ fun ReadiumEpub(
     var narration by remember(file.absolutePath) { mutableStateOf<SpineNarration?>(null) }
     var narrationStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var consumedStep by remember(file.absolutePath) { mutableIntStateOf(0) }
+    var followedHref by remember(file.absolutePath) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(file.absolutePath) {
         when (val opened = ReadiumBooks.open(appContext, file)) {
@@ -128,29 +125,11 @@ fun ReadiumEpub(
             },
             modifier = Modifier.fillMaxSize(),
         )
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.fillMaxHeight().weight(ReaderGestures.EDGE_FRACTION).clickable {
-                    userMoved = true
-                    fragment?.goBackward(animated = true)
-                },
-            )
-            Box(
-                Modifier.fillMaxHeight().weight(1f - 2 * ReaderGestures.EDGE_FRACTION).clickable(onClick = onToggleChrome),
-            ) {
-                if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
-                    androidx.compose.material3.TextButton(
-                        onClick = onRejoinVoice,
-                        modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
-                    ) { Text("Back to voice") }
-                }
-            }
-            Box(
-                Modifier.fillMaxHeight().weight(ReaderGestures.EDGE_FRACTION).clickable {
-                    userMoved = true
-                    fragment?.goForward(animated = true)
-                },
-            )
+        if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
+            androidx.compose.material3.TextButton(
+                onClick = onRejoinVoice,
+                modifier = Modifier.align(Alignment.Center),
+            ) { Text("Back to voice") }
         }
         ReaderTurnArrows(
             canBack = true,
@@ -232,7 +211,10 @@ fun ReadiumEpub(
     LaunchedEffect(fragment, spans, highlightOffset, voiceFollow) {
         val nav = fragment ?: return@LaunchedEffect
         if (voiceFollow != ReaderSession.VoiceFollow.FOLLOWING || spans.isEmpty()) return@LaunchedEffect
-        val span = spans.firstOrNull { highlightOffset in it.range } ?: spans.firstOrNull() ?: return@LaunchedEffect
+        val span = spans.firstOrNull { highlightOffset in it.range } ?: return@LaunchedEffect
+        val href = span.locator.href.toString()
+        if (href == followedHref) return@LaunchedEffect
+        followedHref = href
         following = true
         nav.go(span.locator, false)
     }
@@ -348,12 +330,14 @@ private fun decorations(
 }
 
 private fun narrowed(span: ReadiumSpan, range: IntRange): org.readium.r2.shared.publication.Locator {
-    val highlight = span.locator.text.highlight
-    if (highlight == null || highlight != span.text) return span.locator
-    val start = (range.first - span.range.first).coerceIn(0, highlight.length)
-    val end = (range.last - span.range.first).coerceIn(start, highlight.length)
-    if (end <= start) return span.locator
-    return span.locator.copy(text = span.locator.text.substring(start until end))
+    val quote = DecorationPlanner.quote(span.text, span.range, range) ?: return span.locator
+    return span.locator.copy(
+        text = org.readium.r2.shared.publication.Locator.Text(
+            before = quote.before,
+            highlight = quote.highlight,
+            after = quote.after,
+        ),
+    )
 }
 
 private fun withAlpha(color: Int, alpha: Float): Int {

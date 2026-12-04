@@ -299,13 +299,6 @@ fun ReaderScreen(
                                 onRejoinVoice = onRejoinVoice,
                                 onZoom = onZoom,
                                 onToggleChrome = { chromeOn = !chromeOn },
-                                onEdge = { zone ->
-                                    when (zone) {
-                                        ReaderGestures.Zone.PREVIOUS -> turnPage(-1, PageTurn.EDGE_TAP)
-                                        ReaderGestures.Zone.NEXT -> turnPage(1, PageTurn.EDGE_TAP)
-                                        ReaderGestures.Zone.CENTER -> { chromeOn = !chromeOn }
-                                    }
-                                },
                                 onTurn = { delta -> turnPage(delta, PageTurn.SWIPE) },
                             )
                             if (chromeOn) {
@@ -351,7 +344,6 @@ fun ReaderScreen(
                             onReady = onReadiumText,
                             onMoved = onReadiumMoved,
                             onTurned = onReadiumTurned,
-                            onToggleChrome = onToggleChrome,
                             onFailure = onReadiumFailed,
                             highlightOffset = highlightOffset,
                             highlight = chrome.highlight,
@@ -584,14 +576,6 @@ private fun ChapterReader(
                     contentHeight = height.coerceAtLeast(1)
                 },
                 onSwipe = { go(it, PageTurn.SWIPE) },
-                paged = layout == ReaderLayout.PAGED,
-                onZone = { zone ->
-                    when (zone) {
-                        ReaderGestures.Zone.PREVIOUS -> go(-1, PageTurn.EDGE_TAP)
-                        ReaderGestures.Zone.NEXT -> go(1, PageTurn.EDGE_TAP)
-                        ReaderGestures.Zone.CENTER -> onToggleChrome()
-                    }
-                },
                 resumed = chrome.resumed,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
@@ -622,8 +606,6 @@ private fun ChapterPage(
     onScroll: (Int) -> Unit = {},
     onMetrics: (viewport: Int, content: Int) -> Unit = { _, _ -> },
     onSwipe: (Int) -> Unit = {},
-    paged: Boolean = true,
-    onZone: (ReaderGestures.Zone) -> Unit = {},
     resumed: Boolean = true,
     modifier: Modifier,
 ) {
@@ -659,12 +641,6 @@ private fun ChapterPage(
                             holder.downY = event.y
                             false
                         }
-                        android.view.MotionEvent.ACTION_MOVE -> {
-                            if (!holder.paged) return@setOnTouchListener false
-                            val dx = event.x - holder.downX
-                            val dy = event.y - holder.downY
-                            kotlin.math.abs(dy) > kotlin.math.abs(dx)
-                        }
                         android.view.MotionEvent.ACTION_UP -> {
                             val dx = event.x - holder.downX
                             val dy = event.y - holder.downY
@@ -672,10 +648,6 @@ private fun ChapterPage(
                             if (delta != null && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
                                 holder.onSwipe(delta)
                                 true
-                            } else if (kotlin.math.abs(dx) < 24f && kotlin.math.abs(dy) < 24f && width > 0) {
-                                val zone = ReaderGestures.zone(event.x / width)
-                                holder.onZone(zone)
-                                zone != ReaderGestures.Zone.CENTER
                             } else {
                                 false
                             }
@@ -689,8 +661,6 @@ private fun ChapterPage(
         update = { web ->
             holder.web = web
             holder.onSwipe = onSwipe
-            holder.onZone = onZone
-            holder.paged = paged
             val client = web.webViewClient as? LocalChapterClient
             client?.onWord = { offset -> onWord(chapterTitle, plain, offset) }
             if (web.tag != pageHtml) {
@@ -768,8 +738,6 @@ private class ChapterWebHolder {
     var downX: Float = 0f
     var downY: Float = 0f
     var onSwipe: (Int) -> Unit = {}
-    var onZone: (ReaderGestures.Zone) -> Unit = {}
-    var paged: Boolean = true
 }
 
 private const val PREP_LOG = "ChapterPrep"
@@ -930,7 +898,6 @@ private fun PageReader(
     onRejoinVoice: () -> Unit = {},
     onZoom: (Float) -> Unit,
     onToggleChrome: () -> Unit,
-    onEdge: (ReaderGestures.Zone) -> Unit = {},
     onTurn: (Int) -> Unit,
 ) {
     val safe = index.coerceIn(0, (count - 1).coerceAtLeast(0))
@@ -1016,10 +983,7 @@ private fun PageReader(
                         pan = Offset.Zero
                         onZoom(PageZoom.doubleTap(zoom))
                     },
-                    onTap = { offset ->
-                        val width = size.width.toFloat().coerceAtLeast(1f)
-                        onEdge(ReaderGestures.zone(offset.x / width))
-                    },
+                    onTap = { onToggleChrome() },
                 )
             }
             .pointerInput(safe, count, zoom) {
@@ -1038,10 +1002,21 @@ private fun PageReader(
     ) {
         if (image != null && !image.isRecycled) {
             val layout = pageLayout?.takeIf { it.text.isNotEmpty() && it.text == spokenText }
-            val sentences = DisplayText.sentences(layout?.text.orEmpty())
-            val bands = layout?.bands(highlightOffset, sentences)
-            val wordRange = layout?.text?.let { DecorationPlanner.wordRange(it, highlightOffset) }
+            val pageText = layout?.text.orEmpty()
+            val sentences = DisplayText.sentences(pageText)
+            val plan = if (pageText.isEmpty()) emptyList() else DecorationPlanner.plan(
+                pageText,
+                highlightOffset,
+                sentences,
+                lineBand = true,
+                wordMark = highlightStyle != HighlightStyle.OFF,
+            )
+            val wordRange = plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
+            val lineRange = plan.firstOrNull { it.kind == DecorationKind.LINE }?.range
+            val sentenceRange = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
+            val bands = if (layout == null || sentenceRange == null) null else layout.bands(highlightOffset, listOf(sentenceRange))
             val wordBoxes = if (layout == null || wordRange == null) emptyList() else layout.words.filter { it.overlaps(wordRange) }
+            val lineBox = if (layout == null || lineRange == null) null else layout.lines.firstOrNull { it.overlaps(lineRange) }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1094,8 +1069,8 @@ private fun PageReader(
                             val sentence = highlight.copy(alpha = 0.28f)
                             for (span in bands.sentence) drawPageSpan(span, sentence)
                         }
-                        if (highlightLine && bands != null) {
-                            bands.line?.let { drawPageSpan(it, highlight.copy(alpha = 0.45f)) }
+                        if (highlightLine && lineBox != null) {
+                            drawPageSpan(lineBox, highlight.copy(alpha = 0.45f))
                         }
                         val mark = highlight.copy(alpha = if (highlightStyle == HighlightStyle.PILL) 0.72f else 1f)
                         for (span in wordBoxes) {

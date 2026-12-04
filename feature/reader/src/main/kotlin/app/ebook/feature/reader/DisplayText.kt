@@ -44,6 +44,9 @@ enum class DecorationKind { WORD, SENTENCE, LINE }
 
 data class PlannedDecoration(val id: String, val kind: DecorationKind, val range: IntRange)
 
+/** The text quote a decoration paints. [highlight] is the marked slice, not the span. */
+data class HighlightQuote(val before: String?, val highlight: String, val after: String?)
+
 /**
  * Sentence tint and the current-line band for one spoken offset.
  * Both ranges are indexes into the same display string [DisplayText] assembled.
@@ -60,15 +63,47 @@ object DecorationPlanner {
         val at = offset.coerceIn(0, text.lastIndex)
         val sentence = sentences.firstOrNull { at in it }
             ?: (at until (at + 1).coerceAtMost(text.length))
+        val line = lineRange(text, at)
         val planned = mutableListOf<PlannedDecoration>()
-        if (wordMark) planned += PlannedDecoration("word", DecorationKind.WORD, wordRange(text, at))
-        planned += PlannedDecoration("sentence", DecorationKind.SENTENCE, sentence)
-        if (lineBand) {
-            val lineStart = text.lastIndexOf('\n', at).let { if (it < 0) 0 else it + 1 }
-            val lineEnd = text.indexOf('\n', at).let { if (it < 0) text.length else it }
-            planned += PlannedDecoration("line", DecorationKind.LINE, lineStart until lineEnd.coerceAtLeast(lineStart))
+        if (wordMark) {
+            planned += PlannedDecoration("word", DecorationKind.WORD, clampTo(wordRange(text, at), clampTo(sentence, line)))
         }
+        planned += PlannedDecoration("sentence", DecorationKind.SENTENCE, sentence)
+        if (lineBand) planned += PlannedDecoration("line", DecorationKind.LINE, line)
         return planned
+    }
+
+    /** The line that contains [offset]. A chapter with no newlines is one line. */
+    fun lineRange(text: String, offset: Int): IntRange {
+        if (text.isEmpty()) return 0 until 0
+        val at = offset.coerceIn(0, text.lastIndex)
+        val lineStart = text.lastIndexOf('\n', at).let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', at).let { if (it < 0) text.length else it }
+        return lineStart until lineEnd.coerceAtLeast(lineStart)
+    }
+
+    private fun clampTo(range: IntRange, limit: IntRange): IntRange {
+        if (range.isEmpty()) return limit
+        if (limit.isEmpty()) return range
+        val start = maxOf(range.first, limit.first)
+        val end = minOf(range.last + 1, limit.last + 1)
+        return if (end <= start) start until (start + 1).coerceAtMost(limit.last + 1) else start until end
+    }
+
+    /**
+     * The quote Readium should paint for [wanted] inside one content span.
+     * The highlight is only the overlap, so a span whose locator is the whole
+     * chapter does not paint the chapter.
+     */
+    fun quote(spanText: String, spanRange: IntRange, wanted: IntRange): HighlightQuote? {
+        if (spanText.isEmpty() || wanted.isEmpty() || spanRange.isEmpty()) return null
+        val start = (wanted.first - spanRange.first).coerceIn(0, spanText.length)
+        val end = (wanted.last + 1 - spanRange.first).coerceIn(start, spanText.length)
+        if (end <= start) return null
+        val highlight = spanText.substring(start, end)
+        val before = spanText.substring((start - 48).coerceAtLeast(0), start).ifEmpty { null }
+        val after = spanText.substring(end, (end + 48).coerceAtMost(spanText.length)).ifEmpty { null }
+        return HighlightQuote(before, highlight, after)
     }
 
     /** The word that contains [offset], used by the pill and the underline. */
