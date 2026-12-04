@@ -272,7 +272,7 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(speaking, sentenceIndex, chapterPlan) {
                 if (!speaking) return@LaunchedEffect
                 val offset = chapterPlan.utterances.getOrNull(sentenceIndex)?.sourceRange?.start ?: return@LaunchedEffect
-                session.noteSpoken(sentenceIndex, offset)
+                session.noteSpoken(sentenceIndex, offset, chapterPlain)
             }
             var playbackChapter by remember(openBookId) { mutableIntStateOf(-1) }
             LaunchedEffect(speaking) {
@@ -722,6 +722,24 @@ class MainActivity : FragmentActivity() {
                                         word?.start,
                                     )
                                 }
+                                LaunchedEffect(pageHighlight, word, speaking) {
+                                    if (!speaking && word == null) return@LaunchedEffect
+                                    val snippet = word?.let { range ->
+                                        val end = range.end.coerceAtMost(chapterPlain.length)
+                                        if (range.start in chapterPlain.indices && end > range.start) {
+                                            chapterPlain.substring(range.start, end).take(24)
+                                        } else {
+                                            ""
+                                        }
+                                    }.orEmpty()
+                                    app.ebook.testlog.TestLog.liveWord = if (snippet.isBlank()) "offset=$pageHighlight" else snippet
+                                    app.ebook.testlog.TestLog.event(
+                                        "highlight",
+                                        "offset=$pageHighlight",
+                                        "mark follows playhead",
+                                        if (snippet.isBlank()) "offset=$pageHighlight" else "offset=$pageHighlight word=$snippet",
+                                    )
+                                }
                                 LaunchedEffect(pageHighlight, speaking, pageModeNow) {
                                     if (!pageModeNow || !speaking) return@LaunchedEffect
                                     if (session.state.value.voiceFollow != app.ebook.feature.reader.ReaderSession.VoiceFollow.FOLLOWING) {
@@ -889,6 +907,7 @@ class MainActivity : FragmentActivity() {
                                 onRejoinVoice = { session.rejoinVoice() },
                                 highlightOffset = pageHighlight,
                                 narrationEnded = ended && !pageModeNow,
+                                continueReading = place.continueWhenTurning,
                                 onNarrationChapter = { text ->
                                     chapterPlain = text
                                     reportedPlain = text

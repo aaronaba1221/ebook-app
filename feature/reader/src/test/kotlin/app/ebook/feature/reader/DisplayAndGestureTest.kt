@@ -156,22 +156,35 @@ class DisplayAndGestureTest {
         assertEquals(4, hit?.indexInContext)
     }
 
-    @Test fun theVisibleElementBeatsASnippetFromThePreviousColumn() {
-        val chapter = "Effective sample. Alpha begins. Delta is the fourth sentence and should sit lower."
+    @Test fun theTopVisibleWordBeatsTheChapterOpeningHighlight() {
+        val chapter = "ePUB is an open standard. Later the presentation to your liking fills the page."
         val start = VisiblePage.start(
             chapter,
             progression = null,
-            locatorHighlight = "Delta is the fourth sentence",
-            visibleSnippet = "Effective sample",
+            locatorHighlight = "ePUB is an open standard",
+            visibleSnippet = "presentation to your liking",
         )
-        assertEquals(chapter.indexOf("Delta"), start)
+        assertEquals(chapter.indexOf("presentation"), start)
+        val mid = "A long sentence about column, landscape mode and the words that follow it."
+        assertEquals(mid.indexOf("landscape"), VisiblePage.start(mid, null, null, "landscape"))
         assertEquals(
-            chapter.indexOf("Delta"),
-            VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = "Delta is the fourth sentence"),
+            chapter.indexOf("Later"),
+            VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = "Later the presentation"),
         )
         assertEquals(0, VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = null))
         assertTrue(PageStart.restart(playhead = 0, visibleStart = start, text = chapter, pageChanged = false))
-        assertTrue(WordTap.firstVisibleScript().contains("rect.left"))
+        val script = WordTap.firstVisibleScript()
+        assertTrue(script.contains("createTreeWalker"))
+        assertTrue(script.contains("rect.left"))
+        assertTrue(script.contains("getClientRects"))
+        val tap = WordTap.caretScript(12f, 40f)
+        assertTrue(tap.contains("x / dpr"))
+        assertTrue(tap.contains("getClientRects"))
+        val scroll = ViewportScroll.script(forward = true)
+        assertTrue(scroll.contains("scrollTo"))
+        assertTrue(scroll.contains("\"page\""))
+        assertTrue(scroll.contains("\"chapter\""))
+        assertTrue(ViewportScroll.script(forward = false).contains("y - step"))
     }
 
     @Test fun playRestartsWhenThePageChangedEvenIfTheOffsetIsZero() {

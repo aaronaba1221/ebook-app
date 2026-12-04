@@ -103,11 +103,24 @@ class ReaderSession(
         states.value = current.copy(play = play)
     }
 
-    /** The player advanced to a sentence on its own. [charOffset] is the plan's source offset, not a re-segment. */
-    fun noteSpoken(sentenceIndex: Int, charOffset: Int) {
+    /**
+     * The player advanced to a sentence on its own. [charOffset] is the plan's source offset.
+     * [text] keeps the progression and the highlight, so reopening the book returns to this word.
+     */
+    fun noteSpoken(sentenceIndex: Int, charOffset: Int, text: String = "") {
         val current = states.value
         if (current.play != Play.PLAYING) return
-        states.value = current.copy(locator = current.locator.withResume(charOffset, sentenceIndex.coerceAtLeast(0)))
+        val length = text.length
+        val progressed = if (length > 1) {
+            current.locator.copy(
+                progression = (charOffset.coerceAtLeast(0).toDouble() / length).coerceIn(0.0, 1.0),
+            )
+        } else {
+            current.locator
+        }
+        states.value = current.copy(
+            locator = progressed.withResume(charOffset, sentenceIndex.coerceAtLeast(0), text.ifBlank { null }),
+        )
     }
 
     fun noteSentence(index: Int, text: String) {
@@ -224,12 +237,13 @@ class ReaderSession(
             return
         }
         val current = states.value
-        val index = if (text.isBlank()) 0 else VisibleSpeech.sentenceIndex(text, charOffset)
         val char = if (text.isBlank()) {
             charOffset.coerceAtLeast(0)
         } else {
-            DisplayText.sentences(text).getOrNull(index)?.first ?: charOffset.coerceAtLeast(0)
+            val at = charOffset.coerceIn(0, (text.length - 1).coerceAtLeast(0))
+            DecorationPlanner.wordRange(text, at).first
         }
+        val index = if (text.isBlank()) 0 else VisibleSpeech.sentenceIndex(text, char)
         val parked = current.locator.withResume(char, index, text.ifBlank { null })
         val playingThrough = current.play == Play.PLAYING && current.continueWhenTurning
         if (playingThrough) {

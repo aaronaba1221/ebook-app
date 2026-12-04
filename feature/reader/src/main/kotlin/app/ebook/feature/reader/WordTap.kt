@@ -59,21 +59,11 @@ object WordTap {
                 var word = text.slice(s, e);
                 return JSON.stringify({w: word, c: context, i: s - from});
               }
-              function caret(doc, x, y) {
-                var range = doc.caretRangeFromPoint && doc.caretRangeFromPoint(x, y);
-                if (range && range.startContainer) {
-                  var hit = pack(range.startContainer, range.startOffset);
-                  if (hit) return hit;
-                }
-                var pos = doc.caretPositionFromPoint && doc.caretPositionFromPoint(x, y);
-                if (pos && pos.offsetNode) return pack(pos.offsetNode, pos.offset);
-                return "";
-              }
-              function inside(doc, el, x, y) {
-                if (!el || el === doc.body || el === doc.documentElement) return "";
-                var walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+              function words(doc, root, x, y) {
+                if (!root) return "";
+                var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
                 var node, best = "", bestD = 1e9, seen = 0;
-                while ((node = walker.nextNode()) && seen < 80) {
+                while ((node = walker.nextNode()) && seen < 120) {
                   seen++;
                   var text = node.textContent || "";
                   var match, re = /\S+/g;
@@ -85,27 +75,40 @@ object WordTap {
                     for (var n = 0; n < rects.length; n++) {
                       var rect = rects[n];
                       if (rect.width <= 0 || rect.height <= 0) continue;
-                      var ox = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
-                      var oy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
-                      var d = ox * ox + oy * oy;
+                      var pad = 6;
+                      if (x < rect.left - pad || x > rect.right + pad || y < rect.top - pad || y > rect.bottom + pad) continue;
+                      var cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+                      var d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
                       if (d < bestD) { bestD = d; best = pack(node, match.index); }
                     }
                   }
                 }
-                return bestD <= 48 * 48 ? best : "";
+                return best;
               }
               function look(doc, x, y) {
-                if (!doc) return "";
-                var el = doc.elementFromPoint && doc.elementFromPoint(x, y);
+                if (!doc || !doc.elementFromPoint) return "";
+                var el = doc.elementFromPoint(x, y);
                 if (el && (el.tagName === "IFRAME" || el.tagName === "FRAME") && el.contentDocument) {
                   var box = el.getBoundingClientRect();
                   return look(el.contentDocument, x - box.left, y - box.top);
                 }
-                return caret(doc, x, y) || inside(doc, el, x, y);
+                var root = el && el !== doc.body && el !== doc.documentElement ? el : null;
+                var hit = words(doc, root, x, y);
+                if (hit) return hit;
+                var range = doc.caretRangeFromPoint && doc.caretRangeFromPoint(x, y);
+                var node = range && range.startContainer;
+                if (node && node.nodeType !== 3) node = null;
+                var pos = !node && doc.caretPositionFromPoint && doc.caretPositionFromPoint(x, y);
+                if (!node && pos && pos.offsetNode && pos.offsetNode.nodeType === 3) node = pos.offsetNode;
+                if (node && node.parentElement) {
+                  hit = words(doc, node.parentElement, x, y);
+                  if (hit) return hit;
+                }
+                return "";
               }
               var x = $px, y = $py;
               var dpr = window.devicePixelRatio || 1;
-              return look(document, x, y) || look(document, x / dpr, y / dpr) || "";
+              return look(document, x / dpr, y / dpr) || look(document, x, y) || "";
             })()
         """.trimIndent()
     }
@@ -128,7 +131,11 @@ object WordTap {
             .replace("\\\\", "\\")
     }
 
-    /** First text node that intersects the viewport. Empty when the page has no visible text. */
+    /**
+     * The first word whose box meets the top of the viewport.
+     * A paragraph that starts above the screen is not reported from its first character.
+     * The result is the same JSON shape as a tap, or empty.
+     */
     fun firstVisibleScript(): String = """
         (function() {
           var doc = document;
@@ -141,21 +148,46 @@ object WordTap {
           var view = doc.defaultView || window;
           var h = view.innerHeight || doc.documentElement.clientHeight || 0;
           var w = view.innerWidth || doc.documentElement.clientWidth || 0;
-          if (!doc.body) return "";
-          var walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
-          var node;
-          while ((node = walker.nextNode())) {
+          if (!doc.body || h <= 0) return "";
+          function pack(node, index) {
             var text = node.textContent || "";
-            if (!text.trim()) continue;
-            var range = doc.createRange();
-            range.selectNodeContents(node);
-            var rect = range.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) continue;
-            if (rect.bottom <= 0 || rect.top >= h) continue;
-            if (rect.right <= 0 || rect.left >= w) continue;
-            return text.trim().slice(0, 80);
+            var s = index, e = index;
+            while (s > 0 && !/\s/.test(text.charAt(s - 1))) s--;
+            while (e < text.length && !/\s/.test(text.charAt(e))) e++;
+            if (e <= s) return "";
+            var from = Math.max(0, s - 24);
+            var to = Math.min(text.length, e + 24);
+            return JSON.stringify({w: text.slice(s, e), c: text.slice(from, to), i: s - from});
           }
-          return "";
+          var probeX = Math.min(w - 8, Math.max(28, w * 0.5));
+          var el = doc.elementFromPoint && doc.elementFromPoint(probeX, 8);
+          var root = el && el !== doc.body && el !== doc.documentElement ? el : doc.body;
+          var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+          var node, best = "", bestTop = 1e9, bestLeft = 1e9, seen = 0;
+          while ((node = walker.nextNode()) && seen < 160) {
+            seen++;
+            var text = node.textContent || "";
+            var match, re = /\S+/g;
+            while ((match = re.exec(text))) {
+              var range = doc.createRange();
+              range.setStart(node, match.index);
+              range.setEnd(node, match.index + match[0].length);
+              var rects = range.getClientRects();
+              for (var n = 0; n < rects.length; n++) {
+                var rect = rects[n];
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                if (rect.bottom <= 2 || rect.top >= h) continue;
+                if (rect.right <= 0 || rect.left >= w) continue;
+                var top = rect.top < 0 ? 0 : rect.top;
+                if (top < bestTop - 1 || (top <= bestTop + 1 && rect.left < bestLeft)) {
+                  bestTop = top;
+                  bestLeft = rect.left;
+                  best = pack(node, match.index);
+                }
+              }
+            }
+          }
+          return best;
         })()
     """.trimIndent()
 
@@ -170,6 +202,36 @@ object WordTap {
             raw
         }
         return text.takeIf { it.isNotBlank() }
+    }
+}
+
+/**
+ * One screen of a scrolled chapter. "page" means the viewport moved inside the chapter.
+ * "chapter" means the edge was already on screen, so the resource itself has to change.
+ */
+object ViewportScroll {
+    fun script(forward: Boolean): String {
+        val dir = if (forward) "1" else "-1"
+        return """
+            (function() {
+              var doc = document;
+              var view = doc.defaultView || window;
+              var scroller = doc.scrollingElement || doc.documentElement;
+              var h = view.innerHeight || doc.documentElement.clientHeight || 0;
+              var y = view.scrollY || scroller.scrollTop || 0;
+              var max = Math.max(scroller.scrollHeight || 0, doc.body ? doc.body.scrollHeight : 0) - h;
+              var step = Math.max(1, Math.floor(h * 0.9));
+              var forward = $dir > 0;
+              if (forward) {
+                if (y + 4 >= max) return "chapter";
+                view.scrollTo(0, Math.min(Math.max(0, max), y + step));
+                return "page";
+              }
+              if (y <= 4) return "chapter";
+              view.scrollTo(0, Math.max(0, y - step));
+              return "page";
+            })()
+        """.trimIndent()
     }
 }
 

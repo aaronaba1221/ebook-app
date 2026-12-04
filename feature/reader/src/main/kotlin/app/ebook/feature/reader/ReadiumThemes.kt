@@ -32,6 +32,8 @@ object ReadiumThemes {
             columnCount = ColumnCount.ONE,
             spread = Spread.NEVER,
             fontSize = app.ebook.ui.theme.ReaderTextSize.readiumFactor(textPercent),
+            // Side arrows sit on the page. A wider margin keeps the line out from under them.
+            pageMargins = 2.0,
             publisherStyles = false,
         )
     }

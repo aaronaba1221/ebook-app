@@ -73,6 +73,7 @@ fun ReadiumEpub(
     textPercent: Int = 100,
     narrationEnded: Boolean = false,
     onNarrationChapter: (String) -> Unit = {},
+    continueReading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -95,6 +96,7 @@ fun ReadiumEpub(
     var consumedStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var followedHref by remember(file.absolutePath) { mutableStateOf<String?>(null) }
     var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
+    var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
 
     LaunchedEffect(file.absolutePath) {
         when (val opened = ReadiumBooks.open(appContext, file)) {
@@ -127,6 +129,7 @@ fun ReadiumEpub(
     val scheduleVisible = remember {
         mutableStateOf<(EpubNavigatorFragment) -> Unit>({ })
     }
+    val tapScope = rememberCoroutineScope()
 
     Box(modifier) {
         AndroidView(
@@ -149,10 +152,15 @@ fun ReadiumEpub(
             canBack = true,
             canForward = true,
             onTurn = { delta ->
-                userMoved = true
                 val nav = fragment
-                if (delta < 0) nav?.goBackward(animated = true) else nav?.goForward(animated = true)
-                if (nav != null) scheduleVisible.value(nav)
+                tapScope.launch {
+                    val stayed = if (scroll && nav != null) scrollWithinChapter(nav, delta > 0) else false
+                    if (!stayed) {
+                        userMoved = true
+                        if (delta < 0) nav?.goBackward(animated = true) else nav?.goForward(animated = true)
+                    }
+                    if (nav != null) scheduleVisible.value(nav)
+                }
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -180,11 +188,15 @@ fun ReadiumEpub(
     }
 
     LaunchedEffect(fragment, theme, scroll, artBehind, textPercent) {
-        fragment?.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
-        if (artBehind) fragment?.view?.let { clearReaderBackground(it) }
+        val nav = fragment ?: return@LaunchedEffect
+        val back = latestLocator
+        nav.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
+        if (artBehind) nav.view?.let { clearReaderBackground(it) }
+        // Changing scroll or type size rebuilds the page at the resource start.
+        // Put the viewport back on the locator the reader already had.
+        back.toReadium()?.let { nav.go(it, false) }
     }
 
-    val tapScope = rememberCoroutineScope()
     val tapSpans = rememberUpdatedState(spans)
     val tapOffset = rememberUpdatedState(highlightOffset)
     val chapterNow = remember(file.absolutePath) { mutableStateOf("") }
@@ -214,7 +226,7 @@ fun ReadiumEpub(
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
                 tapScope.launch {
                     val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-                    val found = resolveTap(nav, point.x, point.y, element?.text, chapter, tapOffset.value)
+                    val found = resolveTap(nav, point.x, point.y, chapter, tapOffset.value)
                     ebookTts("tap-word word=${found?.first?.take(40)} offset=${found?.second}")
                     if (found != null) wordNow.value(chapter, found.second)
                 }
@@ -233,7 +245,7 @@ fun ReadiumEpub(
                 ebookTts("decoration-tap group=${event.group} quote=${quote?.take(40)}")
                 tapScope.launch {
                     val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-                    val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, quote, chapter, tapOffset.value)
+                    val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, chapter, tapOffset.value)
                     ebookTts("decoration-word word=${found?.first?.take(40)} offset=${found?.second}")
                     if (found != null) wordNow.value(chapter, found.second)
                 }
@@ -266,6 +278,7 @@ fun ReadiumEpub(
         var seen = false
         nav.currentLocator.collect { raw ->
             val ours = raw.toOurs() ?: return@collect
+            latestLocator = ours
             val chapter = stream.focus(ours.href)
             if (chapter != null) spans = chapter.spans
             val spoken = chapter?.text ?: ReadiumNarration.text(spans)
@@ -291,9 +304,16 @@ fun ReadiumEpub(
     LaunchedEffect(narrationEnded) {
         if (narrationEnded) narrationStep++
     }
-    LaunchedEffect(narrationStep, voiceFollow, narration) {
+    LaunchedEffect(narrationStep, voiceFollow, narration, continueReading) {
         if (narrationStep == 0 || narrationStep == consumedStep) return@LaunchedEffect
-        if (voiceFollow != ReaderSession.VoiceFollow.FOLLOWING) {
+        val intoNext = SentenceWindow.advance(
+            sentenceIndex = 0,
+            sentenceCount = 1,
+            chapterIndex = 0,
+            chapterCount = 2,
+            continueReading = continueReading && voiceFollow == ReaderSession.VoiceFollow.FOLLOWING,
+        )?.newChapter == true
+        if (!intoNext) {
             consumedStep = narrationStep
             return@LaunchedEffect
         }
@@ -385,16 +405,19 @@ private suspend fun resolveTap(
     nav: EpubNavigatorFragment,
     x: Float,
     y: Float,
-    fallback: String?,
     chapter: String,
     near: Int,
 ): Pair<String, Int>? {
     val script = runCatching { nav.evaluateJavascript(WordTap.caretScript(x, y)) }.getOrNull()
-    val hit = WordTap.parseTapHit(script)
-        ?: fallback?.takeIf { it.isNotBlank() }?.let { TapHit(it, it, 0) }
-        ?: return null
+    val hit = WordTap.parseTapHit(script) ?: return null
     val offset = WordTap.locate(chapter, hit.context, hit.indexInContext, near) ?: return null
     return hit.word to offset
+}
+
+/** Scroll one viewport. True when the chapter did not have to change. */
+private suspend fun scrollWithinChapter(nav: EpubNavigatorFragment, forward: Boolean): Boolean {
+    val raw = runCatching { nav.evaluateJavascript(ViewportScroll.script(forward)) }.getOrNull()
+    return WordTap.parseScriptResult(raw) == "page"
 }
 
 private fun putTapListenerFirst(nav: EpubNavigatorFragment, listener: InputListener) {
@@ -431,8 +454,11 @@ private fun publishVisible(
 private suspend fun readVisibleOffset(nav: EpubNavigatorFragment, chapter: String): Int {
     val located = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.toOurs()
     val raw = runCatching { nav.evaluateJavascript(WordTap.firstVisibleScript()) }.getOrNull()
-    val snippet = WordTap.parseScriptResult(raw)
-    val offset = VisiblePage.start(chapter, located?.progression, located?.highlight, snippet)
+    val hit = WordTap.parseTapHit(raw)
+    val near = located?.progression?.let { (it.coerceIn(0.0, 1.0) * chapter.length).toInt() } ?: (chapter.length / 2)
+    val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, near) }
+    val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
+    val offset = fromWord ?: VisiblePage.start(chapter, located?.progression, located?.highlight, snippet)
     ebookTts(
         "visible-resolve offset=$offset progression=${located?.progression} " +
             "highlight=${located?.highlight?.take(40)} snippet=${snippet?.take(40)}",

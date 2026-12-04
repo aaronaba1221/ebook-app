@@ -192,4 +192,11 @@ object VisibleSpeech {
         val index = sentences.indexOfFirst { offset in it }
         return if (index >= 0) index else 0
     }
+
+    /** The word that contains [offset], not the sentence that contains it. */
+    fun wordOffset(text: String, offset: Int): Int {
+        if (text.isEmpty()) return 0
+        val at = offset.coerceIn(0, text.lastIndex)
+        return DecorationPlanner.wordRange(text, at).first
+    }
 }

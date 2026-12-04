@@ -50,6 +50,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -170,6 +171,7 @@ fun ReaderScreen(
     onPageChoice: (app.ebook.ui.theme.ReaderPageChoice) -> Unit = {},
     narrationEnded: Boolean = false,
     onNarrationChapter: (String) -> Unit = {},
+    continueReading: Boolean = false,
     throughPages: Boolean = true,
     onThroughPages: (Boolean) -> Unit = {},
     compatibilityFallback: Boolean = false,
@@ -222,8 +224,8 @@ fun ReaderScreen(
             )
         }
         Column(
-            Modifier.fillMaxSize().padding(if (pageMode) 0.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (pageMode) 0.dp else 12.dp),
+            Modifier.fillMaxSize().padding(if (pageMode) 0.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (pageMode) 0.dp else 4.dp),
         ) {
             TextPlate(
                 Color(colors.page),
@@ -234,6 +236,7 @@ fun ReaderScreen(
                     var confirmDelete by remember { mutableStateOf(false) }
                     if (!pageMode) {
                         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            TextButton(onClick = onBack) { Text("Back") }
                             Text(
                                 reading.title,
                                 style = MaterialTheme.typography.headlineMedium.let { style ->
@@ -265,9 +268,6 @@ fun ReaderScreen(
                     }
                     if (!pageMode && !notice.isNullOrBlank()) {
                         Text(notice, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
-                    }
-                    if (!pageMode && reading.authors.isNotEmpty()) {
-                        Text(reading.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = Color(colors.text))
                     }
                     if (!pageMode && reading.fixedLayout) {
                         Text("Fixed layout", style = MaterialTheme.typography.labelLarge, color = Color(colors.text))
@@ -331,7 +331,7 @@ fun ReaderScreen(
                                     canBack = page > 0,
                                     canForward = page < count - 1,
                                     onTurn = { delta -> turnPage(delta, PageTurn.CHEVRON) },
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().zIndex(2f),
                                 )
                             }
                         }
@@ -348,6 +348,7 @@ fun ReaderScreen(
                             textPercent = bodyPercent,
                             narrationEnded = narrationEnded,
                             onNarrationChapter = onNarrationChapter,
+                            continueReading = continueReading,
                             onReady = onReadiumText,
                             onMoved = onReadiumMoved,
                             onTurned = onReadiumTurned,
@@ -396,8 +397,10 @@ fun ReaderScreen(
                         }
                     }
                     if (!pageMode && chromeVisible) {
-                        ReaderPlaybackBar(playback, Color(colors.text))
-                        Button(onClick = onBack) { Text("Back") }
+                        CompactPlayback(playback, Color(colors.text))
+                        TextButton(onClick = playback.onOpenPlayer) {
+                            Text(if (playback.playing) "Now playing" else "Paused")
+                        }
                     }
                 }
             }
@@ -444,7 +447,9 @@ private fun ReaderPlaybackBar(state: ReaderPlaybackBarState, text: Color) {
             },
             valueRange = 0.5f..2f,
         )
-        TextButton(onClick = state.onOpenPlayer) { Text("Now playing") }
+        TextButton(onClick = state.onOpenPlayer) {
+            Text(if (state.playing) "Now playing" else "Paused")
+        }
     }
 }
 
@@ -800,7 +805,7 @@ private fun PageChrome(
             TextButton(
                 onClick = playback.onOpenPlayer,
                 modifier = Modifier.defaultMinSize(48.dp, 48.dp),
-            ) { Text("Now playing") }
+            ) { Text(if (playback.playing) "Now playing" else "Paused") }
             if (onDelete != null) {
                 TextButton(onClick = onDelete, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Delete") }
             }
@@ -918,6 +923,7 @@ private fun PageReader(
     var widthPx by remember { mutableIntStateOf(0) }
     var heightPx by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pageFailed by remember { mutableStateOf(false) }
     var pageLayout by remember { mutableStateOf<PageLayout?>(null) }
     var laidPage by remember { mutableIntStateOf(-1) }
     var pan by remember(safe) { mutableStateOf(Offset.Zero) }
@@ -927,7 +933,10 @@ private fun PageReader(
     LaunchedEffect(safe, widthPx, bucket, count) {
         val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
         if (widthPx <= 0 || count <= 0) return@LaunchedEffect
-        bitmap = onLoadPage(safe, width)
+        val loaded = onLoadPage(safe, width)
+        if (!isActive) return@LaunchedEffect
+        bitmap = loaded
+        pageFailed = loaded == null
         for (neighbor in app.ebook.core.formats.cache.PageWindow.prefetch(safe, count)) {
             if (!isActive) return@LaunchedEffect
             onLoadPage(neighbor, width)
@@ -1042,7 +1051,7 @@ private fun PageReader(
                 )
             },
     ) {
-        if (image != null && !image.isRecycled) {
+        if (image != null && !image.isRecycled && !pageFailed) {
             val layout = pageLayout?.takeIf { it.text.isNotEmpty() && it.text == spokenText }
             val pageText = layout?.text.orEmpty()
             val sentences = DisplayText.sentences(pageText)
@@ -1126,7 +1135,11 @@ private fun PageReader(
                 }
             }
         } else {
-            Text("Loading page…", modifier = Modifier.align(Alignment.Center))
+            Text(
+                if (pageFailed) "Page ${safe + 1} could not be drawn." else "Loading page…",
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
         if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
             TextButton(

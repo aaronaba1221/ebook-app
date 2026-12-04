@@ -70,15 +70,20 @@ class ReaderAnchor {
 }
 
 /**
- * Sentence start for the page now on screen.
- * Readium's first visible element is the quote to trust. A script snippet is only the fallback,
- * because a CSS column can report the chapter title as inside the viewport when it is on the
- * previous page. [progression] only breaks a tie.
+ * Where Play starts on the page now on screen.
+ * The word at the top of the viewport wins. A locator highlight is only the fallback:
+ * on a paged column it is often the chapter opening, which would restart narration at offset 0.
+ * The result is that word, not the sentence or paragraph that contains it.
  */
 object VisiblePage {
     fun start(chapter: String, progression: Double?, locatorHighlight: String?, visibleSnippet: String?): Int {
-        val quote = locatorHighlight?.takeIf { it.isNotBlank() } ?: visibleSnippet?.takeIf { it.isNotBlank() }
-        return VisibleSpeech.startOffset(chapter, progression, quote)
+        if (chapter.isEmpty()) return 0
+        val near = progression?.let { fraction ->
+            (fraction.coerceIn(0.0, 1.0) * chapter.length).toInt().coerceIn(0, chapter.lastIndex)
+        } ?: 0
+        val quote = visibleSnippet?.takeIf { it.isNotBlank() } ?: locatorHighlight?.takeIf { it.isNotBlank() }
+        val at = quote?.let { VisibleSpeech.indexNear(chapter, it, near) }
+        return at ?: VisibleSpeech.wordOffset(chapter, near)
     }
 }
 
