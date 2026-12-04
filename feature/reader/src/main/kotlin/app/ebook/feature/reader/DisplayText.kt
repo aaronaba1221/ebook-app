@@ -162,16 +162,29 @@ object SpokenFollow {
 object VisibleSpeech {
     fun startOffset(text: String, progression: Double?, highlight: String?): Int {
         if (text.isEmpty()) return 0
-        val fromQuote = highlight?.takeIf { it.isNotBlank() }?.let { needle ->
-            text.indexOf(needle).takeIf { it >= 0 }
-        }
-        val approx = fromQuote ?: progression?.let { fraction ->
+        val approx = progression?.let { fraction ->
             (fraction.coerceIn(0.0, 1.0) * text.length).toInt().coerceIn(0, text.lastIndex)
         } ?: 0
+        val fromQuote = highlight?.takeIf { it.isNotBlank() }?.let { needle ->
+            indexNear(text, needle, approx)
+        }
+        val point = fromQuote ?: approx
         val sentences = DisplayText.sentences(text)
-        return sentences.firstOrNull { approx in it }?.first
-            ?: sentences.firstOrNull { it.first >= approx }?.first
-            ?: approx
+        return sentences.firstOrNull { point in it }?.first
+            ?: sentences.firstOrNull { it.first >= point }?.first
+            ?: point
+    }
+
+    /** First match of [needle] closest to [near], so a repeated phrase is not the one on an earlier page. */
+    fun indexNear(text: String, needle: String, near: Int): Int? {
+        if (needle.isEmpty() || text.isEmpty()) return null
+        var best: Int? = null
+        var at = text.indexOf(needle)
+        while (at >= 0) {
+            if (best == null || kotlin.math.abs(at - near) < kotlin.math.abs(best - near)) best = at
+            at = text.indexOf(needle, at + 1)
+        }
+        return best
     }
 
     fun sentenceIndex(text: String, offset: Int): Int {

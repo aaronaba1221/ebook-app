@@ -573,7 +573,11 @@ class MainActivity : FragmentActivity() {
             bridge.onStart = { request ->
                 playbackChapter = request.locator.chapterIndex()
                 if (pageModeNow) speakPdf(request.locator.pageIndex(), request.source)
-                else readAloud(request.text, request.title, request.locator.charOffset().takeIf { it > 0 }, request.source)
+                else {
+                    val offset = request.locator.charOffset()
+                    val from = if (request.startAtLocator) offset else offset.takeIf { it > 0 }
+                    readAloud(request.text, request.title, from, request.source)
+                }
             }
             bridge.onPause = {
                 pdfSpeech?.cancel()

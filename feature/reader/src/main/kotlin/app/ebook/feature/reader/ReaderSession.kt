@@ -21,6 +21,9 @@ class ReaderSession(
     private val speech: SpeechController,
     private val clock: ReaderClock,
 ) : ViewModel() {
+    /** The next Play starts at the page on screen, not the playhead from before the turn. */
+    private var playFromVisible = false
+
     data class State(
         val ready: Boolean = false,
         val touched: Boolean = false,
@@ -142,7 +145,9 @@ class ReaderSession(
         val restart = visible?.let { (index, char) ->
             app.ebook.core.model.SeekTo(index, 0, sourceChar = char)
         }
-        when (NarrationGate.onPageTurn(current.play == Play.PLAYING, current.continueWhenTurning)) {
+        val action = NarrationGate.onPageTurn(current.play == Play.PLAYING, current.continueWhenTurning)
+        if (action != TurnWhileSpeaking.SEEK) playFromVisible = true
+        when (action) {
             TurnWhileSpeaking.MOVE -> {
                 restart?.let { speech.seekTo(it) }
                 states.value = current.copy(
@@ -200,7 +205,9 @@ class ReaderSession(
 
     fun play(source: NarrationSource, text: String, title: String?) {
         val current = states.value
-        val request = SpeechRequest(source, text, title, current.locator)
+        val anchored = playFromVisible || source == NarrationSource.TAP_WORD
+        playFromVisible = false
+        val request = SpeechRequest(source, text, title, current.locator, startAtLocator = anchored)
         if (!speech.start(source, request)) return
         states.value = current.copy(
             play = Play.PLAYING,
@@ -220,7 +227,9 @@ class ReaderSession(
 
     fun tapWord(text: String, charOffset: Int, title: String?) {
         val current = states.value
-        val parked = current.locator.withResume(charOffset, current.locator.sentenceIndex(), text)
+        val index = if (text.isBlank()) current.locator.sentenceIndex() else VisibleSpeech.sentenceIndex(text, charOffset)
+        val word = if (text.isBlank()) charOffset else DecorationPlanner.wordRange(text, charOffset).first
+        val parked = current.locator.withResume(word, index, text.ifBlank { null })
         states.value = current.copy(locator = parked, touched = true)
         play(NarrationSource.TAP_WORD, text, title)
     }

@@ -196,6 +196,24 @@ class ReaderSessionTest {
         assertEquals(1, stopEngine.starts.size)
     }
 
+    @Test fun playAfterAPageTurnStartsAtTheVisibleSentence() {
+        val chapter = "One sentence. Two sentence. Three sentence."
+        val (session, engine) = session()
+        session.restore(Locator.reflow(href = "spine/0.xhtml", progression = 0.0).withResume(0, 0, chapter))
+        session.play(NarrationSource.PLAY_BUTTON, chapter, "Chapter")
+        assertFalse(engine.starts.single().startAtLocator)
+        session.pause()
+        session.setContinueWhenTurning(false)
+        session.turn(PageTurn.SWIPE, Locator.reflow(href = "spine/0.xhtml", progression = 0.55), chapter)
+        session.play(NarrationSource.PLAY_BUTTON, chapter, "Chapter")
+        val visible = VisibleSpeech.startOffset(chapter, 0.55, null)
+        val played = engine.starts.last()
+        assertTrue(played.startAtLocator)
+        assertEquals(visible, played.locator.charOffset())
+        assertEquals(1, VisibleSpeech.sentenceIndex(chapter, visible))
+        assertEquals(2, engine.starts.size)
+    }
+
     @Test fun rapidSkipsStayInsideTheSentences() {
         val (session, _) = session()
         session.restore(Locator.reflowStart().withResume(0, 0, text))

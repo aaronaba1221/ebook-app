@@ -324,31 +324,49 @@ class LookaheadSynthesisQueue(
         val frames = pcm.size.toLong()
         val timing = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
             timingFromWordRanges(sentence, sampleRate, frames, wordRanges)
-        } else if (!complete) {
-            WordTimingEstimator.TimingMap(
-                utteranceId = sentence.request.utteranceId,
-                text = sentence.request.text,
-                sampleRateHz = sampleRate,
-                totalFrames = frames,
-                words = emptyList(),
-            )
         } else {
-            val phonemeCounts = sentence.phonemeCounts.ifEmpty {
-                WordTimingEstimator.words(sentence.request.text).map { it.length + 1 }
-            }
-            WordTimingEstimator.timingMap(
-                utteranceId = sentence.request.utteranceId,
-                text = sentence.request.text,
-                sampleRateHz = sampleRate,
-                totalFrames = frames,
-                phonemeCounts = phonemeCounts,
-            )
+            // Partial audio still needs a word for every frame, or the pill stays on the first word
+            // until the sentence has finished synthesising. A finished sentence with a bad phoneme
+            // list still fails, so a mismatched count is not silently ignored.
+            estimatedTiming(sentence, sampleRate, frames, allowMismatch = !complete)
         }
         return SynthesizedSentence(
             sentence = sentence,
             pcm = pcm.toShortArray(),
             sampleRateHz = sampleRate,
             timing = timing,
+        )
+    }
+}
+
+private fun estimatedTiming(
+    sentence: QueuedSentence,
+    sampleRate: Int,
+    frames: Long,
+    allowMismatch: Boolean,
+): WordTimingEstimator.TimingMap {
+    val text = sentence.request.text
+    val words = WordTimingEstimator.words(text)
+    val counts = when {
+        sentence.phonemeCounts.size == words.size -> sentence.phonemeCounts
+        sentence.phonemeCounts.isEmpty() || allowMismatch -> words.map { it.length + 1 }
+        else -> sentence.phonemeCounts
+    }
+    return if (words.isEmpty() || frames <= 0) {
+        WordTimingEstimator.TimingMap(
+            utteranceId = sentence.request.utteranceId,
+            text = text,
+            sampleRateHz = sampleRate,
+            totalFrames = frames,
+            words = emptyList(),
+        )
+    } else {
+        WordTimingEstimator.timingMap(
+            utteranceId = sentence.request.utteranceId,
+            text = text,
+            sampleRateHz = sampleRate,
+            totalFrames = frames,
+            phonemeCounts = counts,
         )
     }
 }

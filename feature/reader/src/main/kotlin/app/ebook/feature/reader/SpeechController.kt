@@ -15,6 +15,8 @@ data class SpeechRequest(
     val text: String,
     val title: String?,
     val locator: Locator,
+    /** Play from [locator]'s character offset, including 0, instead of resuming the previous playhead. */
+    val startAtLocator: Boolean = false,
 )
 
 /**

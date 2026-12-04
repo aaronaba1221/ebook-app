@@ -287,6 +287,7 @@ fun ReaderScreen(
                                 onLoadPage = onLoadPage,
                                 onLoadLayout = onLoadLayout,
                                 spokenText = spokenText,
+                                onWord = { offset -> onWord(reading.title, spokenText, offset) },
                                 highlightOffset = highlightOffset,
                                 highlight = Color(colors.readerHighlight),
                                 highlightStyle = chrome.highlight.style,
@@ -345,6 +346,7 @@ fun ReaderScreen(
                             onMoved = onReadiumMoved,
                             onTurned = onReadiumTurned,
                             onFailure = onReadiumFailed,
+                            onWord = { text, offset -> onWord(reading.title, text, offset) },
                             highlightOffset = highlightOffset,
                             highlight = chrome.highlight,
                             voiceFollow = voiceFollow,
@@ -886,6 +888,7 @@ private fun PageReader(
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
     onLoadLayout: suspend (index: Int) -> PageLayout? = { null },
     spokenText: String = "",
+    onWord: (Int) -> Unit = {},
     highlightOffset: Int = 0,
     highlight: Color = Color.Unspecified,
     highlightStyle: HighlightStyle = HighlightStyle.PILL,
@@ -940,6 +943,9 @@ private fun PageReader(
         onTurn(delta)
     }
     val image = bitmap
+    val tapBitmap = androidx.compose.runtime.rememberUpdatedState(bitmap)
+    val tapLayout = androidx.compose.runtime.rememberUpdatedState(pageLayout)
+    val tapPan = androidx.compose.runtime.rememberUpdatedState(pan)
     Box(
         modifier
             .onSizeChanged {
@@ -983,7 +989,26 @@ private fun PageReader(
                         pan = Offset.Zero
                         onZoom(PageZoom.doubleTap(zoom))
                     },
-                    onTap = { onToggleChrome() },
+                    onTap = { tap ->
+                        val imageNow = tapBitmap.value
+                        val layoutNow = tapLayout.value?.takeIf { it.text.isNotEmpty() }
+                        val fractions = if (imageNow == null) {
+                            null
+                        } else {
+                            PageTap.fractions(
+                                tap.x,
+                                tap.y,
+                                size.width.toFloat(),
+                                imageNow.width,
+                                imageNow.height,
+                                zoom,
+                                tapPan.value.x,
+                                tapPan.value.y,
+                            )
+                        }
+                        val word = fractions?.let { (x, y) -> PageTap.wordStart(layoutNow?.words.orEmpty(), x, y) }
+                        if (word != null && spokenText.isNotEmpty()) onWord(word) else onToggleChrome()
+                    },
                 )
             }
             .pointerInput(safe, count, zoom) {

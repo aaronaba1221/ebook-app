@@ -16,12 +16,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -35,6 +36,9 @@ import java.io.File
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
+import org.readium.r2.shared.publication.services.content.Content
 
 private const val READIUM_TAG = "readium-epub"
 private const val WORD_GROUP = "tts-word"
@@ -56,6 +60,7 @@ fun ReadiumEpub(
     onMoved: (Locator) -> Unit,
     onTurned: (Locator, String) -> Unit,
     onFailure: (String, Boolean) -> Unit,
+    onWord: (String, Int) -> Unit = { _, _ -> },
     highlightOffset: Int = 0,
     highlight: HighlightSettings = HighlightSettings(),
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
@@ -170,6 +175,33 @@ fun ReadiumEpub(
         if (artBehind) fragment?.view?.let { clearReaderBackground(it) }
     }
 
+    val tapScope = rememberCoroutineScope()
+    val tapSpans = rememberUpdatedState(spans)
+    val tapOffset = rememberUpdatedState(highlightOffset)
+    DisposableEffect(fragment) {
+        val nav = fragment ?: return@DisposableEffect onDispose {}
+        val listener = object : InputListener {
+            override fun onTap(event: TapEvent): Boolean {
+                val element = event.targetElement?.content as? Content.TextElement ?: return false
+                if (element.text.isBlank()) return false
+                val point = event.point
+                tapScope.launch {
+                    val script = runCatching {
+                        nav.evaluateJavascript(WordTap.caretScript(point.x, point.y))
+                    }.getOrNull()
+                    val word = WordTap.parseScriptResult(script)
+                    val chapter = ReadiumNarration.text(tapSpans.value)
+                    val snippet = word ?: element.text
+                    val offset = WordTap.offsetInChapter(chapter, snippet, 0, tapOffset.value)
+                    if (offset != null) onWord(chapter, offset)
+                }
+                return true
+            }
+        }
+        nav.addInputListener(listener)
+        onDispose { nav.removeInputListener(listener) }
+    }
+
     LaunchedEffect(fragment, narration) {
         val nav = fragment ?: return@LaunchedEffect
         val stream = narration ?: return@LaunchedEffect
@@ -228,7 +260,6 @@ fun ReadiumEpub(
         val nav = fragment ?: return@LaunchedEffect
         val gate = DecorationApplicator()
         snapshotFlow { liveSpans.value to liveOffset.value }
-            .conflate()
             .collect { (spansNow, offset) ->
                 if (!coroutineContext.isActive || spansNow.isEmpty()) return@collect
                 val text = ReadiumNarration.text(spansNow)

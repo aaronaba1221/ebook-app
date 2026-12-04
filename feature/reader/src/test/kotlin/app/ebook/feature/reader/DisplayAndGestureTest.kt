@@ -101,6 +101,46 @@ class DisplayAndGestureTest {
         assertNotEquals(word.range, moved.range)
     }
 
+    @Test fun eachSpokenWordMapsToItsOwnMarkInsideTheSameLine() {
+        val text = "About the book.\nThe second line is spoken now."
+        val sentences = DisplayText.sentences(text)
+        val second = text.indexOf("second")
+        val spoken = text.indexOf("spoken")
+        val firstWord = DecorationPlanner.plan(text, text.indexOf("About"), sentences, lineBand = true, wordMark = true)
+        val atSecond = DecorationPlanner.plan(text, second, sentences, lineBand = true, wordMark = true)
+        val atSpoken = DecorationPlanner.plan(text, spoken, sentences, lineBand = true, wordMark = true)
+        assertEquals("About", text.substring(firstWord.single { it.kind == DecorationKind.WORD }.range))
+        assertEquals("second", text.substring(atSecond.single { it.kind == DecorationKind.WORD }.range))
+        assertEquals("spoken", text.substring(atSpoken.single { it.kind == DecorationKind.WORD }.range))
+        val lineAtSecond = atSecond.single { it.kind == DecorationKind.LINE }.range
+        val lineAtSpoken = atSpoken.single { it.kind == DecorationKind.LINE }.range
+        assertEquals(lineAtSecond, lineAtSpoken)
+        assertFalse(SpokenFollow.moveViewport(scrollMode = true, previousLine = lineAtSecond, spokenLine = lineAtSpoken))
+        assertTrue(text.substring(lineAtSecond).contains("second"))
+        assertFalse(text.substring(lineAtSecond).contains("About"))
+    }
+
+    @Test fun aTapOnAWordSeeksThatWordAndABlankTapDoesNot() {
+        val chapter = "About the book. The second page says About the book again."
+        val later = chapter.lastIndexOf("About")
+        val atLater = WordTap.offsetInChapter(chapter, "About", 0, near = later)
+        assertEquals(later, atLater)
+        val early = WordTap.offsetInChapter(chapter, "second", 0, near = 0)
+        assertEquals(chapter.indexOf("second"), early)
+        assertEquals(null, WordTap.offsetInChapter(chapter, "   ", 0, near = 0))
+        val word = PageTap.wordStart(
+            listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.4f, 0.5f, 0.5f)),
+            xFraction = 0.3f,
+            yFraction = 0.45f,
+        )
+        assertEquals(12, word)
+        assertEquals(null, PageTap.wordStart(
+            listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.4f, 0.5f, 0.5f)),
+            xFraction = 0.9f,
+            yFraction = 0.9f,
+        ))
+    }
+
     @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {
         val first = 0 until 6
         val second = 7 until 20
