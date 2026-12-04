@@ -213,14 +213,10 @@ fun ReadiumEpub(
                 val element = event.targetElement?.content as? Content.TextElement
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
                 tapScope.launch {
-                    val script = runCatching {
-                        nav.evaluateJavascript(WordTap.caretScript(point.x, point.y))
-                    }.getOrNull()
-                    val word = WordTap.parseScriptResult(script) ?: element?.text?.takeIf { it.isNotBlank() }
                     val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-                    val offset = word?.let { WordTap.offsetInChapter(chapter, it, 0, tapOffset.value) }
-                    ebookTts("tap-word word=${word?.take(40)} offset=$offset")
-                    if (offset != null) wordNow.value(chapter, offset)
+                    val found = resolveTap(nav, point.x, point.y, element?.text, chapter, tapOffset.value)
+                    ebookTts("tap-word word=${found?.first?.take(40)} offset=${found?.second}")
+                    if (found != null) wordNow.value(chapter, found.second)
                 }
                 return true
             }
@@ -233,18 +229,19 @@ fun ReadiumEpub(
         val decoration = object : DecorableNavigator.Listener {
             override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
                 val quote = event.decoration.locator.text.highlight
+                val point = event.point
                 ebookTts("decoration-tap group=${event.group} quote=${quote?.take(40)}")
-                if (quote.isNullOrBlank()) return false
                 tapScope.launch {
                     val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-                    val offset = WordTap.offsetInChapter(chapter, quote, 0, tapOffset.value)
-                    ebookTts("decoration-word offset=$offset")
-                    if (offset != null) wordNow.value(chapter, offset)
+                    val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, quote, chapter, tapOffset.value)
+                    ebookTts("decoration-word word=${found?.first?.take(40)} offset=${found?.second}")
+                    if (found != null) wordNow.value(chapter, found.second)
                 }
                 return true
             }
         }
         nav.addInputListener(listener)
+        putTapListenerFirst(nav, listener)
         nav.addDecorationListener(WORD_GROUP, decoration)
         nav.addDecorationListener(SENTENCE_GROUP, decoration)
         nav.addDecorationListener(LINE_GROUP, decoration)
@@ -381,6 +378,38 @@ fun ReadiumEpub(
             current.close()
             fragment = null
         }
+    }
+}
+
+private suspend fun resolveTap(
+    nav: EpubNavigatorFragment,
+    x: Float,
+    y: Float,
+    fallback: String?,
+    chapter: String,
+    near: Int,
+): Pair<String, Int>? {
+    val script = runCatching { nav.evaluateJavascript(WordTap.caretScript(x, y)) }.getOrNull()
+    val hit = WordTap.parseTapHit(script)
+        ?: fallback?.takeIf { it.isNotBlank() }?.let { TapHit(it, it, 0) }
+        ?: return null
+    val offset = WordTap.locate(chapter, hit.context, hit.indexInContext, near) ?: return null
+    return hit.word to offset
+}
+
+private fun putTapListenerFirst(nav: EpubNavigatorFragment, listener: InputListener) {
+    runCatching {
+        val compositeField = nav.javaClass.getDeclaredField("inputListener")
+        compositeField.isAccessible = true
+        val composite = compositeField.get(nav) ?: return
+        val listField = composite.javaClass.getDeclaredField("listeners")
+        listField.isAccessible = true
+        val list = listField.get(composite) as? MutableList<*> ?: return
+        list.remove(listener)
+        @Suppress("UNCHECKED_CAST")
+        (list as MutableList<Any>).add(0, listener)
+    }.onFailure { error ->
+        ebookTts("tap-listener-order ${error.javaClass.simpleName}")
     }
 }
 

@@ -73,6 +73,7 @@ android {
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
+        buildConfigField("String", "MAPPING_ID", "\"${providers.gradleProperty("mappingId").orElse("none").get()}\"")
     }
 
     flavorDimensions += "distribution"
@@ -334,6 +335,10 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.androidx.datastore.preferences.core)
     testRuntimeOnly(libs.junit.platform.launcher)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

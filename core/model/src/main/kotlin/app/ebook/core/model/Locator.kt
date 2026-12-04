@@ -45,6 +45,11 @@ data class Locator(
 
     fun inPageOffset(): Int = extras[IN_PAGE_OFFSET]?.toIntOrNull() ?: charOffset()
 
+    fun readerLayout(): String? = extras[READER_LAYOUT]?.takeIf { it == "PAGED" || it == "SCROLL" }
+
+    fun withReaderLayout(name: String): Locator =
+        copy(extras = extras + (READER_LAYOUT to name))
+
     fun withResume(charOffset: Int, sentenceIndex: Int, text: String? = null): Locator {
         val context = text?.let { LocatorText.at(it, charOffset) }
         return copy(
@@ -85,6 +90,7 @@ data class Locator(
         const val ZOOM = "zoom"
         const val PAGE_INDEX = "pageIndex"
         const val IN_PAGE_OFFSET = "inPageOffset"
+        const val READER_LAYOUT = "readerLayout"
 
         private val spineHref = Regex("""spine/(\d+)\.xhtml""")
         private val pageHref = Regex("""page/(\d+)""")

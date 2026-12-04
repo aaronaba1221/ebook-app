@@ -8,7 +8,23 @@ import app.ebook.core.formats.PageSpan
  * Maps a tap on a word to a character offset in the chapter the voice is speaking.
  * A blank tap is not a word.
  */
+data class TapHit(val word: String, val context: String, val indexInContext: Int)
+
 object WordTap {
+    /**
+     * Locates [context] in the chapter, then the word at [indexInContext] inside that context.
+     * A long context is what makes a repeated word on a later page different from the copy
+     * next to the old playhead.
+     */
+    fun locate(chapter: String, context: String, indexInContext: Int, near: Int): Int? {
+        if (chapter.isEmpty() || context.isBlank()) return null
+        val at = VisibleSpeech.indexNear(chapter, context, near) ?: return offsetInChapter(chapter, context, indexInContext, near)
+        val local = indexInContext.coerceIn(0, (context.length - 1).coerceAtLeast(0))
+        val word = DecorationPlanner.wordRange(context, local)
+        if (context.substring(word).isBlank()) return null
+        return (at + word.first).coerceIn(0, chapter.length)
+    }
+
     fun offsetInChapter(chapter: String, snippet: String, offsetInSnippet: Int, near: Int): Int? {
         if (chapter.isEmpty() || snippet.isBlank()) return null
         val local = offsetInSnippet.coerceIn(0, snippet.length)
@@ -30,32 +46,35 @@ object WordTap {
         val py = y.toInt()
         return """
             (function() {
-              function wordAt(node, i) {
-                if (!node || node.nodeType !== 3) return "";
-                var text = node.textContent || "";
-                var s = i, e = i;
+              function pack(node, index) {
+                var text = node && node.nodeType === 3 ? (node.textContent || "") : "";
+                if (!text) return "";
+                var s = index, e = index;
                 while (s > 0 && !/\s/.test(text.charAt(s - 1))) s--;
                 while (e < text.length && !/\s/.test(text.charAt(e))) e++;
-                return text.slice(s, e);
+                if (e <= s) return "";
+                var from = Math.max(0, s - 48);
+                var to = Math.min(text.length, e + 48);
+                var context = text.slice(from, to);
+                var word = text.slice(s, e);
+                return JSON.stringify({w: word, c: context, i: s - from});
               }
-              function frameAt(doc, x, y) {
-                var frames = doc.querySelectorAll ? doc.querySelectorAll("iframe") : [];
-                for (var i = 0; i < frames.length; i++) {
-                  try {
-                    var box = frames[i].getBoundingClientRect();
-                    if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
-                    if (!frames[i].contentDocument) continue;
-                    return { doc: frames[i].contentDocument, x: x - box.left, y: y - box.top };
-                  } catch (e) {}
+              function caret(doc, x, y) {
+                var range = doc.caretRangeFromPoint && doc.caretRangeFromPoint(x, y);
+                if (range && range.startContainer) {
+                  var hit = pack(range.startContainer, range.startOffset);
+                  if (hit) return hit;
                 }
-                return { doc: doc, x: x, y: y };
+                var pos = doc.caretPositionFromPoint && doc.caretPositionFromPoint(x, y);
+                if (pos && pos.offsetNode) return pack(pos.offsetNode, pos.offset);
+                return "";
               }
-              function nearestWord(doc, x, y) {
-                var root = doc.body || doc;
-                if (!root) return { word: "", d: 1e9 };
-                var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-                var node, best = "", bestD = 1e9;
-                while ((node = walker.nextNode())) {
+              function inside(doc, el, x, y) {
+                if (!el || el === doc.body || el === doc.documentElement) return "";
+                var walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+                var node, best = "", bestD = 1e9, seen = 0;
+                while ((node = walker.nextNode()) && seen < 80) {
+                  seen++;
                   var text = node.textContent || "";
                   var match, re = /\S+/g;
                   while ((match = re.exec(text))) {
@@ -63,32 +82,50 @@ object WordTap {
                     range.setStart(node, match.index);
                     range.setEnd(node, match.index + match[0].length);
                     var rects = range.getClientRects();
-                    for (var i = 0; i < rects.length; i++) {
-                      var rect = rects[i];
+                    for (var n = 0; n < rects.length; n++) {
+                      var rect = rects[n];
                       if (rect.width <= 0 || rect.height <= 0) continue;
                       var ox = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
                       var oy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
                       var d = ox * ox + oy * oy;
-                      if (d < bestD) { bestD = d; best = match[0]; }
+                      if (d < bestD) { bestD = d; best = pack(node, match.index); }
                     }
                   }
                 }
-                return { word: best, d: bestD };
+                return bestD <= 48 * 48 ? best : "";
+              }
+              function look(doc, x, y) {
+                if (!doc) return "";
+                var el = doc.elementFromPoint && doc.elementFromPoint(x, y);
+                if (el && (el.tagName === "IFRAME" || el.tagName === "FRAME") && el.contentDocument) {
+                  var box = el.getBoundingClientRect();
+                  return look(el.contentDocument, x - box.left, y - box.top);
+                }
+                return caret(doc, x, y) || inside(doc, el, x, y);
               }
               var x = $px, y = $py;
-              var here = frameAt(document, x, y);
               var dpr = window.devicePixelRatio || 1;
-              var raw = nearestWord(here.doc, here.x, here.y);
-              var scaled = nearestWord(here.doc, here.x / dpr, here.y / dpr);
-              var pick = raw.d <= scaled.d ? raw : scaled;
-              if (pick.word && pick.d <= 36 * 36) return pick.word;
-              var range = document.caretRangeFromPoint && document.caretRangeFromPoint(here.x, here.y);
-              if (range && range.startContainer) return wordAt(range.startContainer, range.startOffset);
-              var caret = document.caretPositionFromPoint && document.caretPositionFromPoint(here.x, here.y);
-              if (caret && caret.offsetNode) return wordAt(caret.offsetNode, caret.offset);
-              return "";
+              return look(document, x, y) || look(document, x / dpr, y / dpr) || "";
             })()
         """.trimIndent()
+    }
+
+    fun parseTapHit(raw: String?): TapHit? {
+        val text = parseScriptResult(raw) ?: return null
+        if (!text.startsWith("{")) return TapHit(text, text, 0)
+        val word = jsonString(text, "w") ?: return null
+        val context = jsonString(text, "c") ?: word
+        val index = Regex(""""i"\s*:\s*(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        if (word.isBlank()) return null
+        return TapHit(word, context, index)
+    }
+
+    private fun jsonString(json: String, key: String): String? {
+        val match = Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""").find(json) ?: return null
+        return match.groupValues[1]
+            .replace("\\n", "\n")
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
     }
 
     /** First text node that intersects the viewport. Empty when the page has no visible text. */

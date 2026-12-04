@@ -19,6 +19,10 @@ class EbookApplication : Application() {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull().orEmpty()
         CrashLog.install(log)
+        app.ebook.testlog.TestLog.install(File(filesDir, "test-log"))
+        CrashLog.onRecorded = { thread, error -> app.ebook.testlog.TestLog.crash(thread, error) }
+        app.ebook.testlog.MainThreadWatch().start()
+        app.ebook.testlog.recordExitInfo(this, File(filesDir, "exit-watermark.txt"))
         app.ebook.qa.QaRuntime.install(File(filesDir, "qa"))
         val exits = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) lowMemoryExitTimes() else emptyList()
         val mark = File(filesDir, "crash-exits.txt")

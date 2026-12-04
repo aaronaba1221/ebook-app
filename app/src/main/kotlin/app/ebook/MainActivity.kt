@@ -69,6 +69,7 @@ import app.ebook.feature.reader.ReaderAnchor
 import app.ebook.feature.reader.ReaderChrome
 import app.ebook.feature.reader.ReaderRoute
 import app.ebook.feature.reader.ReaderLayout
+import app.ebook.feature.reader.ReadingMode
 import app.ebook.feature.reader.ReaderMark
 import app.ebook.feature.reader.ReaderSession
 import app.ebook.feature.reader.SpeechController
@@ -243,9 +244,25 @@ class MainActivity : FragmentActivity() {
                     Locator.reflowStart()
                 }
                 session.restore(locator)
+                val layout = ReadingMode.opening(
+                    book.format.readsAsText(),
+                    session.state.value.locator.readerLayout(),
+                    settings.readerLayout,
+                )
+                session.setLayout(layout, touch = false)
                 val parked = session.state.value.locator
                 positions.writeLocator(book.id, parked)
                 withContext(Dispatchers.IO) { importer.rememberPlace(book.id, parked.json()) }
+            }
+            LaunchedEffect(openBook?.id, settings.readerLayout, place.ready) {
+                val book = openBook ?: return@LaunchedEffect
+                if (!place.ready || place.touched) return@LaunchedEffect
+                val layout = ReadingMode.opening(
+                    book.format.readsAsText(),
+                    place.locator.readerLayout(),
+                    settings.readerLayout,
+                )
+                if (place.layout != layout) session.setLayout(layout, touch = false)
             }
             LaunchedEffect(place.ready, place.locator, openBookId) {
                 if (!place.ready || pendingScroll < 0) return@LaunchedEffect
@@ -578,10 +595,17 @@ class MainActivity : FragmentActivity() {
             val pageModeNow = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
             bridge.onStart = { request ->
                 playbackChapter = request.locator.chapterIndex()
-                if (pageModeNow) speakPdf(request.locator.pageIndex(), request.source, request.startAtLocator)
-                else {
+                if (pageModeNow) {
+                    val pageOffset = request.locator.inPageOffset()
+                    app.ebook.testlog.TestLog.finishPending(
+                        if (request.startAtLocator) "started at offset $pageOffset" else "resumed",
+                    )
+                    speakPdf(request.locator.pageIndex(), request.source, request.startAtLocator)
+                } else {
                     val offset = request.locator.charOffset()
                     val from = if (request.startAtLocator) offset else offset.takeIf { it > 0 }
+                    app.ebook.testlog.TestLog.finishPending("started at offset ${from ?: 0}")
+                    app.ebook.testlog.TestLog.livePlayhead = from ?: offset
                     readAloud(request.text, request.title, from, request.source)
                 }
             }
@@ -627,6 +651,18 @@ class MainActivity : FragmentActivity() {
                                 shelf,
                                 onImport = { importLauncher.launch(true) },
                                 onOpenBook = { book ->
+                                    val root = book.readingCopyPath?.let { path -> java.io.File(path) }
+                                    val bytes = root?.let { dir ->
+                                        java.io.File(dir, "source.bin").takeIf { it.isFile }?.length()
+                                            ?: java.io.File(dir, "book.epub").takeIf { it.isFile }?.length()
+                                    } ?: 0L
+                                    app.ebook.testlog.TestLog.event(
+                                        "open",
+                                        "format=${book.format.name} bytes=$bytes",
+                                        "reader opens",
+                                        "reader opens",
+                                    )
+                                    app.ebook.testlog.TestLog.liveLocator = book.format.name
                                     openBookId = book.id
                                     go(Routes.READER)
                                 },
@@ -700,8 +736,14 @@ class MainActivity : FragmentActivity() {
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
                                     chapterPlain = plain
+                                    val word = app.ebook.testlog.TestJournal.snippet(
+                                        plain.substring(offset.coerceIn(0, plain.length)).take(24),
+                                    )
+                                    app.ebook.testlog.TestLog.liveTap = "$word @$offset"
+                                    app.ebook.testlog.TestLog.begin("tap", "word=$word", "start at offset $offset")
                                     session.tapWord(plain, offset, title)
                                 },
+                                onReportProblem = { go(Routes.TEST_LOG) },
                                 onBack = ::back,
                                 reading = reading,
                                 chrome = ReaderChrome(
@@ -744,6 +786,13 @@ class MainActivity : FragmentActivity() {
                                         else -> text
                                     }
                                     session.turn(kind, next, spoken)
+                                    val action = if (kind == PageTurn.SWIPE) "swipe" else "arrow"
+                                    app.ebook.testlog.TestLog.event(
+                                        action,
+                                        kind.name,
+                                        "page ${turned.chapter}",
+                                        "page ${session.state.value.locator.chapterIndex()}",
+                                    )
                                     Log.i("EbookTts", "page-turn kind=$kind page=${turned.chapter}")
                                     app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to kind.name))
                                 },
@@ -774,7 +823,12 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 layout = place.layout,
-                                onLayout = { session.setLayout(it) },
+                                onLayout = { chosen ->
+                                    session.setLayout(chosen)
+                                    session.notePlace(session.state.value.locator.withReaderLayout(chosen.name))
+                                    scope.launch { themePrefs.setReaderLayout(chosen.name) }
+                                    app.ebook.testlog.TestLog.event("mode", chosen.name, chosen.name, chosen.name)
+                                },
                                 chromeVisible = place.chromeVisible,
                                 onToggleChrome = { session.toggleChrome() },
                                 readiumFile = openBook?.let { book ->
@@ -794,6 +848,12 @@ class MainActivity : FragmentActivity() {
                                 onReadiumMoved = { locator -> session.notePlace(locator, touch = false) },
                                 onReadiumTurned = { locator, text ->
                                     session.turn(PageTurn.SWIPE, locator, text)
+                                    app.ebook.testlog.TestLog.event(
+                                        "arrow",
+                                        locator.href,
+                                        "visible page",
+                                        "href=${locator.href}",
+                                    )
                                     Log.i("EbookTts", "readium-turn href=${locator.href}")
                                     app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to "SWIPE"))
                                 },
@@ -865,6 +925,7 @@ class MainActivity : FragmentActivity() {
                                         val pdf = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
                                         app.ebook.qa.QaRuntime.event(if (speaking) "pause" else "play")
                                         if (speaking) {
+                                            app.ebook.testlog.TestLog.event("pause", "", "paused", "paused")
                                             session.pause()
                                         } else {
                                             scope.launch {
@@ -886,9 +947,15 @@ class MainActivity : FragmentActivity() {
                                                         reportedPlain = captured.text
                                                         session.armVisible(captured.text, captured.charOffset)
                                                     }
+                                                    app.ebook.testlog.TestLog.begin(
+                                                        "play",
+                                                        "visible=${captured.charOffset}",
+                                                        "start at offset ${if (restart) captured.charOffset else playhead}",
+                                                    )
                                                     val title = reportedTitle.ifBlank { chapterTitle }
                                                     session.play(NarrationSource.PLAY_BUTTON, captured.text, title)
                                                 } else if (pdf) {
+                                                    app.ebook.testlog.TestLog.begin("play", "page", "start at offset 0")
                                                     session.play(NarrationSource.PLAY_BUTTON, "page", "Page ${chapterIndex + 1}")
                                                 } else {
                                                     val text = reportedPlain.ifBlank { chapterPlain }
@@ -903,12 +970,14 @@ class MainActivity : FragmentActivity() {
                                         }
                                     },
                                     onPrevious = {
+                                        app.ebook.testlog.TestLog.breadcrumb("prev", "sentence")
                                         app.ebook.qa.QaRuntime.event("prev")
                                         val text = reportedPlain.ifBlank { chapterPlain }
                                         val sentences = chapterPlan.utterances.map { it.sourceRange.start until it.sourceRange.end }
                                         session.skipSentence(forward = false, sentences, text)
                                     },
                                     onNext = {
+                                        app.ebook.testlog.TestLog.breadcrumb("next", "sentence")
                                         app.ebook.qa.QaRuntime.event("next")
                                         val text = reportedPlain.ifBlank { chapterPlain }
                                         val sentences = chapterPlan.utterances.map { it.sourceRange.start until it.sourceRange.end }
@@ -944,6 +1013,9 @@ class MainActivity : FragmentActivity() {
                                     sendVoiceReport(this@MainActivity, bookTitle = openBook?.title, sentence = null)
                                 },
                                 onCrashLog = { go(Routes.CRASH_LOG) },
+                                onTestLog = { go(Routes.TEST_LOG) },
+                                debugOverlay = settings.debugOverlay,
+                                onDebugOverlay = { enabled -> scope.launch { themePrefs.setDebugOverlay(enabled) } },
                                 versionLabel = "Version ${app.ebook.BuildConfig.VERSION_NAME} (${app.ebook.BuildConfig.VERSION_CODE}) ${app.ebook.BuildConfig.GIT_SHA}",
                                 debugBuild = app.ebook.BuildConfig.DEBUG,
                                 onTestSession = { go(Routes.TEST_SESSION) },
@@ -974,6 +1046,20 @@ class MainActivity : FragmentActivity() {
                             Routes.SETTINGS_READ_ALOUD -> ReadAloudSettingsScreen(onBack = ::back)
                             Routes.NOTICES -> NoticesScreen(onBack = ::back)
                             Routes.CRASH_LOG -> app.ebook.settings.CrashLogScreen(onBack = ::back)
+                            Routes.TEST_LOG -> app.ebook.settings.TestLogScreen(
+                                header = app.ebook.testlog.TestReportHeader(
+                                    versionName = app.ebook.BuildConfig.VERSION_NAME,
+                                    versionCode = app.ebook.BuildConfig.VERSION_CODE.toLong(),
+                                    commit = app.ebook.BuildConfig.GIT_SHA,
+                                    mappingId = app.ebook.BuildConfig.MAPPING_ID,
+                                    device = android.os.Build.MODEL,
+                                    androidVersion = android.os.Build.VERSION.RELEASE,
+                                    tts = voiceKind.name,
+                                    book = "${openBook?.format?.name ?: "-"} ${place.locator.href} offset=${place.locator.charOffset()} mode=${place.layout.name}",
+                                    settings = "highlight=${highlight.style.name} layout=${place.layout.name} session=${app.ebook.testlog.TestLog.sessionId}",
+                                ),
+                                onBack = ::back,
+                            )
                             Routes.TEST_SESSION -> app.ebook.qa.QaSessionScreen(onBack = ::back)
                         }
                         val qaRunning by app.ebook.qa.QaRuntime.running.collectAsState()
@@ -1030,6 +1116,15 @@ class MainActivity : FragmentActivity() {
                         // Same sheet and DataStore flag as the player. First install opens
                         // on the library, before another app can be the first thing to speak
                         // with the system engine. Got it on either host hides both.
+                        if (settings.debugOverlay) {
+                            androidx.compose.material3.Text(
+                                "session=${app.ebook.testlog.TestLog.sessionId} playhead=${place.locator.charOffset()} ${place.layout}\n" +
+                                    "tap=${app.ebook.testlog.TestLog.liveTap} ${app.ebook.testlog.TestLog.liveRender}\n" +
+                                    "${place.locator.href}",
+                                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                         ReadAloudExplainerHost { known ->
                             ReadAloudDisclosurePreferences.shouldShowOnFirstOpen(
                                 explainerDismissed = known,
@@ -1081,5 +1176,6 @@ object Routes {
     const val NOTICES = "settings/notices"
     const val SETTINGS_READ_ALOUD = "settings/read-aloud"
     const val CRASH_LOG = "settings/crash-log"
+    const val TEST_LOG = "settings/test-log"
     const val TEST_SESSION = "settings/test-session"
 }

@@ -12,6 +12,7 @@ object CrashLog {
 
     @Volatile var appVersion: String = ""
     @Volatile var bookFormat: String = ""
+    var onRecorded: ((Thread, Throwable) -> Unit)? = null
 
     var file: File? = null
         private set
@@ -35,6 +36,7 @@ object CrashLog {
         error.printStackTrace(PrintWriter(writer))
         note(file, "version=$version format=$format thread=${thread.name}\n$writer")
         app.ebook.qa.QaRuntime.noteCrash(error.message ?: error.javaClass.simpleName)
+        runCatching { onRecorded?.invoke(thread, error) }
     }
 
     fun clear(file: File) {

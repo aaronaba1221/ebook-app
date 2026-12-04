@@ -3,11 +3,23 @@
 package app.ebook.feature.reader
 
 /**
- * Paged layout is the default. A Scroll switch opts into a continuous scroll.
- * A tap does not turn the page. Arrows and swipes do.
+ * Scroll is the default for reflowable text. Paged is what the reader uses when
+ * the reader, or a saved choice, asks for pages. A tap does not turn the page.
  * Volume keys do not turn pages; they keep the system volume.
  */
 enum class ReaderLayout { PAGED, SCROLL }
+
+object ReadingMode {
+    /** Book choice, then a global choice, otherwise Scroll for text and pages for fixed books. */
+    fun opening(readsAsText: Boolean, bookChoice: String?, globalChoice: String?): ReaderLayout {
+        fun named(value: String?) = when (value) {
+            ReaderLayout.PAGED.name -> ReaderLayout.PAGED
+            ReaderLayout.SCROLL.name -> ReaderLayout.SCROLL
+            else -> null
+        }
+        return named(bookChoice) ?: named(globalChoice) ?: if (readsAsText) ReaderLayout.SCROLL else ReaderLayout.PAGED
+    }
+}
 
 object ReaderGestures {
     /** Volume keys adjust the volume. They are not a page turn. */

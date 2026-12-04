@@ -43,6 +43,9 @@ data class ThemeSettings(
     val readerTextPercent: Int = ReaderTextSize.DEFAULT,
     val readerPageChoice: ReaderPageChoice? = null,
     val showArtThroughPages: Boolean = true,
+    /** Null until the reader explicitly picks Paged or Scroll. */
+    val readerLayout: String? = null,
+    val debugOverlay: Boolean = false,
 ) {
     fun highlight(): HighlightSettings = HighlightSettings(highlightStyle, tintCurrentSentence, highlightLine)
     fun resolvedArtThemeId(): String =
@@ -69,6 +72,8 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
             readerTextPercent = ReaderTextSize.clamp(prefs[KEY_READER_TEXT] ?: ReaderTextSize.DEFAULT),
             readerPageChoice = ReaderPageChoice.fromStored(prefs[KEY_READER_PAGE]),
             showArtThroughPages = prefs[KEY_ART_THROUGH_PAGES] != false,
+            readerLayout = prefs[KEY_READER_LAYOUT]?.takeIf { it == "PAGED" || it == "SCROLL" },
+            debugOverlay = prefs[KEY_DEBUG_OVERLAY] == true,
         )
     }
 
@@ -101,6 +106,15 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_ART_THROUGH_PAGES] = enabled }
     }
 
+    suspend fun setReaderLayout(name: String) {
+        if (name != "PAGED" && name != "SCROLL") return
+        dataStore.edit { it[KEY_READER_LAYOUT] = name }
+    }
+
+    suspend fun setDebugOverlay(enabled: Boolean) {
+        dataStore.edit { it[KEY_DEBUG_OVERLAY] = enabled }
+    }
+
     suspend fun setHighlight(settings: HighlightSettings) {
         dataStore.edit {
             it[KEY_HIGHLIGHT_STYLE] = settings.style.name
@@ -121,6 +135,8 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         val KEY_READER_TEXT = intPreferencesKey("reader_text_percent")
         val KEY_READER_PAGE = stringPreferencesKey("reader_page_choice")
         val KEY_ART_THROUGH_PAGES = booleanPreferencesKey("show_art_through_pages")
+        val KEY_READER_LAYOUT = stringPreferencesKey("reader_layout")
+        val KEY_DEBUG_OVERLAY = booleanPreferencesKey("debug_overlay")
     }
 }
 

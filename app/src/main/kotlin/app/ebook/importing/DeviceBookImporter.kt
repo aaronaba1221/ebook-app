@@ -367,8 +367,23 @@ class DeviceBookImporter(private val context: Context) {
             FlavorPdfPages.renderBitmap(source, index, targetWidthPx)
         } catch (error: Throwable) {
             logImport("pdf page $index failed", error)
+            app.ebook.testlog.TestLog.event(
+                "pdf-render",
+                "page=$index",
+                "rendered",
+                "error ${error.javaClass.simpleName} ${PdfRenderTrace.last}",
+            )
             null
-        } ?: return null
+        }
+        val ink = bitmap?.let { pdfInk(it) } ?: 0
+        app.ebook.testlog.TestLog.liveRender = if (bitmap == null) "blank page=$index" else "page=$index ${bitmap.width}x${bitmap.height} ink=$ink"
+        app.ebook.testlog.TestLog.event(
+            "pdf-render",
+            "page=$index",
+            "rendered",
+            if (bitmap == null || ink == 0) "blank ${PdfRenderTrace.last}" else "rendered ink=$ink",
+        )
+        if (bitmap == null) return null
         PdfBitmapCache.put(key, bitmap)
         runCatching {
             val bytes = java.io.ByteArrayOutputStream()

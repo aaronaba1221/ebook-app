@@ -75,7 +75,7 @@ internal object PlatformPdfPages {
                 if (!isActive()) throw CancellationException("PDF render cancelled")
                 renderer.openPage(index).use { page ->
                     val size = pdfPixelSize(page.width, page.height)
-                    val bitmap = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.RGB_565)
+                    val bitmap = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     val matrix = Matrix()
                     val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
@@ -105,7 +105,7 @@ internal object PlatformPdfPages {
                     renderer.openPage(index).use { page ->
                         val size = pdfScreenSize(page.width, page.height, targetWidthPx)
                         val bitmap = try {
-                            RenderedBitmapPool.take(size.first, size.second)
+                            RenderedBitmapPool.take(size.first, size.second, Bitmap.Config.ARGB_8888)
                         } catch (error: OutOfMemoryError) {
                             PdfBitmapCache.evictAll()
                             PdfRenderTrace.last = "oom:${error.message}"
@@ -117,6 +117,7 @@ internal object PlatformPdfPages {
                             val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
                             matrix.setScale(scale.first, scale.second)
                             page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            PdfRenderTrace.last = "framework:page=$index ${bitmap.width}x${bitmap.height} ink=${pdfInk(bitmap)}"
                         }
                         bitmap
                     }
@@ -260,16 +261,18 @@ internal object RenderedBitmapPool {
     private const val SLOTS = 3
     private val spare = ArrayDeque<Bitmap>()
 
-    fun take(width: Int, height: Int): Bitmap {
+    fun take(width: Int, height: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): Bitmap {
         synchronized(spare) {
-            val index = spare.indexOfFirst { it.width == width && it.height == height && !it.isRecycled }
+            val index = spare.indexOfFirst {
+                it.width == width && it.height == height && it.config == config && !it.isRecycled
+            }
             if (index >= 0) {
                 val bitmap = spare.removeAt(index)
                 bitmap.eraseColor(Color.WHITE)
                 return bitmap
             }
         }
-        return Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+        return Bitmap.createBitmap(width, height, config)
     }
 
     fun offer(bitmap: Bitmap) {
@@ -285,6 +288,31 @@ internal object RenderedBitmapPool {
             spare.clear()
         }
     }
+}
+
+/** Share of pixels that are not paper-white. A blank render stays near zero. */
+internal fun pdfInk(bitmap: Bitmap): Int {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return 0
+    var dark = 0
+    var seen = 0
+    val stepX = (bitmap.width / 24).coerceAtLeast(1)
+    val stepY = (bitmap.height / 24).coerceAtLeast(1)
+    var y = 0
+    while (y < bitmap.height) {
+        var x = 0
+        while (x < bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            if (r < 240 || g < 240 || b < 240) dark++
+            seen++
+            x += stepX
+        }
+        y += stepY
+    }
+    if (seen == 0) return 0
+    return (dark * 100) / seen
 }
 
 internal fun writePdfPng(pageDir: File, index: Int, bitmap: Bitmap): File {

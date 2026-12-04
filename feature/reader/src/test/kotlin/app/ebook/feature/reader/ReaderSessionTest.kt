@@ -132,10 +132,13 @@ class ReaderSessionTest {
         assertEquals(240, session.state.value.locator.scrollY())
     }
 
-    @Test fun continueReadingAloudDefaultsOffAndTheLayoutDefaultsToPages() {
+    @Test fun continueReadingAloudDefaultsOffAndTheLayoutDefaultsToScroll() {
         val (session, _) = session()
         assertFalse(session.state.value.continueWhenTurning)
-        assertEquals(ReaderLayout.PAGED, session.state.value.layout)
+        assertEquals(ReaderLayout.SCROLL, session.state.value.layout)
+        assertEquals(ReaderLayout.SCROLL, ReadingMode.opening(readsAsText = true, bookChoice = null, globalChoice = null))
+        assertEquals(ReaderLayout.PAGED, ReadingMode.opening(readsAsText = true, bookChoice = "PAGED", globalChoice = "SCROLL"))
+        assertEquals(ReaderLayout.PAGED, ReadingMode.opening(readsAsText = false, bookChoice = null, globalChoice = null))
         assertFalse(session.state.value.legacyReader)
         assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
         assertFalse(ReaderGestures.VOLUME_KEYS_TURN_PAGES)

@@ -59,6 +59,9 @@ fun SettingsScreen(
     onPrivacy: () -> Unit = {},
     onReportVoice: () -> Unit = {},
     onCrashLog: () -> Unit = {},
+    onTestLog: () -> Unit = {},
+    debugOverlay: Boolean = false,
+    onDebugOverlay: (Boolean) -> Unit = {},
     versionLabel: String = "",
     debugBuild: Boolean = false,
     onTestSession: () -> Unit = {},
@@ -76,8 +79,16 @@ fun SettingsScreen(
             versionLabel.ifBlank { "Version" },
             modifier = Modifier.clickable { versionTaps += 1 },
         )
+        TextButton(onClick = onTestLog) { Text("Test log") }
         if (showTestSession) {
             TextButton(onClick = onTestSession) { Text("Test session") }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Debug overlay", modifier = Modifier.weight(1f))
+                Switch(checked = debugOverlay, onCheckedChange = onDebugOverlay)
+            }
         }
         TextButton(onClick = onCrashLog) { Text("Crash log") }
         TextButton(onClick = onPrivacy) { Text("Privacy policy") }

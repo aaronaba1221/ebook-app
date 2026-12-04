@@ -147,6 +147,13 @@ class DisplayAndGestureTest {
         assertTrue(script.contains("devicePixelRatio"))
         assertTrue(WordTap.firstVisibleScript().contains("createTreeWalker"))
         assertEquals("Later", WordTap.parseScriptResult("\"Later\""))
+        val laterChapter = "Alpha the start. " + "middle ".repeat(40) + "the scrolled word sits here."
+        val context = "the scrolled word"
+        val at = WordTap.locate(laterChapter, context, context.indexOf("scrolled"), near = 0)
+        assertEquals(laterChapter.indexOf("scrolled"), at)
+        val hit = WordTap.parseTapHit("""{"w":"scrolled","c":"the scrolled word","i":4}""")
+        assertEquals("scrolled", hit?.word)
+        assertEquals(4, hit?.indexInContext)
     }
 
     @Test fun theVisibleElementBeatsASnippetFromThePreviousColumn() {

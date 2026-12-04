@@ -127,6 +127,7 @@ data class ReaderChrome(
 fun ReaderScreen(
     book: Book?,
     onWord: (chapterTitle: String, plain: String, wordStart: Int) -> Unit,
+    onReportProblem: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     reading: LoadedReading? = null,
@@ -245,6 +246,7 @@ fun ReaderScreen(
                                 TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
                             }
                             TextButton(onClick = { displayOpen = true }) { Text("Aa") }
+                            TextButton(onClick = onReportProblem) { Text("Report") }
                         }
                     }
                     if (confirmDelete && book != null) {
@@ -322,6 +324,7 @@ fun ReaderScreen(
                                         null
                                     },
                                     onDisplay = { displayOpen = true },
+                                    onReportProblem = onReportProblem,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 ReaderTurnArrows(
@@ -763,6 +766,7 @@ private fun PageChrome(
     onBack: () -> Unit,
     onDelete: (() -> Unit)?,
     onDisplay: () -> Unit = {},
+    onReportProblem: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scrim = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
@@ -792,6 +796,7 @@ private fun PageChrome(
             ) { Text("›") }
             Text(pageLabel, color = text, style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = onDisplay, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Aa") }
+            TextButton(onClick = onReportProblem, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Text("Report") }
             TextButton(
                 onClick = playback.onOpenPlayer,
                 modifier = Modifier.defaultMinSize(48.dp, 48.dp),

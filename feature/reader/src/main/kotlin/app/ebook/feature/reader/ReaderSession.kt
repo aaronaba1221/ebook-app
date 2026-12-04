@@ -33,7 +33,7 @@ class ReaderSession(
         val locator: Locator = Locator.reflowStart(),
         val play: Play = Play.IDLE,
         val continueWhenTurning: Boolean = false,
-        val layout: ReaderLayout = ReaderLayout.PAGED,
+        val layout: ReaderLayout = ReaderLayout.SCROLL,
         val chromeVisible: Boolean = true,
         val legacyReader: Boolean = false,
         val voiceFollow: VoiceFollow = VoiceFollow.FOLLOWING,
@@ -61,8 +61,8 @@ class ReaderSession(
         states.value = states.value.copy(continueWhenTurning = enabled)
     }
 
-    fun setLayout(layout: ReaderLayout) {
-        states.value = states.value.copy(layout = layout, touched = true)
+    fun setLayout(layout: ReaderLayout, touch: Boolean = true) {
+        states.value = states.value.copy(layout = layout, touched = if (touch) true else states.value.touched)
     }
 
     /** The previous WebView reader. Off by default, so text books open in Readium. */
