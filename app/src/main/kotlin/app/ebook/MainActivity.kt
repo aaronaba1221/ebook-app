@@ -658,11 +658,12 @@ class MainActivity : FragmentActivity() {
                                 },
                             )
                             Routes.READER -> {
-                                val heard = (transport?.highlight ?: idleHighlight).value
-                                val heardIndex = heard?.sentenceIndex ?: sentenceIndex
+                                val heard by (transport?.highlight ?: idleHighlight).collectAsState()
+                                val spoken = heard
+                                val heardIndex = spoken?.sentenceIndex ?: sentenceIndex
                                 val utterance = chapterPlan.utterances.getOrNull(heardIndex)
-                                val word = if (heard != null && heard.sentenceIndex == heardIndex) {
-                                    ReadAloudTextRequests.plainWord(chapterPlan, heardIndex, heard.word)
+                                val word = if (spoken != null && spoken.sentenceIndex == heardIndex) {
+                                    ReadAloudTextRequests.plainWord(chapterPlan, heardIndex, spoken.word)
                                 } else {
                                     null
                                 }
