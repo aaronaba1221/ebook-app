@@ -71,12 +71,13 @@ class ReaderAnchor {
 
 /**
  * Sentence start for the page now on screen.
- * A snippet from the first visible text node wins over a locator quote, which is often missing
- * or still the words from the previous page. [progression] only breaks a tie.
+ * Readium's first visible element is the quote to trust. A script snippet is only the fallback,
+ * because a CSS column can report the chapter title as inside the viewport when it is on the
+ * previous page. [progression] only breaks a tie.
  */
 object VisiblePage {
     fun start(chapter: String, progression: Double?, locatorHighlight: String?, visibleSnippet: String?): Int {
-        val quote = visibleSnippet?.takeIf { it.isNotBlank() } ?: locatorHighlight?.takeIf { it.isNotBlank() }
+        val quote = locatorHighlight?.takeIf { it.isNotBlank() } ?: visibleSnippet?.takeIf { it.isNotBlank() }
         return VisibleSpeech.startOffset(chapter, progression, quote)
     }
 }

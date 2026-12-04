@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
@@ -69,8 +68,9 @@ sealed interface SynthesisQueueEvent {
  * it is checked between sentences and between engine events; a hang inside the engine with no
  * emissions is not interrupted until the engine itself is cancelled with the collector.
  *
- * A second concurrent [enqueue] collector fails fast with [IllegalStateException]. A new
- * collection may start after the previous one completes or is cancelled.
+ * A second [enqueue] collector waits until the previous one finishes or is cancelled.
+ * It does not throw. Cancelling the collector releases the slot, including while the
+ * job is still moving through cancellation.
  */
 interface SynthesisQueue {
     val lookahead: Int
@@ -112,7 +112,7 @@ class LookaheadSynthesisQueue(
     }
 
     private val cancelFromIndex = AtomicInteger(Int.MAX_VALUE)
-    private val collecting = AtomicBoolean(false)
+    private val collector = Mutex()
     private val activeGate = AtomicReference<PrefetchGate?>(null)
 
     /** Wakes a producer waiting on the prefetch cap after a thermal change. */
@@ -127,9 +127,9 @@ class LookaheadSynthesisQueue(
     }
 
     override fun enqueue(sentences: List<QueuedSentence>): Flow<SynthesisQueueEvent> = flow {
-        check(collecting.compareAndSet(false, true)) {
-            "LookaheadSynthesisQueue already has a collector; only one enqueue() collection is allowed at a time"
-        }
+        // Wait, even if the previous collector is still Cancelling. Throwing here crashed
+        // the process when play, seek, skip, or a tap started the next collection early.
+        collector.withLock {
         try {
             cancelFromIndex.set(Int.MAX_VALUE)
             // One slot for the item being collected, plus the current prefetch cap.
@@ -184,7 +184,7 @@ class LookaheadSynthesisQueue(
             }
         } finally {
             activeGate.set(null)
-            collecting.set(false)
+        }
         }
     }
 

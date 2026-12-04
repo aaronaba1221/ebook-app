@@ -224,10 +224,6 @@ class ReaderSession(
             return
         }
         val current = states.value
-        if (current.play == Play.PLAYING && !current.continueWhenTurning) {
-            ebookTts("page-start ignored; speech already started")
-            return
-        }
         val index = if (text.isBlank()) 0 else VisibleSpeech.sentenceIndex(text, charOffset)
         val char = if (text.isBlank()) {
             charOffset.coerceAtLeast(0)
@@ -242,6 +238,7 @@ class ReaderSession(
             }
             playFromVisible = false
         } else {
+            if (current.play == Play.PLAYING) speech.pause()
             playFromVisible = true
         }
         ebookTts("page-start offset=$char sentence=$index playing=$playingThrough")

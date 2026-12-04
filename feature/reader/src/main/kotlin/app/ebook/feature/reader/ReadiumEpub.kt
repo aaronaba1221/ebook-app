@@ -124,6 +124,9 @@ fun ReadiumEpub(
         if (status.isNotEmpty()) Text(status, modifier = modifier)
         return
     }
+    val scheduleVisible = remember {
+        mutableStateOf<(EpubNavigatorFragment) -> Unit>({ })
+    }
 
     Box(modifier) {
         AndroidView(
@@ -147,7 +150,9 @@ fun ReadiumEpub(
             canForward = true,
             onTurn = { delta ->
                 userMoved = true
-                if (delta < 0) fragment?.goBackward(animated = true) else fragment?.goForward(animated = true)
+                val nav = fragment
+                if (delta < 0) nav?.goBackward(animated = true) else nav?.goForward(animated = true)
+                if (nav != null) scheduleVisible.value(nav)
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -186,10 +191,24 @@ fun ReadiumEpub(
     val reportVisible = rememberUpdatedState(onVisible)
     val tokenNow = rememberUpdatedState(visibleToken)
     val wordNow = rememberUpdatedState(onWord)
+    val visibleJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    scheduleVisible.value = { nav ->
+        visibleJob.value?.cancel()
+        val token = tokenNow.value()
+        visibleJob.value = tapScope.launch {
+            kotlinx.coroutines.delay(320)
+            val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+            if (chapter.isBlank()) return@launch
+            val offset = readVisibleOffset(nav, chapter)
+            ebookTts("page-start offset=$offset chars=${chapter.length}")
+            reportVisible.value(chapter, offset, token)
+        }
+    }
     DisposableEffect(fragment) {
         val nav = fragment ?: return@DisposableEffect onDispose {}
         val listener = object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
+                visibleJob.value?.cancel()
                 val point = event.point
                 val element = event.targetElement?.content as? Content.TextElement
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
@@ -204,6 +223,11 @@ fun ReadiumEpub(
                     if (offset != null) wordNow.value(chapter, offset)
                 }
                 return true
+            }
+
+            override fun onDrag(event: org.readium.r2.navigator.input.DragEvent): Boolean {
+                scheduleVisible.value(nav)
+                return false
             }
         }
         val decoration = object : DecorableNavigator.Listener {

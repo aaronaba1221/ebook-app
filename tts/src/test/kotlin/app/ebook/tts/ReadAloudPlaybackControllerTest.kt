@@ -14,6 +14,7 @@ import kotlin.coroutines.CoroutineContext
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -645,6 +646,36 @@ class ReadAloudPlaybackControllerTest {
             repeat(6) { player.skipToNext(); runCurrent() }
             assertTrue(player.currentSentenceIndex.value in 0..2)
             assertTrue(player.isEnded.value || player.currentSentenceIndex.value == 2)
+        }
+    }
+
+    @Test fun rapidPlaySeekSkipAndTapKeepTheLastPosition() = runTest {
+        val sink = FakeSink()
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                kotlinx.coroutines.delay(30)
+                emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(4), 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session())
+            runCurrent()
+            repeat(50) { step ->
+                when (step % 5) {
+                    0 -> player.play()
+                    1 -> player.pause()
+                    2 -> player.seekTo(app.ebook.core.model.SeekTo(step % 3, spokenOffset = 0))
+                    3 -> player.skipToNext()
+                    else -> player.seekToWord(step % 3, 0)
+                }
+            }
+            player.seekTo(app.ebook.core.model.SeekTo(2, spokenOffset = 0))
+            player.play()
+            advanceUntilIdle()
+            assertEquals(2, player.currentSentenceIndex.value)
+            assertFalse(player.isEnded.value)
         }
     }
 }

@@ -143,20 +143,28 @@ class DisplayAndGestureTest {
         assertTrue(script.contains("var x = 12, y = 40"))
         assertTrue(script.contains("caretRangeFromPoint"))
         assertTrue(script.contains("caretPositionFromPoint"))
+        assertTrue(script.contains("contentDocument"))
+        assertTrue(script.contains("devicePixelRatio"))
         assertTrue(WordTap.firstVisibleScript().contains("createTreeWalker"))
         assertEquals("Later", WordTap.parseScriptResult("\"Later\""))
     }
 
-    @Test fun theVisibleSnippetBeatsAnEarlierCopyOfTheSameWords() {
-        val chapter = "The cat sat. Middle words fill this page. The cat sat on the mat."
+    @Test fun theVisibleElementBeatsASnippetFromThePreviousColumn() {
+        val chapter = "Effective sample. Alpha begins. Delta is the fourth sentence and should sit lower."
         val start = VisiblePage.start(
             chapter,
-            progression = 0.05,
-            locatorHighlight = "The cat sat.",
-            visibleSnippet = "The cat sat on the mat.",
+            progression = null,
+            locatorHighlight = "Delta is the fourth sentence",
+            visibleSnippet = "Effective sample",
         )
-        assertTrue(start > chapter.indexOf("Middle"))
+        assertEquals(chapter.indexOf("Delta"), start)
+        assertEquals(
+            chapter.indexOf("Delta"),
+            VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = "Delta is the fourth sentence"),
+        )
         assertEquals(0, VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = null))
+        assertTrue(PageStart.restart(playhead = 0, visibleStart = start, text = chapter, pageChanged = false))
+        assertTrue(WordTap.firstVisibleScript().contains("rect.left"))
     }
 
     @Test fun playRestartsWhenThePageChangedEvenIfTheOffsetIsZero() {

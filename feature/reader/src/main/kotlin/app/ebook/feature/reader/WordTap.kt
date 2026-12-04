@@ -38,10 +38,53 @@ object WordTap {
                 while (e < text.length && !/\s/.test(text.charAt(e))) e++;
                 return text.slice(s, e);
               }
+              function frameAt(doc, x, y) {
+                var frames = doc.querySelectorAll ? doc.querySelectorAll("iframe") : [];
+                for (var i = 0; i < frames.length; i++) {
+                  try {
+                    var box = frames[i].getBoundingClientRect();
+                    if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
+                    if (!frames[i].contentDocument) continue;
+                    return { doc: frames[i].contentDocument, x: x - box.left, y: y - box.top };
+                  } catch (e) {}
+                }
+                return { doc: doc, x: x, y: y };
+              }
+              function nearestWord(doc, x, y) {
+                var root = doc.body || doc;
+                if (!root) return { word: "", d: 1e9 };
+                var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+                var node, best = "", bestD = 1e9;
+                while ((node = walker.nextNode())) {
+                  var text = node.textContent || "";
+                  var match, re = /\S+/g;
+                  while ((match = re.exec(text))) {
+                    var range = doc.createRange();
+                    range.setStart(node, match.index);
+                    range.setEnd(node, match.index + match[0].length);
+                    var rects = range.getClientRects();
+                    for (var i = 0; i < rects.length; i++) {
+                      var rect = rects[i];
+                      if (rect.width <= 0 || rect.height <= 0) continue;
+                      var ox = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
+                      var oy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+                      var d = ox * ox + oy * oy;
+                      if (d < bestD) { bestD = d; best = match[0]; }
+                    }
+                  }
+                }
+                return { word: best, d: bestD };
+              }
               var x = $px, y = $py;
-              var range = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+              var here = frameAt(document, x, y);
+              var dpr = window.devicePixelRatio || 1;
+              var raw = nearestWord(here.doc, here.x, here.y);
+              var scaled = nearestWord(here.doc, here.x / dpr, here.y / dpr);
+              var pick = raw.d <= scaled.d ? raw : scaled;
+              if (pick.word && pick.d <= 36 * 36) return pick.word;
+              var range = document.caretRangeFromPoint && document.caretRangeFromPoint(here.x, here.y);
               if (range && range.startContainer) return wordAt(range.startContainer, range.startOffset);
-              var caret = document.caretPositionFromPoint && document.caretPositionFromPoint(x, y);
+              var caret = document.caretPositionFromPoint && document.caretPositionFromPoint(here.x, here.y);
               if (caret && caret.offsetNode) return wordAt(caret.offsetNode, caret.offset);
               return "";
             })()
@@ -51,18 +94,28 @@ object WordTap {
     /** First text node that intersects the viewport. Empty when the page has no visible text. */
     fun firstVisibleScript(): String = """
         (function() {
-          var h = window.innerHeight || document.documentElement.clientHeight || 0;
-          if (!document.body) return "";
-          var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+          var doc = document;
+          var frames = document.querySelectorAll ? document.querySelectorAll("iframe") : [];
+          for (var f = 0; f < frames.length; f++) {
+            try {
+              if (frames[f].contentDocument && frames[f].contentDocument.body) doc = frames[f].contentDocument;
+            } catch (e) {}
+          }
+          var view = doc.defaultView || window;
+          var h = view.innerHeight || doc.documentElement.clientHeight || 0;
+          var w = view.innerWidth || doc.documentElement.clientWidth || 0;
+          if (!doc.body) return "";
+          var walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null);
           var node;
           while ((node = walker.nextNode())) {
             var text = node.textContent || "";
             if (!text.trim()) continue;
-            var range = document.createRange();
+            var range = doc.createRange();
             range.selectNodeContents(node);
             var rect = range.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) continue;
             if (rect.bottom <= 0 || rect.top >= h) continue;
+            if (rect.right <= 0 || rect.left >= w) continue;
             return text.trim().slice(0, 80);
           }
           return "";

@@ -19,11 +19,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -128,6 +131,14 @@ class ReadAloudPlaybackController(
         }
 
     private var collectJob: Job? = null
+    /**
+     * Every play, seek, skip, tap, and page-start that needs new audio asks this worker
+     * to start it. The worker is the only caller of [LookaheadSynthesisQueue.enqueue].
+     * It joins the previous collector before starting the next one.
+     */
+    private val collectionRequests = Channel<Unit>(Channel.CONFLATED)
+    private val collectionGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    private var requestedStart = 0
     /** Sink pause/play reports the playhead on the calling thread. Advancing inline would re-enter [commandLock]. */
     private val sentenceAdvanceQueued = AtomicBoolean(false)
     private var playWhenReady = false
@@ -135,6 +146,26 @@ class ReadAloudPlaybackController(
     private var pauseReason: ReadAloudPauseReason? = null
 
     init {
+        scope.launch {
+            for (ignored in collectionRequests) {
+                val token = collectionGeneration.get()
+                val start = requestedStart
+                val previous = collectJob
+                try {
+                    previous?.join()
+                    if (token != collectionGeneration.get() || stopped) continue
+                    coroutineContext.ensureActive()
+                    val job = launchCollection(start, token)
+                    synchronized(commandLock) {
+                        if (token == collectionGeneration.get()) collectJob = job else job.cancel()
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    recoverFromCollectorFailure(error)
+                }
+            }
+        }
         sink.setListener { frame, _, ended ->
             val heard = timeline.locate(frame)
             if (heard != null && pendingSeekFrame == null &&
@@ -758,67 +789,93 @@ class ReadAloudPlaybackController(
         appendSentence(next)
     }
 
+    /**
+     * Asks the single collection worker to speak from [startIndex].
+     * [abortInFlight] cancels the current collector now. The worker joins that job,
+     * then starts the enqueue. A newer request invalidates this one.
+     */
     private fun startCollectionFrom(startIndex: Int, abortInFlight: Boolean = false) {
         val sentences = session?.sentences ?: return
         // A cancelled prefetch can leave a partial buffer that is not finished.
         // Keeping that key would skip the sentence forever and stall at its end.
         val pending = sentences.filter { it.index >= startIndex && !sentenceFinished.contains(it.index) }
         for (sentence in pending) prepared.remove(sentence.index)
-        val previous = collectJob
         if (abortInFlight) {
             queue.cancelFrom(Int.MIN_VALUE)
-            previous?.cancel()
+            collectJob?.cancel()
         } else {
             queue.cancelFrom(startIndex)
         }
-        collectJob = scope.launch {
-            previous?.join()
-            if (!engine.producesPcm && !playWhenReady) return@launch
-            // System TTS plays inside speak() (QUEUE_FLUSH). A second speak() cuts off
-            // the utterance, so this path never prefetches the next sentence.
-            val toEnqueue = when {
-                !engine.producesPcm -> pending.take(1)
-                prefetchEnabled() -> pending
-                else -> pending.take(1)
-            }
-            if (toEnqueue.isEmpty()) return@launch
-            try {
-                queue.enqueue(toEnqueue).collect { event ->
-                    withContext(playbackDispatcher) {
-                        when (event) {
-                            is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
-                            is SynthesisQueueEvent.Ready -> {
-                                readAloudLog("Ready index=${event.item.sentence.index}")
-                                acceptSentenceAudio(event.item, complete = true)
-                            }
-                            is SynthesisQueueEvent.Spoken -> acceptSpoken(event)
-                            is SynthesisQueueEvent.Failed -> {
-                                sentenceFinished.add(event.index)
-                                if (event.index == _currentSentenceIndex.value && playWhenReady) {
-                                    skipToSentence(event.index + 1)
-                                }
+        requestedStart = startIndex
+        collectionGeneration.incrementAndGet()
+        collectionRequests.trySend(Unit)
+    }
+
+    private fun launchCollection(startIndex: Int, token: Int): Job = scope.launch {
+        if (token != collectionGeneration.get()) return@launch
+        if (!engine.producesPcm && !playWhenReady) return@launch
+        coroutineContext.ensureActive()
+        val sentences = session?.sentences ?: return@launch
+        val pending = sentences.filter { it.index >= startIndex && !sentenceFinished.contains(it.index) }
+        // System TTS plays inside speak() (QUEUE_FLUSH). A second speak() cuts off
+        // the utterance, so this path never prefetches the next sentence.
+        val toEnqueue = when {
+            !engine.producesPcm -> pending.take(1)
+            prefetchEnabled() -> pending
+            else -> pending.take(1)
+        }
+        if (toEnqueue.isEmpty()) return@launch
+        try {
+            queue.enqueue(toEnqueue).collect { event ->
+                if (token != collectionGeneration.get()) return@collect
+                withContext(playbackDispatcher) {
+                    if (token != collectionGeneration.get()) return@withContext
+                    when (event) {
+                        is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
+                        is SynthesisQueueEvent.Ready -> {
+                            readAloudLog("Ready index=${event.item.sentence.index}")
+                            acceptSentenceAudio(event.item, complete = true)
+                        }
+                        is SynthesisQueueEvent.Spoken -> acceptSpoken(event)
+                        is SynthesisQueueEvent.Failed -> {
+                            sentenceFinished.add(event.index)
+                            if (event.index == _currentSentenceIndex.value && playWhenReady) {
+                                skipToSentence(event.index + 1)
                             }
                         }
                     }
                 }
-            } catch (_: CancellationException) {
-                // Expected on seek / close.
             }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            recoverFromCollectorFailure(error)
         }
     }
 
+    private fun recoverFromCollectorFailure(error: Exception) {
+        playbackLog("collector failed: ${error.message}")
+        playWhenReady = false
+        _isPlaying.value = false
+    }
+
     private fun stopCollection() {
+        collectionGeneration.incrementAndGet()
         queue.cancelFrom(Int.MIN_VALUE)
         collectJob?.cancel()
-        collectJob = null
     }
 }
 
 private data class PendingWordSeek(val sentenceIndex: Int, val charOffset: Int)
 
 internal fun readAloudLog(message: String) {
+    playbackLog(message)
+}
+
+private fun playbackLog(message: String) {
     try {
         android.util.Log.i("ReadAloud", message)
+        android.util.Log.i("EbookTts", message)
     } catch (_: Throwable) {
         // android.util.Log is a stub on the JVM unit-test classpath.
     }
