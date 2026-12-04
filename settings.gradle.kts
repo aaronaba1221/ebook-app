@@ -2,6 +2,10 @@
 pluginManagement {
     repositories {
         google()
+        maven {
+            name = "googleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -11,6 +15,12 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // Asked before Maven Central. A 429 from repo.maven.apache.org fails the resolve
+        // instead of trying the next repository, so Readium has to be found here first.
+        maven {
+            name = "googleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         mavenCentral()
         // No jitpack.io, no file or mavenLocal repositories (F-Droid builds the free flavor from source).
     }
