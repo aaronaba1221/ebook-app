@@ -36,6 +36,49 @@ class RenderingTextTest {
         assertEquals("Alice was beginning to\n\nget very tired", joined)
     }
 
+    @Test fun xpsKeepsTheHeadingApartAndDropsALineBreakHyphen() {
+        val xml = """
+            <FixedPage>
+              <Glyphs UnicodeString="The heading" OriginX="20" OriginY="120" />
+              <Glyphs UnicodeString="daisy-" OriginX="20" OriginY="80" />
+              <Glyphs UnicodeString="chain of events" OriginX="70" OriginY="80" />
+              <Glyphs UnicodeString="continues here." OriginX="20" OriginY="64" />
+              <Glyphs UnicodeString="The next paragraph." OriginX="20" OriginY="20" />
+            </FixedPage>
+        """.trimIndent()
+        val text = XpsText.assemble(XpsText.glyphs(xml))
+        assertTrue(text.startsWith("The heading\n\n"), text)
+        assertTrue(text.contains("daisychain of events"), text)
+        assertFalse(text.contains("daisy-"), text)
+        assertTrue(text.contains("continues here."), text)
+        assertTrue(text.contains("\n\nThe next paragraph."), text)
+    }
+
+    @Test fun anOldImportKeepsItsPlaceAndLosesTheTempTitle(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) {
+        val library = ReadingLibrary(root.toFile())
+        val chapter = EpubChapter(
+            "Night Market",
+            xhtmlDocument("Night Market", "<p>Hello there.</p>"),
+            "Hello there.",
+        )
+        val imported = document(app.ebook.core.model.BookFormat.HTML, "Night Market", emptyList(), "Hello there.", listOf(chapter))
+        val book = library.add("content://books/night", imported, "night", 5L)
+        val parked = """{"href":"spine/0.xhtml","type":"application/xhtml+xml","locations":{"progression":0.4,"charOffset":"120"}}"""
+        library.rememberPlace(book.id, parked)
+        val xhtml = java.io.File(book.readingCopyPath!!, "publication").walkTopDown()
+            .first { it.isFile && it.readText().contains("Hello") }
+        xhtml.writeText(xhtml.readText().replace("<br/>", "<br>").replace("<p>", "<p>Hello<br>"))
+        java.io.File(book.readingCopyPath!!, LibraryMigration.MARKER).delete()
+        val stale = book.copy(title = "import-123e4567-e89b-12d3-a456-426614174000")
+        val loaded = library.load(stale)!!
+        assertEquals("Night Market", loaded.title)
+        assertEquals("Night Market", library.books().single().title)
+        assertEquals(parked, library.books().single().lastLocator?.json)
+        assertFalse(LibraryMigration.needsMarkupRepair(xhtml.readText()))
+        assertTrue(xhtml.readText().contains("Hello"))
+        assertTrue(java.io.File(book.readingCopyPath!!, "speakable.txt").readText().contains("Hello"))
+    }
+
     @Test fun anImportTempNameIsNotTheTitle() {
         val temp = File("import-123e4567-e89b-12d3-a456-426614174000.bin")
         assertEquals("Wonderland", bookTitle("Wonderland.xps", temp, null))

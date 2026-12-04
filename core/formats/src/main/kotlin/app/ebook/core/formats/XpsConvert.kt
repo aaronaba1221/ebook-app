@@ -18,11 +18,7 @@ internal object XpsConvert {
             if (pages.isEmpty()) return ImportResult.Rejected("That XPS file has no pages.", drm = false)
             val chapters = pages.mapIndexed { index, name ->
                 val xml = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }.toString(Charsets.UTF_8)
-                val text = Regex("UnicodeString\\s*=\\s*\"([^\"]*)\"")
-                    .findAll(xml)
-                    .joinToString(" ") { decodeXmlEntities(it.groupValues[1]) }
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
+                val text = XpsText.assemble(XpsText.glyphs(xml))
                 val title = "Page ${index + 1}"
                 EpubChapter(title, xhtmlDocument(title, paragraphsToHtml(text)), text)
             }
