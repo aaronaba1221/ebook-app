@@ -199,6 +199,9 @@ class MainActivity : FragmentActivity() {
                 }
                 books = withContext(Dispatchers.IO) { importer.books() }
             }
+            val notificationPermission = rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) { }
             val importLauncher = rememberLauncherForActivityResult(ImportDocumentsContract()) { uris ->
                 if (uris.isEmpty()) return@rememberLauncherForActivityResult
                 ImportScheduler.enqueue(context, uris)
@@ -947,6 +950,14 @@ class MainActivity : FragmentActivity() {
                                             app.ebook.testlog.TestLog.event("pause", "", "paused", "paused")
                                             session.pause()
                                         } else {
+                                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                                androidx.core.content.ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    android.Manifest.permission.POST_NOTIFICATIONS,
+                                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                            }
                                             scope.launch {
                                                 val captured = if (pdf) null else readiumAnchor.captureVisible?.invoke()
                                                 if (captured != null && captured.text.isNotBlank()) {

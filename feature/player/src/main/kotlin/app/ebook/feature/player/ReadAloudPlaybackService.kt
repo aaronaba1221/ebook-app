@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -147,9 +148,21 @@ class ReadAloudPlaybackService : MediaSessionService() {
             audioTrackSink = pcmSink,
         )
         player = pcmPlayer
-        session = MediaSession.Builder(this, pcmPlayer as Player)
+        val mediaSession = MediaSession.Builder(this, pcmPlayer as Player)
             .setId(SESSION_ID)
             .build()
+        session = mediaSession
+        if (!isSessionAdded(mediaSession)) addSession(mediaSession)
+        // Keep the media notification up while paused so it can stop playback.
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
+        serviceScope.launch {
+            ctrl.isPlaying.collect { playing ->
+                if (!playing) return@collect
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    if (session != null) triggerNotificationUpdate()
+                }
+            }
+        }
         publish(this)
     }
 
