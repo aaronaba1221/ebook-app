@@ -104,6 +104,7 @@ class ReadAloudPlaybackController(
     private val timeline = PlaybackTimeline()
     private var held: PlayheadSnapshot? = null
     private var sinkLoading = false
+    private var trimming = false
     private var stopped = false
 
     // After the StateFlows and [prepared]: the clock samples immediately and calls [snapshot].
@@ -167,12 +168,14 @@ class ReadAloudPlaybackController(
             }
         }
         sink.setListener { frame, _, ended ->
+            if (trimming) return@setListener
             val heard = timeline.locate(frame)
             if (heard != null && pendingSeekFrame == null &&
                 heard.segment.sentenceIndex != _currentSentenceIndex.value
             ) {
                 _currentSentenceIndex.value = heard.segment.sentenceIndex
                 appendIfNextPrepared()
+                releasePlayedAudio()
             }
             val index = _currentSentenceIndex.value
             if (ended && playWhenReady && sentenceFinished.contains(index)) {
@@ -780,6 +783,32 @@ class ReadAloudPlaybackController(
             sampleRateHz = item.sampleRateHz,
             words = item.timing.words,
         )
+    }
+
+    /**
+     * Drops sentences the listener has already heard once the track is holding a long buffer.
+     * The native AudioTrack copy is released by reloading from the current sentence.
+     */
+    private fun releasePlayedAudio() {
+        val rate = sink.sampleRateHz
+        if (rate <= 0 || sink.retainedFrames() < rate * 20L || trimming) return
+        val current = _currentSentenceIndex.value
+        prepared.keys.filter { it < current - 1 }.forEach { prepared.remove(it) }
+        val item = prepared[current] ?: return
+        val hit = timeline.locate(sink.playheadFrame) ?: return
+        if (hit.segment.sentenceIndex != current) return
+        val wasPlaying = playWhenReady
+        trimming = true
+        try {
+            loadIntoSink(item, startFrame = hit.localFrame)
+            appendIfNextPrepared()
+            if (wasPlaying) {
+                sink.play()
+                _isPlaying.value = true
+            }
+        } finally {
+            trimming = false
+        }
     }
 
     private fun appendIfNextPrepared() {

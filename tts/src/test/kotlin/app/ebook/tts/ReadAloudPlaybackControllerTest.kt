@@ -678,6 +678,39 @@ class ReadAloudPlaybackControllerTest {
             assertFalse(player.isEnded.value)
         }
     }
+
+    @Test fun playbackContinuesPastNineSentencesWithoutRestartingAtTheOpening() = runTest {
+        val count = 12
+        val sentences = (0 until count).map { index ->
+            sentence(index, "s$index", "Sentence $index is spoken here.")
+        }
+        val audio = sentences.associate { it.request.utteranceId to ShortArray(8) }
+        val sink = FakeSink()
+        val chapter = ReadAloudSession(
+            bookTitle = "Book",
+            chapterTitle = "Chapter",
+            voiceKind = ReadAloudVoiceKind.CLONED,
+            sentences = sentences,
+        )
+        ReadAloudPlaybackController(FakeEngine(audio), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(chapter)
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            var steps = 0
+            while (!player.isEnded.value && steps < 40) {
+                val before = player.currentSentenceIndex.value
+                sink.advanceTo((sink.playheadFrame + sink.loaded.size).coerceAtLeast(sink.playheadFrame + 1))
+                runCurrent()
+                steps++
+                if (player.currentSentenceIndex.value == 0 && before > 0) {
+                    error("playback restarted at the opening after sentence $before")
+                }
+            }
+            assertTrue(player.isEnded.value, "index=${player.currentSentenceIndex.value} steps=$steps")
+            assertEquals(count - 1, player.currentSentenceIndex.value)
+        }
+    }
 }
 
 /** Queues playback applies until [open] is set, so a skip can land before a clause. */

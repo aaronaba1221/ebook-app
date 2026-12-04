@@ -56,6 +56,10 @@ class AudioTrackPcmSink(
             synchronized(lock) { return currentPlayheadLocked() }
         }
 
+    override fun retainedFrames(): Long = synchronized(lock) {
+        (buffer.committedFrames + buffer.pendingFrames).toLong()
+    }
+
     override fun configure(sampleRateHz: Int) {
         synchronized(lock) {
             if (this.sampleRateHz == sampleRateHz && track != null) return

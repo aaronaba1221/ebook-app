@@ -100,7 +100,7 @@ object ReadiumNarration {
         }
 
         private fun feed(text: String, locator: Locator): NarrationChapter? {
-            val id = locator.href.toString()
+            val id = locator.href.toString().substringBefore('#')
             var rest = text
             while (rest.isNotEmpty()) {
                 val room = buffer.roomFor(id)

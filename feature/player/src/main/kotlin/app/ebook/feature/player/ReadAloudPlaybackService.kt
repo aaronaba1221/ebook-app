@@ -34,6 +34,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Android 12 through 16 refuse a foreground start from the background, a missing
@@ -171,9 +176,22 @@ class ReadAloudPlaybackService : MediaSessionService() {
         thermalMonitor?.close()
         thermalMonitor = null
         becomingNoisy?.setListening(false)
-        session?.run {
-            player.release()
-            release()
+        val thread = playbackThread
+        val heldSession = session
+        val looper = thread?.looper
+        if (heldSession != null && looper != null) {
+            val done = CountDownLatch(1)
+            Handler(looper).post {
+                try {
+                    heldSession.player.release()
+                    heldSession.release()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "player release", error)
+                } finally {
+                    done.countDown()
+                }
+            }
+            done.await(2, TimeUnit.SECONDS)
         }
         session = null
         player = null
@@ -182,7 +200,7 @@ class ReadAloudPlaybackService : MediaSessionService() {
         audioFocus = null
         becomingNoisy = null
         serviceScope.cancel()
-        playbackThread?.quitSafely()
+        thread?.quitSafely()
         playbackThread = null
         super.onDestroy()
     }
@@ -190,6 +208,9 @@ class ReadAloudPlaybackService : MediaSessionService() {
     private val engineLock = Any()
     private var engineKey: String? = null
     private var engineBuild: kotlinx.coroutines.Deferred<SpeechEngine>? = null
+    /** playBook bumps this so a prefetch that started earlier cannot load over the new play. */
+    private val playGeneration = AtomicInteger(0)
+    private val bookLock = Mutex()
 
     /**
      * One build per voice setting. The prefs collector and [playBook] share it,
@@ -257,16 +278,20 @@ class ReadAloudPlaybackService : MediaSessionService() {
         startSentence: Int? = null,
         startChar: Int = 0,
     ): Boolean {
+        val generation = playGeneration.incrementAndGet()
         val state = applicationContext.bundledVoicePreferences().state.first()
         scheduleEngine(state).await()
-        val ctrl = controller ?: return false
-        if (startSentence != null) ctrl.armWord(startSentence, startChar)
-        val started = BookPlayback.start(
-            ctrl,
-            BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges),
-        )
-        if (!started) Log.w(TAG, "playBook did not start (audio focus denied or empty session)")
-        return started
+        return bookLock.withLock {
+            if (generation != playGeneration.get()) return@withLock false
+            val ctrl = controller ?: return@withLock false
+            if (startSentence != null) ctrl.armWord(startSentence, startChar)
+            val started = BookPlayback.start(
+                ctrl,
+                BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges),
+            )
+            if (!started) Log.w(TAG, "playBook did not start (audio focus denied or empty session)")
+            started
+        }
     }
 
     /** Builds the voice engine without speaking. Safe to call when the reader opens. */
@@ -293,23 +318,28 @@ class ReadAloudPlaybackService : MediaSessionService() {
         startSentence: Int? = null,
         startChar: Int = 0,
     ) {
+        val generation = playGeneration.get()
         val state = applicationContext.bundledVoicePreferences().state.first()
         scheduleEngine(state).await()
-        val ctrl = controller ?: return
-        if (ctrl.isPlaying.value) return
-        val existing = ctrl.session
-        if (existing != null &&
-            existing.bookId == bookId &&
-            existing.chapterTitle == chapterTitle &&
-            existing.sentences.size == requests.size &&
-            !ctrl.isEnded.value
-        ) {
-            return
+        bookLock.withLock {
+            if (generation != playGeneration.get()) return@withLock
+            val ctrl = controller ?: return@withLock
+            if (ctrl.isPlaying.value) return@withLock
+            val existing = ctrl.session
+            if (existing != null &&
+                existing.bookId == bookId &&
+                existing.chapterTitle == chapterTitle &&
+                existing.sentences.size == requests.size
+            ) {
+                // An ended chapter stays ended. Reloading it here speaks the opening
+                // sentences again and then leaves the transport paused.
+                return@withLock
+            }
+            if (startSentence != null) ctrl.armWord(startSentence, startChar)
+            val loaded = BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges)
+            ctrl.load(loaded)
+            Log.i("ReadAloud", "prefetch first clause book=$bookId sentences=${requests.size}")
         }
-        if (startSentence != null) ctrl.armWord(startSentence, startChar)
-        val session = BookPlayback.session(title, voiceKind, requests, chapterTitle, bookId, ranges)
-        ctrl.load(session)
-        Log.i("ReadAloud", "prefetch first clause book=$bookId sentences=${requests.size}")
     }
 
     fun stopBook() {

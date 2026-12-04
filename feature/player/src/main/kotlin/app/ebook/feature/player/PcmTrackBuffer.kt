@@ -12,6 +12,7 @@ internal class PcmTrackBuffer {
     private var pending = ShortArray(0)
 
     val committedFrames: Int get() = committed.size
+    val pendingFrames: Int get() = pending.size
     val hasUnwritten: Boolean get() = pending.isNotEmpty()
 
     fun copyCommitted(): ShortArray = committed.copyOf()
