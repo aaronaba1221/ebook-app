@@ -28,6 +28,14 @@ class PdfRenderGateTest {
     }
 
     @Test
+    fun releaseKeepsTheReadiumTapListenerFieldNames() {
+        val rules = File("proguard-rules.pro").readText()
+        assertTrue(rules.contains("inputListener"))
+        assertTrue(rules.contains("CompositeInputListener"))
+        assertTrue(rules.contains("java.util.List listeners"))
+    }
+
+    @Test
     fun playPdfiumGoesThroughTheSameGate() {
         val source = File("src/play/kotlin/app/ebook/importing/FlavorPdfPages.kt").readText()
         val bitmap = source.substringAfter("fun renderBitmap")

@@ -679,6 +679,32 @@ class ReadAloudPlaybackControllerTest {
         }
     }
 
+    @Test fun aReadySentenceStartsAtTheTappedWord() = runTest {
+        val text = "alpha bravo charlie delta echo foxtrot golf hotel"
+        val sink = FakeSink()
+        val chapter = ReadAloudSession(
+            bookTitle = "Book",
+            chapterTitle = "Chapter",
+            voiceKind = ReadAloudVoiceKind.CLONED,
+            sentences = listOf(
+                sentence(0, "a", "Opening sentence stays put."),
+                sentence(1, "b", text),
+            ),
+        )
+        val audio = mapOf("a" to ShortArray(40), "b" to ShortArray(1000))
+        ReadAloudPlaybackController(FakeEngine(audio), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(chapter)
+            runCurrent()
+            player.seekToWord(1, text.indexOf("delta"))
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            assertTrue(player.isPlaying.value)
+            assertEquals(1, player.currentSentenceIndex.value)
+            assertTrue(sink.loadStartFrame > 0L, "frame=${sink.loadStartFrame}")
+        }
+    }
+
     @Test fun playbackContinuesPastNineSentencesWithoutRestartingAtTheOpening() = runTest {
         val count = 12
         val sentences = (0 until count).map { index ->
