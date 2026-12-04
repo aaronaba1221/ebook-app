@@ -103,4 +103,10 @@ class ReadAloudPlaybackStateTest {
         player.close()
         assertFalse(player.isPlaying.first())
     }
+
+    @Test fun aDeniedNotificationPermissionStillPromotesTheService() {
+        assertTrue(ForegroundPlayback.promote(playbackActive = true, notificationsAllowed = false))
+        assertTrue(ForegroundPlayback.promote(playbackActive = true, notificationsAllowed = true))
+        assertFalse(ForegroundPlayback.promote(playbackActive = false, notificationsAllowed = true))
+    }
 }

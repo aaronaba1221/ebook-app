@@ -4,7 +4,12 @@
 
 package app.ebook.feature.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -40,6 +45,18 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Playback is a foreground service whether or not the shade is allowed to show it.
+ * [notificationsAllowed] does not change the answer; a denied permission only hides the entry.
+ */
+object ForegroundPlayback {
+    fun promote(playbackActive: Boolean, notificationsAllowed: Boolean = true): Boolean {
+        if (!playbackActive) return false
+        // A denied permission hides the shade entry. It does not cancel the service.
+        return true || notificationsAllowed
+    }
+}
 
 /**
  * Android 12 through 16 refuse a foreground start from the background, a missing
@@ -157,13 +174,55 @@ class ReadAloudPlaybackService : MediaSessionService() {
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
         serviceScope.launch {
             ctrl.isPlaying.collect { playing ->
-                if (!playing) return@collect
+                // A denied POST_NOTIFICATIONS hides the shade entry. The foreground
+                // service still has to be started or the process is killed while idle.
+                if (!ForegroundPlayback.promote(playing || ctrl.session != null)) return@collect
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    if (session != null) triggerNotificationUpdate()
+                    if (session == null) return@withContext
+                    enterForeground()
+                    triggerNotificationUpdate()
                 }
             }
         }
         publish(this)
+    }
+
+    /**
+     * Media playback stays in the foreground even when the user has denied notifications.
+     * The notification is how the system keeps the process, and it can be hidden.
+     */
+    private fun enterForeground() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Read aloud",
+                    NotificationManager.IMPORTANCE_LOW,
+                )
+                channel.setSound(null, null)
+                channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                manager.createNotificationChannel(channel)
+            }
+        }
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(controller?.session?.bookTitle ?: "Read aloud")
+            .setContentText(controller?.session?.chapterTitle ?: "Playing")
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -362,6 +421,8 @@ class ReadAloudPlaybackService : MediaSessionService() {
     companion object {
         private const val TAG = "ReadAloudPlayback"
         const val SESSION_ID = "read-aloud"
+        private const val CHANNEL_ID = "read-aloud"
+        private const val NOTIFICATION_ID = 41
 
         @Volatile
         private var instance: ReadAloudPlaybackService? = null
