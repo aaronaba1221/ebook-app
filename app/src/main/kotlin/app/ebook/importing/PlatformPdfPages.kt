@@ -75,12 +75,11 @@ internal object PlatformPdfPages {
                 if (!isActive()) throw CancellationException("PDF render cancelled")
                 renderer.openPage(index).use { page ->
                     val size = pdfPixelSize(page.width, page.height)
-                    val bitmap = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(Color.WHITE)
+                    val bitmap = pdfRenderBitmap(size.first, size.second)
                     val matrix = Matrix()
                     val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
                     matrix.setScale(scale.first, scale.second)
-                    page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    renderPdfPage(page, bitmap, matrix)
                     written += writePdfPng(pageDir, index, bitmap)
                 }
                 onPage(index + 1)
@@ -112,11 +111,10 @@ internal object PlatformPdfPages {
                             null
                         }
                         if (bitmap != null) {
-                            bitmap.eraseColor(Color.WHITE)
                             val matrix = Matrix()
                             val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
                             matrix.setScale(scale.first, scale.second)
-                            page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            renderPdfPage(page, bitmap, matrix)
                             PdfRenderTrace.last = "framework:page=$index ${bitmap.width}x${bitmap.height} ink=${pdfInk(bitmap)}"
                         }
                         bitmap
@@ -168,6 +166,39 @@ internal object PdfSessions {
         val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
         Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
         return PdfRenderer(fd) to fd
+    }
+}
+
+/**
+ * Bitmap PdfRenderer will accept. Android 15+ rejects RGB_565 and HARDWARE with
+ * IllegalArgumentException "Unsupported pixel format", and it also rejects an immutable bitmap.
+ */
+internal fun pdfRenderBitmap(width: Int, height: Int): Bitmap {
+    val bitmap = Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val paintable = if (bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.isMutable && bitmap.config != Bitmap.Config.HARDWARE) {
+        bitmap
+    } else {
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        if (!bitmap.isRecycled && copy !== bitmap) bitmap.recycle()
+        copy
+    }
+    paintable.eraseColor(Color.WHITE)
+    return paintable
+}
+
+internal fun renderPdfPage(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matrix) {
+    if (bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable || bitmap.config == Bitmap.Config.HARDWARE) {
+        throw IllegalArgumentException("PDF pages must be drawn into a mutable ARGB_8888 bitmap")
+    }
+    try {
+        page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    } catch (error: IllegalArgumentException) {
+        val fresh = pdfRenderBitmap(bitmap.width, bitmap.height)
+        page.render(fresh, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        val pixels = IntArray(fresh.width * fresh.height)
+        fresh.getPixels(pixels, 0, fresh.width, 0, 0, fresh.width, fresh.height)
+        bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        fresh.recycle()
     }
 }
 
@@ -268,15 +299,26 @@ internal object RenderedBitmapPool {
             }
             if (index >= 0) {
                 val bitmap = spare.removeAt(index)
-                bitmap.eraseColor(Color.WHITE)
-                return bitmap
+                if (bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable || bitmap.config == Bitmap.Config.HARDWARE) {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                } else {
+                    bitmap.eraseColor(Color.WHITE)
+                    return bitmap
+                }
             }
         }
-        return Bitmap.createBitmap(width, height, config)
+        return if (config == Bitmap.Config.ARGB_8888) {
+            pdfRenderBitmap(width, height)
+        } else {
+            Bitmap.createBitmap(width, height, config)
+        }
     }
 
     fun offer(bitmap: Bitmap) {
-        if (bitmap.isRecycled) return
+        if (bitmap.isRecycled || bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
         synchronized(spare) {
             if (spare.size >= SLOTS) bitmap.recycle() else spare.addLast(bitmap)
         }

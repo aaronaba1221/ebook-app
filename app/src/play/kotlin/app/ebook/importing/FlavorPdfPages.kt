@@ -5,7 +5,6 @@ package app.ebook.importing
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.ParcelFileDescriptor
-import androidx.core.graphics.createBitmap
 import io.legere.pdfiumandroid.PdfiumCore
 import java.io.File
 
@@ -115,8 +114,7 @@ object FlavorPdfPages {
                 val page = document.openPage(index) ?: throw java.io.IOException("Pdfium could not open page ${index + 1}.")
                 page.use { drawn ->
                     val size = pdfPixelSize(drawn.getPageWidthPoint(), drawn.getPageHeightPoint())
-                    val bitmap = createBitmap(size.first, size.second, android.graphics.Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(Color.WHITE)
+                    val bitmap = pdfRenderBitmap(size.first, size.second)
                     drawn.renderPageBitmap(
                         bitmap,
                         0,
@@ -154,12 +152,11 @@ object FlavorPdfPages {
             page.use { drawn ->
                 val size = pdfScreenSize(drawn.getPageWidthPoint(), drawn.getPageHeightPoint(), targetWidthPx)
                 val bitmap = try {
-                    createBitmap(size.first, size.second, android.graphics.Bitmap.Config.ARGB_8888)
+                    pdfRenderBitmap(size.first, size.second)
                 } catch (error: OutOfMemoryError) {
                     PdfBitmapCache.evictAll()
                     return null
                 }
-                bitmap.eraseColor(Color.WHITE)
                 drawn.renderPageBitmap(bitmap, 0, 0, size.first, size.second, true, false, Color.WHITE, Color.WHITE)
                 bitmap
             }
