@@ -3,6 +3,7 @@
 package app.ebook
 
 import android.os.Bundle
+import android.util.Log
 import android.os.StrictMode
 import androidx.activity.compose.BackHandler
 import androidx.fragment.app.FragmentActivity
@@ -63,7 +64,10 @@ import app.ebook.feature.player.ReadAloudHost
 import app.ebook.feature.player.ReadAloudStart
 import app.ebook.feature.player.ReadAloudTextRequests
 import app.ebook.feature.reader.ChapterAdvance
+import app.ebook.feature.reader.PageStart
+import app.ebook.feature.reader.ReaderAnchor
 import app.ebook.feature.reader.ReaderChrome
+import app.ebook.feature.reader.ReaderRoute
 import app.ebook.feature.reader.ReaderLayout
 import app.ebook.feature.reader.ReaderMark
 import app.ebook.feature.reader.ReaderSession
@@ -284,6 +288,7 @@ class MainActivity : FragmentActivity() {
             val usePreviousReader by disclosure.usePreviousReader.collectAsState(initial = false)
             var playbackNotice by remember { mutableStateOf<String?>(null) }
             var readiumIncompatible by remember(openBookId) { mutableStateOf(false) }
+            val readiumAnchor = remember { ReaderAnchor() }
             LaunchedEffect(continueWhileTurning) { session.setContinueWhenTurning(continueWhileTurning) }
             LaunchedEffect(place.voiceFollow) {
                 app.ebook.qa.QaRuntime.event("voice", mapOf("follow" to place.voiceFollow.name))
@@ -393,7 +398,7 @@ class MainActivity : FragmentActivity() {
                 }
                 return true
             }
-            fun speakPdf(start: Int, source: NarrationSource?) {
+            fun speakPdf(start: Int, source: NarrationSource?, fromStart: Boolean = false) {
                 if (source != null && !NarrationGate.startsSpeech(source)) return
                 if (source == null && !speaking) return
                 val book = openBook ?: return
@@ -416,10 +421,9 @@ class MainActivity : FragmentActivity() {
                             chapterPlain = cue.text
                             reportedPlain = cue.text
                             reportedTitle = pageTitle
-                            val resume = session.state.value.locator
-                                .takeIf { it.pageIndex() == page }
-                                ?.inPageOffset()
-                                ?.takeIf { it > 0 }
+                            val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
+                            val resume = if (fromStart) onThisPage ?: 0 else onThisPage?.takeIf { it > 0 }
+                            Log.i("EbookTts", "page-play index=$page fromStart=$fromStart offset=${resume ?: -1}")
                             readAloud(cue.text, pageTitle, resume, source)
                             val follow = page + 1
                             if (follow < count && narrationRuns.isCurrent(token)) {
@@ -504,10 +508,12 @@ class MainActivity : FragmentActivity() {
                     return@LaunchedEffect
                 }
                 if (transport?.session()?.bookId != openBookId) return@LaunchedEffect
-                val readiumActive = openBook?.format?.readsAsText() == true &&
-                    !session.state.value.legacyReader &&
-                    !readiumIncompatible &&
-                    openBook?.readingCopyPath?.let { java.io.File(it, "book.epub").isFile } == true
+                val bookNow = openBook
+                val readiumActive = bookNow != null && ReaderRoute.opensNewReader(
+                    bookNow.format,
+                    readiumIncompatible,
+                    bookNow.readingCopyPath?.let { java.io.File(it, "book.epub").isFile } == true,
+                )
                 if (!pages && readiumActive) return@LaunchedEffect
                 if (requestedNext == next) return@LaunchedEffect
                 requestedNext = next
@@ -572,7 +578,7 @@ class MainActivity : FragmentActivity() {
             val pageModeNow = reading?.mode == app.ebook.core.formats.ReadMode.PAGES && (reading?.pageCount ?: 0) > 0
             bridge.onStart = { request ->
                 playbackChapter = request.locator.chapterIndex()
-                if (pageModeNow) speakPdf(request.locator.pageIndex(), request.source)
+                if (pageModeNow) speakPdf(request.locator.pageIndex(), request.source, request.startAtLocator)
                 else {
                     val offset = request.locator.charOffset()
                     val from = if (request.startAtLocator) offset else offset.takeIf { it > 0 }
@@ -738,6 +744,7 @@ class MainActivity : FragmentActivity() {
                                         else -> text
                                     }
                                     session.turn(kind, next, spoken)
+                                    Log.i("EbookTts", "page-turn kind=$kind page=${turned.chapter}")
                                     app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to kind.name))
                                 },
                                 onReimport = openBook?.let { book ->
@@ -770,15 +777,35 @@ class MainActivity : FragmentActivity() {
                                 onLayout = { session.setLayout(it) },
                                 chromeVisible = place.chromeVisible,
                                 onToggleChrome = { session.toggleChrome() },
-                                readiumFile = openBook?.takeIf {
-                                    place.ready && !place.legacyReader && it.format.readsAsText()
-                                }?.readingCopyPath?.let { java.io.File(it, "book.epub") }?.takeIf { it.isFile },
+                                readiumFile = openBook?.let { book ->
+                                    val copy = book.readingCopyPath
+                                        ?.let { java.io.File(it, "book.epub") }
+                                        ?.takeIf { it.isFile }
+                                    if (
+                                        place.ready && copy != null &&
+                                        ReaderRoute.opensNewReader(book.format, readiumIncompatible, hasEpubCopy = true)
+                                    ) {
+                                        copy
+                                    } else {
+                                        null
+                                    }
+                                },
                                 initialLocator = place.locator,
                                 onReadiumMoved = { locator -> session.notePlace(locator, touch = false) },
                                 onReadiumTurned = { locator, text ->
                                     session.turn(PageTurn.SWIPE, locator, text)
+                                    Log.i("EbookTts", "readium-turn href=${locator.href}")
                                     app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to "SWIPE"))
                                 },
+                                onReadiumVisible = { text, offset, token ->
+                                    if (text.isNotBlank()) {
+                                        chapterPlain = text
+                                        reportedPlain = text
+                                    }
+                                    session.armVisible(text, offset, token)
+                                },
+                                visibleToken = { session.visibleToken() },
+                                readiumAnchor = readiumAnchor,
                                 onReadiumText = { text ->
                                     if (text.isNotBlank()) {
                                         chapterPlain = text
@@ -839,15 +866,39 @@ class MainActivity : FragmentActivity() {
                                         app.ebook.qa.QaRuntime.event(if (speaking) "pause" else "play")
                                         if (speaking) {
                                             session.pause()
-                                        } else if (pdf) {
-                                            session.play(NarrationSource.PLAY_BUTTON, "page", "Page ${chapterIndex + 1}")
                                         } else {
-                                            val text = reportedPlain.ifBlank { chapterPlain }
-                                            val title = reportedTitle.ifBlank { chapterTitle }
-                                            if (text.isBlank()) {
-                                                playbackNotice = "This book has no readable text."
-                                            } else {
-                                                session.play(NarrationSource.PLAY_BUTTON, text, title)
+                                            scope.launch {
+                                                val captured = if (pdf) null else readiumAnchor.captureVisible?.invoke()
+                                                if (captured != null && captured.text.isNotBlank()) {
+                                                    val playhead = session.state.value.locator.charOffset()
+                                                    val restart = PageStart.restart(
+                                                        playhead,
+                                                        captured.charOffset,
+                                                        captured.text,
+                                                        session.pendingPageStart(),
+                                                    )
+                                                    Log.i(
+                                                        "EbookTts",
+                                                        "play visible=${captured.charOffset} playhead=$playhead restart=$restart",
+                                                    )
+                                                    if (restart) {
+                                                        chapterPlain = captured.text
+                                                        reportedPlain = captured.text
+                                                        session.armVisible(captured.text, captured.charOffset)
+                                                    }
+                                                    val title = reportedTitle.ifBlank { chapterTitle }
+                                                    session.play(NarrationSource.PLAY_BUTTON, captured.text, title)
+                                                } else if (pdf) {
+                                                    session.play(NarrationSource.PLAY_BUTTON, "page", "Page ${chapterIndex + 1}")
+                                                } else {
+                                                    val text = reportedPlain.ifBlank { chapterPlain }
+                                                    val title = reportedTitle.ifBlank { chapterTitle }
+                                                    if (text.isBlank()) {
+                                                        playbackNotice = "This book has no readable text."
+                                                    } else {
+                                                        session.play(NarrationSource.PLAY_BUTTON, text, title)
+                                                    }
+                                                }
                                             }
                                         }
                                     },

@@ -34,6 +34,7 @@ import app.ebook.ui.theme.PageTheme
 import app.ebook.ui.theme.ReaderPalettes
 import java.io.File
 import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.input.InputListener
@@ -61,6 +62,9 @@ fun ReadiumEpub(
     onTurned: (Locator, String) -> Unit,
     onFailure: (String, Boolean) -> Unit,
     onWord: (String, Int) -> Unit = { _, _ -> },
+    anchor: ReaderAnchor? = null,
+    onVisible: (String, Int, Int) -> Unit = { _, _, _ -> },
+    visibleToken: () -> Int = { 0 },
     highlightOffset: Int = 0,
     highlight: HighlightSettings = HighlightSettings(),
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
@@ -178,28 +182,61 @@ fun ReadiumEpub(
     val tapScope = rememberCoroutineScope()
     val tapSpans = rememberUpdatedState(spans)
     val tapOffset = rememberUpdatedState(highlightOffset)
+    val chapterNow = remember(file.absolutePath) { mutableStateOf("") }
+    val reportVisible = rememberUpdatedState(onVisible)
+    val tokenNow = rememberUpdatedState(visibleToken)
+    val wordNow = rememberUpdatedState(onWord)
     DisposableEffect(fragment) {
         val nav = fragment ?: return@DisposableEffect onDispose {}
         val listener = object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
-                val element = event.targetElement?.content as? Content.TextElement ?: return false
-                if (element.text.isBlank()) return false
                 val point = event.point
+                val element = event.targetElement?.content as? Content.TextElement
+                ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
                 tapScope.launch {
                     val script = runCatching {
                         nav.evaluateJavascript(WordTap.caretScript(point.x, point.y))
                     }.getOrNull()
-                    val word = WordTap.parseScriptResult(script)
-                    val chapter = ReadiumNarration.text(tapSpans.value)
-                    val snippet = word ?: element.text
-                    val offset = WordTap.offsetInChapter(chapter, snippet, 0, tapOffset.value)
-                    if (offset != null) onWord(chapter, offset)
+                    val word = WordTap.parseScriptResult(script) ?: element?.text?.takeIf { it.isNotBlank() }
+                    val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+                    val offset = word?.let { WordTap.offsetInChapter(chapter, it, 0, tapOffset.value) }
+                    ebookTts("tap-word word=${word?.take(40)} offset=$offset")
+                    if (offset != null) wordNow.value(chapter, offset)
+                }
+                return true
+            }
+        }
+        val decoration = object : DecorableNavigator.Listener {
+            override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
+                val quote = event.decoration.locator.text.highlight
+                ebookTts("decoration-tap group=${event.group} quote=${quote?.take(40)}")
+                if (quote.isNullOrBlank()) return false
+                tapScope.launch {
+                    val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+                    val offset = WordTap.offsetInChapter(chapter, quote, 0, tapOffset.value)
+                    ebookTts("decoration-word offset=$offset")
+                    if (offset != null) wordNow.value(chapter, offset)
                 }
                 return true
             }
         }
         nav.addInputListener(listener)
-        onDispose { nav.removeInputListener(listener) }
+        nav.addDecorationListener(WORD_GROUP, decoration)
+        nav.addDecorationListener(SENTENCE_GROUP, decoration)
+        nav.addDecorationListener(LINE_GROUP, decoration)
+        anchor?.captureVisible = suspend {
+            val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+            if (chapter.isBlank()) {
+                null
+            } else {
+                VisibleAnchor(chapter, readVisibleOffset(nav, chapter))
+            }
+        }
+        onDispose {
+            nav.removeInputListener(listener)
+            nav.removeDecorationListener(decoration)
+            anchor?.captureVisible = null
+        }
     }
 
     LaunchedEffect(fragment, narration) {
@@ -211,6 +248,7 @@ fun ReadiumEpub(
             val chapter = stream.focus(ours.href)
             if (chapter != null) spans = chapter.spans
             val spoken = chapter?.text ?: ReadiumNarration.text(spans)
+            if (spoken.isNotBlank()) chapterNow.value = spoken
             if (!seen) {
                 seen = true
                 onMoved(ours)
@@ -218,11 +256,13 @@ fun ReadiumEpub(
                 userMoved = false
                 following = false
                 onTurned(ours, spoken)
+                publishVisible(tapScope, nav, spoken, tokenNow.value(), reportVisible.value)
             } else if (following) {
                 following = false
                 onMoved(ours)
             } else {
                 onTurned(ours, spoken)
+                publishVisible(tapScope, nav, spoken, tokenNow.value(), reportVisible.value)
             }
         }
     }
@@ -318,6 +358,33 @@ fun ReadiumEpub(
             fragment = null
         }
     }
+}
+
+private fun publishVisible(
+    scope: kotlinx.coroutines.CoroutineScope,
+    nav: EpubNavigatorFragment,
+    chapter: String,
+    token: Int,
+    onVisible: (String, Int, Int) -> Unit,
+) {
+    if (chapter.isBlank()) return
+    scope.launch {
+        val offset = readVisibleOffset(nav, chapter)
+        ebookTts("page-start offset=$offset chars=${chapter.length}")
+        onVisible(chapter, offset, token)
+    }
+}
+
+private suspend fun readVisibleOffset(nav: EpubNavigatorFragment, chapter: String): Int {
+    val located = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.toOurs()
+    val raw = runCatching { nav.evaluateJavascript(WordTap.firstVisibleScript()) }.getOrNull()
+    val snippet = WordTap.parseScriptResult(raw)
+    val offset = VisiblePage.start(chapter, located?.progression, located?.highlight, snippet)
+    ebookTts(
+        "visible-resolve offset=$offset progression=${located?.progression} " +
+            "highlight=${located?.highlight?.take(40)} snippet=${snippet?.take(40)}",
+    )
+    return offset
 }
 
 private fun clearReaderBackground(view: View, schedule: Boolean = true) {

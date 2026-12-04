@@ -139,6 +139,32 @@ class DisplayAndGestureTest {
             xFraction = 0.9f,
             yFraction = 0.9f,
         ))
+        val script = WordTap.caretScript(12f, 40f)
+        assertTrue(script.contains("var x = 12, y = 40"))
+        assertTrue(script.contains("caretRangeFromPoint"))
+        assertTrue(script.contains("caretPositionFromPoint"))
+        assertTrue(WordTap.firstVisibleScript().contains("createTreeWalker"))
+        assertEquals("Later", WordTap.parseScriptResult("\"Later\""))
+    }
+
+    @Test fun theVisibleSnippetBeatsAnEarlierCopyOfTheSameWords() {
+        val chapter = "The cat sat. Middle words fill this page. The cat sat on the mat."
+        val start = VisiblePage.start(
+            chapter,
+            progression = 0.05,
+            locatorHighlight = "The cat sat.",
+            visibleSnippet = "The cat sat on the mat.",
+        )
+        assertTrue(start > chapter.indexOf("Middle"))
+        assertEquals(0, VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = null))
+    }
+
+    @Test fun playRestartsWhenThePageChangedEvenIfTheOffsetIsZero() {
+        val chapter = "One sentence. Two sentence."
+        assertTrue(PageStart.restart(playhead = 14, visibleStart = 0, text = chapter, pageChanged = true))
+        assertTrue(PageStart.restart(playhead = 0, visibleStart = 0, text = chapter, pageChanged = true))
+        assertFalse(PageStart.restart(playhead = 4, visibleStart = 0, text = chapter, pageChanged = false))
+        assertTrue(PageStart.restart(playhead = 0, visibleStart = chapter.indexOf("Two"), text = chapter, pageChanged = false))
     }
 
     @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {

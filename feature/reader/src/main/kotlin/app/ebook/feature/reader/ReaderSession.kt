@@ -24,6 +24,9 @@ class ReaderSession(
     /** The next Play starts at the page on screen, not the playhead from before the turn. */
     private var playFromVisible = false
 
+    /** Bumped on a turn and on a word tap, so a late page-start cannot overwrite the newer place. */
+    private var visibleGeneration = 0
+
     data class State(
         val ready: Boolean = false,
         val touched: Boolean = false,
@@ -128,8 +131,14 @@ class ReaderSession(
      * Chevron, swipe, key, or edge tap. Speech that was stopped stays stopped.
      * Off pauses and parks the resume point on [next]. On seeks and keeps playing.
      */
+    fun visibleToken(): Int = visibleGeneration
+
+    /** True after a turn until Play consumes it. */
+    fun pendingPageStart(): Boolean = playFromVisible
+
     fun turn(kind: PageTurn, next: Locator, text: String) {
         check(!NarrationGate.startsSpeech(kind)) { "a page turn must not start speech" }
+        visibleGeneration++
         val current = states.value
         val visible = if (text.isBlank()) null else {
             val offset = VisibleSpeech.startOffset(text, next.progression, next.highlight)
@@ -147,6 +156,7 @@ class ReaderSession(
         }
         val action = NarrationGate.onPageTurn(current.play == Play.PLAYING, current.continueWhenTurning)
         if (action != TurnWhileSpeaking.SEEK) playFromVisible = true
+        ebookTts("turn kind=$kind action=$action offset=${parked.charOffset()} playFromVisible=$playFromVisible")
         when (action) {
             TurnWhileSpeaking.MOVE -> {
                 restart?.let { speech.seekTo(it) }
@@ -203,10 +213,46 @@ class ReaderSession(
         states.value = current.copy(locator = parked, pendingSeek = false)
     }
 
+    /**
+     * Parks Play on [charOffset] inside [text]. [token] is the generation captured when the page
+     * changed. A newer turn or a word tap makes this a no-op.
+     * Offset 0 is a real start: the first sentence of the page.
+     */
+    fun armVisible(text: String, charOffset: Int, token: Int = visibleGeneration) {
+        if (token != visibleGeneration) {
+            ebookTts("page-start stale token=$token current=$visibleGeneration")
+            return
+        }
+        val current = states.value
+        if (current.play == Play.PLAYING && !current.continueWhenTurning) {
+            ebookTts("page-start ignored; speech already started")
+            return
+        }
+        val index = if (text.isBlank()) 0 else VisibleSpeech.sentenceIndex(text, charOffset)
+        val char = if (text.isBlank()) {
+            charOffset.coerceAtLeast(0)
+        } else {
+            DisplayText.sentences(text).getOrNull(index)?.first ?: charOffset.coerceAtLeast(0)
+        }
+        val parked = current.locator.withResume(char, index, text.ifBlank { null })
+        val playingThrough = current.play == Play.PLAYING && current.continueWhenTurning
+        if (playingThrough) {
+            if (char != current.locator.charOffset()) {
+                speech.seekTo(app.ebook.core.model.SeekTo(index, 0, sourceChar = char))
+            }
+            playFromVisible = false
+        } else {
+            playFromVisible = true
+        }
+        ebookTts("page-start offset=$char sentence=$index playing=$playingThrough")
+        states.value = current.copy(locator = parked, touched = true, ready = true)
+    }
+
     fun play(source: NarrationSource, text: String, title: String?) {
         val current = states.value
         val anchored = playFromVisible || source == NarrationSource.TAP_WORD
         playFromVisible = false
+        ebookTts("play source=$source startAtLocator=$anchored offset=${current.locator.charOffset()}")
         val request = SpeechRequest(source, text, title, current.locator, startAtLocator = anchored)
         if (!speech.start(source, request)) return
         states.value = current.copy(
@@ -226,10 +272,12 @@ class ReaderSession(
     }
 
     fun tapWord(text: String, charOffset: Int, title: String?) {
+        visibleGeneration++
         val current = states.value
         val index = if (text.isBlank()) current.locator.sentenceIndex() else VisibleSpeech.sentenceIndex(text, charOffset)
         val word = if (text.isBlank()) charOffset else DecorationPlanner.wordRange(text, charOffset).first
         val parked = current.locator.withResume(word, index, text.ifBlank { null })
+        ebookTts("tap-word offset=$word sentence=$index")
         states.value = current.copy(locator = parked, touched = true)
         play(NarrationSource.TAP_WORD, text, title)
     }

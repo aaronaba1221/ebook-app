@@ -21,23 +21,53 @@ object WordTap {
         return (at + word.first).coerceIn(0, chapter.length)
     }
 
-    /** Caret word at a viewport point. The result is a JSON string, or empty when the point is not text. */
+    /**
+     * Caret word at a viewport point. The result is a JSON string, or empty when the point is not text.
+     * Readium often leaves the tap target empty, so this does not depend on a content element.
+     */
     fun caretScript(x: Float, y: Float): String {
         val px = x.toInt()
         val py = y.toInt()
         return """
             (function() {
-              var r = document.caretRangeFromPoint($px, $py);
-              if (!r || !r.startContainer || r.startContainer.nodeType !== 3) return "";
-              var text = r.startContainer.textContent || "";
-              var i = r.startOffset;
-              var s = i, e = i;
-              while (s > 0 && !/\s/.test(text.charAt(s - 1))) s--;
-              while (e < text.length && !/\s/.test(text.charAt(e))) e++;
-              return text.slice(s, e);
+              function wordAt(node, i) {
+                if (!node || node.nodeType !== 3) return "";
+                var text = node.textContent || "";
+                var s = i, e = i;
+                while (s > 0 && !/\s/.test(text.charAt(s - 1))) s--;
+                while (e < text.length && !/\s/.test(text.charAt(e))) e++;
+                return text.slice(s, e);
+              }
+              var x = $px, y = $py;
+              var range = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+              if (range && range.startContainer) return wordAt(range.startContainer, range.startOffset);
+              var caret = document.caretPositionFromPoint && document.caretPositionFromPoint(x, y);
+              if (caret && caret.offsetNode) return wordAt(caret.offsetNode, caret.offset);
+              return "";
             })()
         """.trimIndent()
     }
+
+    /** First text node that intersects the viewport. Empty when the page has no visible text. */
+    fun firstVisibleScript(): String = """
+        (function() {
+          var h = window.innerHeight || document.documentElement.clientHeight || 0;
+          if (!document.body) return "";
+          var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+          var node;
+          while ((node = walker.nextNode())) {
+            var text = node.textContent || "";
+            if (!text.trim()) continue;
+            var range = document.createRange();
+            range.selectNodeContents(node);
+            var rect = range.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (rect.bottom <= 0 || rect.top >= h) continue;
+            return text.trim().slice(0, 80);
+          }
+          return "";
+        })()
+    """.trimIndent()
 
     fun parseScriptResult(raw: String?): String? {
         if (raw.isNullOrBlank() || raw == "null" || raw == "\"\"") return null

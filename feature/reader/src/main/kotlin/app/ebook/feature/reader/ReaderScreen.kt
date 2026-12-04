@@ -155,6 +155,9 @@ fun ReaderScreen(
     initialLocator: Locator? = null,
     onReadiumMoved: (Locator) -> Unit = {},
     onReadiumTurned: (Locator, String) -> Unit = { _, _ -> },
+    onReadiumVisible: (String, Int, Int) -> Unit = { _, _, _ -> },
+    visibleToken: () -> Int = { 0 },
+    readiumAnchor: ReaderAnchor? = null,
     onReadiumText: (String) -> Unit = {},
     onReadiumFailed: (String, Boolean) -> Unit = { _, _ -> },
     highlightOffset: Int = 0,
@@ -287,7 +290,7 @@ fun ReaderScreen(
                                 onLoadPage = onLoadPage,
                                 onLoadLayout = onLoadLayout,
                                 spokenText = spokenText,
-                                onWord = { offset -> onWord(reading.title, spokenText, offset) },
+                                onWord = { text, offset -> onWord(reading.title, text.ifBlank { spokenText }, offset) },
                                 highlightOffset = highlightOffset,
                                 highlight = Color(colors.readerHighlight),
                                 highlightStyle = chrome.highlight.style,
@@ -347,6 +350,9 @@ fun ReaderScreen(
                             onTurned = onReadiumTurned,
                             onFailure = onReadiumFailed,
                             onWord = { text, offset -> onWord(reading.title, text, offset) },
+                            anchor = readiumAnchor,
+                            onVisible = onReadiumVisible,
+                            visibleToken = visibleToken,
                             highlightOffset = highlightOffset,
                             highlight = chrome.highlight,
                             voiceFollow = voiceFollow,
@@ -888,7 +894,7 @@ private fun PageReader(
     onLoadPage: suspend (index: Int, widthPx: Int) -> Bitmap?,
     onLoadLayout: suspend (index: Int) -> PageLayout? = { null },
     spokenText: String = "",
-    onWord: (Int) -> Unit = {},
+    onWord: (String, Int) -> Unit = { _, _ -> },
     highlightOffset: Int = 0,
     highlight: Color = Color.Unspecified,
     highlightStyle: HighlightStyle = HighlightStyle.PILL,
@@ -1006,8 +1012,14 @@ private fun PageReader(
                                 tapPan.value.y,
                             )
                         }
+                        val pageText = layoutNow?.text.orEmpty().ifBlank { spokenText }
                         val word = fractions?.let { (x, y) -> PageTap.wordStart(layoutNow?.words.orEmpty(), x, y) }
-                        if (word != null && spokenText.isNotEmpty()) onWord(word) else onToggleChrome()
+                        if (word != null && pageText.isNotEmpty()) {
+                            ebookTts("page-tap offset=$word")
+                            onWord(pageText, word)
+                        } else {
+                            onToggleChrome()
+                        }
                     },
                 )
             }

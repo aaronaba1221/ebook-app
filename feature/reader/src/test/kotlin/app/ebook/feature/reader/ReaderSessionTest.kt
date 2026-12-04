@@ -196,6 +196,51 @@ class ReaderSessionTest {
         assertEquals(1, stopEngine.starts.size)
     }
 
+    @Test fun playUsesTheArmedPageStartIncludingOffsetZero() {
+        val chapter = "One sentence. Two sentence. Three sentence."
+        val (session, engine) = session()
+        val later = chapter.indexOf("Two")
+        session.restore(Locator.reflow(href = "spine/0.xhtml", progression = 0.4).withResume(later, 1, chapter))
+        session.play(NarrationSource.PLAY_BUTTON, chapter, "Chapter")
+        session.pause()
+        session.turn(PageTurn.SWIPE, Locator.reflow(href = "spine/0.xhtml", progression = 0.9), chapter)
+        session.armVisible(chapter, 0)
+        session.play(NarrationSource.PLAY_BUTTON, chapter, "Chapter")
+        val played = engine.starts.last()
+        assertTrue(played.startAtLocator)
+        assertEquals(0, played.locator.charOffset())
+        assertEquals(0, VisibleSpeech.sentenceIndex(chapter, played.locator.charOffset()))
+    }
+
+    @Test fun aWordTapBeatsALatePageStart() {
+        val chapter = "One sentence. Two sentence. Three sentence."
+        val (session, _) = session()
+        session.restore(Locator.reflowStart().withResume(0, 0, chapter))
+        session.turn(PageTurn.CHEVRON, Locator.reflow(href = "spine/0.xhtml", progression = 0.2), chapter)
+        val token = session.visibleToken()
+        session.tapWord(chapter, chapter.indexOf("Three"), "Chapter")
+        val tapped = session.state.value.locator.charOffset()
+        session.armVisible(chapter, 0, token)
+        assertEquals(tapped, session.state.value.locator.charOffset())
+        assertTrue(tapped > 0)
+    }
+
+    @Test fun aFixedPageTurnThenPlayStartsAtTheTopOfThatPage() {
+        val (session, engine) = session()
+        val first = Locator.fixed(pageIndex = 1, inPageOffset = 40, mediaType = "application/pdf")
+        val next = Locator.fixed(pageIndex = 2, inPageOffset = 0, mediaType = "application/pdf")
+        session.restore(first)
+        session.play(NarrationSource.PLAY_BUTTON, "page", "Page 2")
+        session.pause()
+        session.turn(PageTurn.SWIPE, next, "page")
+        assertTrue(session.pendingPageStart())
+        session.play(NarrationSource.PLAY_BUTTON, "page", "Page 3")
+        val played = engine.starts.last()
+        assertTrue(played.startAtLocator)
+        assertEquals(0, played.locator.charOffset())
+        assertEquals(2, played.locator.pageIndex())
+    }
+
     @Test fun playAfterAPageTurnStartsAtTheVisibleSentence() {
         val chapter = "One sentence. Two sentence. Three sentence."
         val (session, engine) = session()

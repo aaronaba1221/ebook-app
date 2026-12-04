@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.feature.reader
+
+import app.ebook.core.model.BookFormat
+import app.ebook.core.model.readsAsText
+
+/** Logs for the tap and page-start paths. Unit tests run without an Android log. */
+internal fun ebookTts(message: String) {
+    try {
+        android.util.Log.i("EbookTts", message)
+    } catch (_: Throwable) {
+    }
+}
+
+/** Where a format opens, and the speech behaviours that reader has. */
+enum class ReaderSurface {
+    /** [ReadiumEpub]. EPUB and every other text format that has a reading EPUB. */
+    READIUM_TEXT,
+
+    /** [PageReader]. PDF, DjVu, comics, and scans. */
+    FIXED_PAGE,
+}
+
+data class FormatSpeech(
+    val format: BookFormat,
+    val reader: String,
+    val lineHighlight: Boolean,
+    val wordMark: Boolean,
+    val tapWord: Boolean,
+    val playFromPageStart: Boolean,
+)
+
+object ReaderRoute {
+    fun surface(format: BookFormat): ReaderSurface =
+        if (format.readsAsText()) ReaderSurface.READIUM_TEXT else ReaderSurface.FIXED_PAGE
+
+    /**
+     * Text formats open [ReadiumEpub] whenever the reading copy exists and Readium has not failed.
+     * The previous-reader preference does not send them back to the WebView reader.
+     * Fixed pages never take this path.
+     */
+    fun opensNewReader(format: BookFormat, readiumFailed: Boolean, hasEpubCopy: Boolean): Boolean {
+        if (!hasEpubCopy || readiumFailed || !format.readsAsText()) return false
+        return true
+    }
+
+    fun speech(format: BookFormat): FormatSpeech {
+        val surface = surface(format)
+        return FormatSpeech(
+            format = format,
+            reader = if (surface == ReaderSurface.READIUM_TEXT) "ReadiumEpub" else "PageReader",
+            lineHighlight = true,
+            wordMark = true,
+            tapWord = true,
+            playFromPageStart = true,
+        )
+    }
+}
+
+/** Chapter text and character offset the next Play should speak. */
+data class VisibleAnchor(val text: String, val charOffset: Int)
+
+/**
+ * Set by the open Readium navigator. Play asks it for the first visible text
+ * instead of resuming the cached playhead.
+ */
+class ReaderAnchor {
+    var captureVisible: (suspend () -> VisibleAnchor?)? = null
+}
+
+/**
+ * Sentence start for the page now on screen.
+ * A snippet from the first visible text node wins over a locator quote, which is often missing
+ * or still the words from the previous page. [progression] only breaks a tie.
+ */
+object VisiblePage {
+    fun start(chapter: String, progression: Double?, locatorHighlight: String?, visibleSnippet: String?): Int {
+        val quote = visibleSnippet?.takeIf { it.isNotBlank() } ?: locatorHighlight?.takeIf { it.isNotBlank() }
+        return VisibleSpeech.startOffset(chapter, progression, quote)
+    }
+}
+
+/**
+ * Play resumes the cached voice only while that voice is still on the page in view.
+ * A page change, including one whose first sentence starts at offset 0, starts there instead.
+ */
+object PageStart {
+    fun restart(playhead: Int, visibleStart: Int, text: String, pageChanged: Boolean): Boolean {
+        if (pageChanged) return true
+        if (text.isEmpty()) return false
+        val visibleSentence = VisibleSpeech.sentenceIndex(text, visibleStart)
+        val playSentence = VisibleSpeech.sentenceIndex(text, playhead)
+        if (visibleSentence != playSentence) return true
+        return playhead < visibleStart
+    }
+}
