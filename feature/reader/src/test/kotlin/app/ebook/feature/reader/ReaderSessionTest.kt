@@ -244,6 +244,43 @@ class ReaderSessionTest {
         assertEquals(2, played.locator.pageIndex())
     }
 
+    @Test fun continueAtTheEndOfAChapterStartsTheNextText() {
+        val (session, engine) = session()
+        val chapter = "One sentence. Two sentence."
+        session.restore(Locator.reflow(href = "spine/0.xhtml", progression = 0.9).withResume(chapter.length - 2, 1, chapter))
+        session.setContinueWhenTurning(true)
+        session.play(NarrationSource.PLAY_BUTTON, chapter, "Book")
+        session.follow(
+            NarrationSource.AUTO_FOLLOW,
+            Locator.reflow(href = "spine/1.xhtml", progression = 0.0),
+            "Next chapter starts here.",
+            "Book",
+        )
+        val started = engine.starts.last()
+        assertTrue(started.startAtLocator)
+        assertEquals("spine/1.xhtml", started.locator.href)
+        assertEquals(0, started.locator.charOffset())
+        assertTrue(started.text.startsWith("Next chapter"))
+        assertEquals(ReaderSession.Play.PLAYING, session.state.value.play)
+    }
+
+    @Test fun continueOnATurnDoesNotParkAtTheChapterOpening() {
+        val chapter = "ePUB is an open standard. Later the page says presentation to your liking."
+        val (session, engine) = session()
+        session.restore(Locator.reflow(href = "spine/0.xhtml", progression = 0.4).withResume(40, 1, chapter))
+        session.setContinueWhenTurning(true)
+        session.play(NarrationSource.PLAY_BUTTON, chapter, "Book")
+        val before = engine.seeks.size
+        session.turn(
+            PageTurn.CHEVRON,
+            Locator.reflow(href = "spine/0.xhtml", progression = null, highlight = "ePUB is an open standard"),
+            chapter,
+        )
+        assertEquals(before, engine.seeks.size)
+        assertEquals(ReaderSession.Play.PLAYING, session.state.value.play)
+        assertEquals(null, VisibleSpeech.quoteForTurn(chapter, null, "ePUB is an open standard"))
+    }
+
     @Test fun playAfterAPageTurnStartsAtTheVisibleSentence() {
         val chapter = "One sentence. Two sentence. Three sentence."
         val (session, engine) = session()

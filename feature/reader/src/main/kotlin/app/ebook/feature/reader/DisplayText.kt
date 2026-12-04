@@ -193,6 +193,17 @@ object VisibleSpeech {
         return if (index >= 0) index else 0
     }
 
+    /**
+     * The chapter-opening highlight is left over from the first column. A turn uses a
+     * later quote, or waits for the visible-word scan.
+     */
+    fun quoteForTurn(text: String, progression: Double?, highlight: String?): String? {
+        if (highlight.isNullOrBlank() || text.isBlank()) return null
+        val at = indexNear(text, highlight, ((progression ?: 0.0) * text.length).toInt()) ?: return null
+        if (at <= 1) return null
+        return highlight
+    }
+
     /** The word that contains [offset], not the sentence that contains it. */
     fun wordOffset(text: String, offset: Int): Int {
         if (text.isEmpty()) return 0

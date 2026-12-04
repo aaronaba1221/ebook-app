@@ -173,7 +173,7 @@ fun ReaderScreen(
     pageChoice: app.ebook.ui.theme.ReaderPageChoice = app.ebook.ui.theme.ReaderPageChoice.LIGHT,
     onPageChoice: (app.ebook.ui.theme.ReaderPageChoice) -> Unit = {},
     narrationEnded: Boolean = false,
-    onNarrationChapter: (String) -> Unit = {},
+    onNarrationChapter: (String, String) -> Unit = { _, _ -> },
     continueReading: Boolean = false,
     throughPages: Boolean = true,
     onThroughPages: (Boolean) -> Unit = {},

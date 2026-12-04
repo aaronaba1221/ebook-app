@@ -153,11 +153,18 @@ class ReaderSession(
         check(!NarrationGate.startsSpeech(kind)) { "a page turn must not start speech" }
         visibleGeneration++
         val current = states.value
+        val quote = VisibleSpeech.quoteForTurn(text, next.progression, next.highlight)
         val visible = if (text.isBlank()) null else {
-            val offset = VisibleSpeech.startOffset(text, next.progression, next.highlight)
+            val offset = VisibleSpeech.startOffset(text, next.progression, quote)
             val index = VisibleSpeech.sentenceIndex(text, offset)
-            val char = DisplayText.sentences(text).getOrNull(index)?.first ?: offset
-            index to char
+            val sameResource = next.href.substringBefore('#') == current.locator.href.substringBefore('#')
+            val char = if (sameResource && quote == null && (next.progression == null || next.progression == 0.0)) {
+                // Same chapter, and the locator still names its opening. The visible-word scan will seek.
+                null
+            } else {
+                DisplayText.sentences(text).getOrNull(index)?.first ?: offset
+            }
+            char?.let { index to it }
         }
         val parked = if (visible == null) {
             next.withResume(next.charOffset(), next.sentenceIndex(), null)
@@ -316,7 +323,15 @@ class ReaderSession(
     /** The voice finished a chapter and the reader is following. This source is allowed to start speech. */
     fun follow(source: NarrationSource, next: Locator, text: String, title: String?) {
         val parked = next.withResume(0, 0, text.ifBlank { null })
-        states.value = states.value.copy(locator = parked, touched = true, ready = true, pendingSeek = false)
+        playFromVisible = true
+        states.value = states.value.copy(
+            locator = parked,
+            play = Play.PLAYING,
+            touched = true,
+            ready = true,
+            pendingSeek = false,
+            voiceFollow = VoiceFollow.FOLLOWING,
+        )
         play(source, text, title)
     }
 

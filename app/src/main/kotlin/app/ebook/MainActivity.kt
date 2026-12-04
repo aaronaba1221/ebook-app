@@ -739,7 +739,7 @@ class MainActivity : FragmentActivity() {
                                     app.ebook.testlog.TestLog.event(
                                         "highlight",
                                         "offset=$pageHighlight",
-                                        "mark follows playhead",
+                                        "mark follows playhead offset $pageHighlight",
                                         if (snippet.isBlank()) "offset=$pageHighlight" else "offset=$pageHighlight word=$snippet",
                                     )
                                 }
@@ -911,12 +911,14 @@ class MainActivity : FragmentActivity() {
                                 highlightOffset = pageHighlight,
                                 narrationEnded = ended && !pageModeNow,
                                 continueReading = place.continueWhenTurning,
-                                onNarrationChapter = { text ->
+                                onNarrationChapter = { text, href ->
                                     chapterPlain = text
                                     reportedPlain = text
+                                    val current = session.state.value.locator
+                                    val next = if (href.isBlank()) current else current.copy(href = href, progression = 0.0)
                                     session.follow(
                                         app.ebook.core.model.NarrationSource.AUTO_FOLLOW,
-                                        session.state.value.locator,
+                                        next,
                                         text,
                                         reading?.title,
                                     )

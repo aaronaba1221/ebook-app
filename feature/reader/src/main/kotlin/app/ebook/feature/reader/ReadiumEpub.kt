@@ -73,7 +73,7 @@ fun ReadiumEpub(
     artBehind: Boolean = false,
     textPercent: Int = 100,
     narrationEnded: Boolean = false,
-    onNarrationChapter: (String) -> Unit = {},
+    onNarrationChapter: (String, String) -> Unit = { _, _ -> },
     continueReading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -222,6 +222,10 @@ fun ReadiumEpub(
             val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
             if (chapter.isBlank()) return@launch
             val offset = readVisibleOffset(nav, chapter)
+            if (offset == null) {
+                ebookTts("page-start offset=none chars=${chapter.length}")
+                return@launch
+            }
             ebookTts("page-start offset=$offset chars=${chapter.length}")
             reportVisible.value(chapter, offset, token)
         }
@@ -271,10 +275,11 @@ fun ReadiumEpub(
         nav.addDecorationListener(LINE_GROUP, decoration)
         anchor?.captureVisible = suspend {
             val chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-            if (chapter.isBlank()) {
+            val offset = if (chapter.isBlank()) null else readVisibleOffset(nav, chapter)
+            if (chapter.isBlank() || offset == null) {
                 null
             } else {
-                VisibleAnchor(chapter, readVisibleOffset(nav, chapter))
+                VisibleAnchor(chapter, offset)
             }
         }
         onDispose {
@@ -325,7 +330,7 @@ fun ReadiumEpub(
             sentenceCount = 1,
             chapterIndex = 0,
             chapterCount = 2,
-            continueReading = continueReading && voiceFollow == ReaderSession.VoiceFollow.FOLLOWING,
+            continueReading = continueReading,
         )?.newChapter == true
         if (!intoNext) {
             consumedStep = narrationStep
@@ -335,7 +340,8 @@ fun ReadiumEpub(
         consumedStep = narrationStep
         if (next == null || next.text.isBlank()) return@LaunchedEffect
         spans = next.spans
-        onNarrationChapter(next.text)
+        val href = next.spans.firstOrNull()?.locator?.href?.toString()?.substringBefore('#') ?: next.id
+        onNarrationChapter(next.text, href)
     }
 
     LaunchedEffect(fragment, spans, highlightOffset, voiceFollow) {
@@ -460,22 +466,25 @@ private fun publishVisible(
 ) {
     if (chapter.isBlank()) return
     scope.launch {
-        val offset = readVisibleOffset(nav, chapter)
+        val offset = readVisibleOffset(nav, chapter) ?: run {
+            ebookTts("page-start offset=none chars=${chapter.length}")
+            return@launch
+        }
         ebookTts("page-start offset=$offset chars=${chapter.length}")
         onVisible(chapter, offset, token)
     }
 }
 
-private suspend fun readVisibleOffset(nav: EpubNavigatorFragment, chapter: String): Int {
+private suspend fun readVisibleOffset(nav: EpubNavigatorFragment, chapter: String): Int? {
     val located = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.toOurs()
     val raw = runCatching { nav.evaluateJavascript(WordTap.firstVisibleScript()) }.getOrNull()
     val hit = WordTap.parseTapHit(raw)
     val near = located?.progression?.let { (it.coerceIn(0.0, 1.0) * chapter.length).toInt() } ?: (chapter.length / 2)
     val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, near) }
     val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
-    val offset = fromWord ?: VisiblePage.start(chapter, located?.progression, null, snippet)
+    val offset = fromWord ?: snippet?.let { VisiblePage.start(chapter, located?.progression, null, it) }
     ebookTts(
-        "visible-resolve offset=$offset progression=${located?.progression} " +
+        "visible-resolve offset=${offset ?: "none"} progression=${located?.progression} " +
             "highlight=${snippet?.take(40)}",
     )
     return offset
