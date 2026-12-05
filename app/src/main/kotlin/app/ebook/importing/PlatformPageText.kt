@@ -231,10 +231,26 @@ internal object PlatformPageText {
 
     @RequiresApi(35)
     private fun glyphRuns(page: android.graphics.pdf.PdfRenderer.Page): List<PdfGlyphRun> {
+        // getPageObjects is 36.1. API 35 and 36.0 must not call it; those devices
+        // already took the content-stream path before this fallback.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
+            Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1
+        ) {
+            android.util.Log.i(
+                "EbookTts",
+                "pdf-text src=glyph-matrix-skipped reason=api sdk=${Build.VERSION.SDK_INT}",
+            )
+            return emptyList()
+        }
+        return glyphRunsFromPageObjects(page)
+    }
+
+    @RequiresApi(Build.VERSION_CODES_FULL.BAKLAVA_1)
+    private fun glyphRunsFromPageObjects(page: android.graphics.pdf.PdfRenderer.Page): List<PdfGlyphRun> {
         if (runCatching { Class.forName("android.graphics.pdf.component.PdfPageTextObject") }.isFailure) {
             return emptyList()
         }
-        val objects = runCatching { page.pageObjects }.getOrNull() ?: return emptyList()
+        val objects = page.pageObjects
         val runs = ArrayList<PdfGlyphRun>()
         for (pair in objects) {
             val text = pair.second as? PdfPageTextObject ?: continue
