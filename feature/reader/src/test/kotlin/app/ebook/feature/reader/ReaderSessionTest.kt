@@ -102,6 +102,9 @@ class ReaderSessionTest {
         assertEquals(listOf(SeekTo(0, 0, sourceChar = 0)), idleEngine.seeks)
         assertEquals(0, idleEngine.pauses)
         assertEquals(ReaderSession.Play.IDLE, idle.state.value.play)
+        assertEquals(ReaderSession.VoiceFollow.FOLLOWING, idle.state.value.voiceFollow)
+        assertFalse(ReaderSession.showBackToVoice(ReaderSession.VoiceFollow.DETACHED, speaking = false))
+        assertTrue(ReaderSession.showBackToVoice(ReaderSession.VoiceFollow.DETACHED, speaking = true))
     }
 
     @Test fun aSeekAcrossChaptersWaitsForTheNewTextAndStillDoesNotStart() {
@@ -148,7 +151,7 @@ class ReaderSessionTest {
         val (session, _) = session()
         session.restore(migrated)
         val copy = Locator.parse(session.state.value.locator.json())
-        assertEquals(migrated, copy)
+        assertEquals(migrated.withReaderLayout(ReaderLayout.SCROLL.name), copy)
         assertEquals(2, session.state.value.locator.chapterIndex())
         assertEquals(480, session.state.value.locator.scrollY())
         assertEquals(0.5, session.state.value.locator.progression)
@@ -181,7 +184,7 @@ class ReaderSessionTest {
         assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
         assertEquals(1, engine.starts.size)
         session.turn(PageTurn.SWIPE, Locator.reflowStart(), text)
-        assertEquals(ReaderSession.VoiceFollow.DETACHED, session.state.value.voiceFollow)
+        assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
         session.play(NarrationSource.PLAY_BUTTON, text, null)
         assertEquals(ReaderSession.VoiceFollow.FOLLOWING, session.state.value.voiceFollow)
     }

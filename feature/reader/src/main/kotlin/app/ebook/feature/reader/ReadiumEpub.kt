@@ -106,6 +106,7 @@ fun ReadiumEpub(
     var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
     var arrowUntil by remember { mutableLongStateOf(0L) }
     val edgeToken = remember { intArrayOf(0) }
+    val backToken = remember { intArrayOf(0) }
     var spokeHere by remember { mutableStateOf(false) }
     LaunchedEffect(speaking) {
         if (speaking) spokeHere = true
@@ -166,7 +167,7 @@ fun ReadiumEpub(
             },
             modifier = Modifier.fillMaxSize(),
         )
-        if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
+        if (ReaderSession.showBackToVoice(voiceFollow, speaking)) {
             androidx.compose.material3.TextButton(
                 onClick = onRejoinVoice,
                 modifier = Modifier.align(Alignment.Center),
@@ -181,10 +182,37 @@ fun ReadiumEpub(
                 arrowUntil = now + 1_500L
                 allowHrefUntil = now + 1_500L
                 tapScope.launch {
+                    if (delta > 0) backToken[0]++
                     val stayed = if (scroll && nav != null) scrollWithinChapter(nav, delta > 0) else false
                     if (!stayed) {
                         userMoved = true
-                        if (delta < 0) nav?.goBackward(animated = false) else nav?.goForward(animated = false)
+                        if (delta < 0 && scroll && nav != null) {
+                            // Cancel a forward "scroll to start" that is still in flight,
+                            // then keep asking. A cached chapter opens at the top and
+                            // often never fires the load event the locator path waits for.
+                            edgeToken[0]++
+                            val beforeHref = runCatching { nav.firstVisibleElementLocator()?.href?.toString() }
+                                .getOrNull().orEmpty()
+                            nav.goBackward(animated = false)
+                            val mine = ++backToken[0]
+                            repeat(8) { attempt ->
+                                kotlinx.coroutines.delay(250)
+                                if (mine != backToken[0]) return@launch
+                                val after = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
+                                val href = after?.href?.toString().orEmpty()
+                                val crossed = href.isNotBlank() && !ResourceRef.same(beforeHref, href)
+                                val progression = after?.locations?.progression
+                                if (ChapterEdge.forceEnd(crossed, progression)) {
+                                    runCatching { nav.evaluateJavascript(ViewportScroll.toEndScript()) }
+                                } else if (crossed && attempt >= 2) {
+                                    return@launch
+                                }
+                            }
+                        } else if (delta < 0) {
+                            nav?.goBackward(animated = false)
+                        } else {
+                            nav?.goForward(animated = false)
+                        }
                     }
                     if (nav != null) scheduleVisible.value(nav)
                 }
@@ -250,15 +278,17 @@ fun ReadiumEpub(
             // one was leaving the page blank until Play.
             if (away && fraction != null) {
                 val href = chapter?.id?.takeIf { it.isNotBlank() } ?: opening.href
-                val target = opening.copy(href = href, progression = fraction)
+                val target = PagedRelayout.locator(opening.copy(href = href, progression = fraction))
                 val key = "${file.absolutePath}|${target.href}|${opening.charOffset()}|$fraction"
                 if (ReadiumRestore.lastRestoreKey == key) {
                     ebookTts("restore-skip duplicate href=${target.href} progression=$fraction")
+                    // Scroll keeps the restored web view. Paged columns do not:
+                    // the old page index is blank, or a couple of pages back.
+                    if (!scroll) goToPlace(nav, target, scroll = false)
                 } else {
                     ReadiumRestore.lastRestoreKey = key
                     ebookTts("restore href=${target.href} progression=$fraction offset=${opening.charOffset()} book=${file.name}")
-                    kotlinx.coroutines.delay(800)
-                    target.toReadium()?.let { runCatching { nav.go(it, false) } }
+                    goToPlace(nav, target, scroll)
                 }
             }
             restoring.value = false
@@ -718,6 +748,35 @@ private suspend fun resolveTap(
 ): Pair<String, Int>? {
     val script = runCatching { nav.evaluateJavascript(WordTap.caretScript(x, y)) }.getOrNull()
     return WordTap.resolve(chapter, script)
+}
+
+/**
+ * Scroll mode can go after a short wait. Paged mode waits until the view has
+ * a width, asks the document to recompute its columns, then goes once.
+ * A second go with a different progression was leaving the page blank.
+ */
+private suspend fun goToPlace(
+    nav: EpubNavigatorFragment,
+    target: app.ebook.core.model.Locator,
+    scroll: Boolean,
+) {
+    if (scroll) {
+        kotlinx.coroutines.delay(800)
+        target.toReadium()?.let { runCatching { nav.go(it, false) } }
+        return
+    }
+    var spins = 0
+    while (spins < 40 && (nav.view?.width ?: 0) == 0) {
+        kotlinx.coroutines.delay(50)
+        spins++
+    }
+    runCatching { nav.evaluateJavascript(PagedRelayout.reflowScript()) }
+    kotlinx.coroutines.delay(200)
+    ebookTts(
+        "paged-relayout href=${target.href} progression=${target.progression} " +
+            "offset=${target.charOffset()} width=${nav.view?.width}",
+    )
+    target.toReadium()?.let { runCatching { nav.go(it, false) } }
 }
 
 /** Scroll one viewport. True when the chapter did not have to change. */

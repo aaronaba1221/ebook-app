@@ -25,6 +25,7 @@ internal object FlavorPageText {
         } ?: "empty"
         android.util.Log.i("EbookTts", "pdf-text page=$index src=pdfium-skipped reason=$reason")
         app.ebook.core.formats.PageExtractLog.source = "pdfium-skipped:$reason"
+        ContentPageText.layout(pdf, index)?.let { return it }
         return runCatching { PlatformPageText.layout(pdf, index) }.getOrNull()
     }
 }

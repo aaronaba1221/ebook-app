@@ -133,14 +133,15 @@ class DeviceBookImporter(private val context: Context) {
     suspend fun pageLayout(book: Book, index: Int): PageLayout = withContext(Dispatchers.IO) {
         if (index < 0 || !book.format.isFixedPage()) return@withContext PageLayout.EMPTY
         val dir = book.readingCopyPath?.let(::File) ?: return@withContext PageLayout.EMPTY
-        // v11: the alignment bitmap is large enough for one ink band per line.
-        val textFile = File(dir, "pages/text-v11-%04d.txt".format(index + 1))
-        val boxFile = File(dir, "pages/boxes-v11-%04d.txt".format(index + 1))
+        // v12: free-flavor boxes come from the content stream, not the glyph matrix.
+        val textFile = File(dir, "pages/text-v12-%04d.txt".format(index + 1))
+        val boxFile = File(dir, "pages/boxes-v12-%04d.txt".format(index + 1))
         if (textFile.isFile && boxFile.isFile) {
             app.ebook.core.formats.PageExtractLog.cache = "file"
             app.ebook.core.formats.PageExtractLog.source = "cache"
             val cached = PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
             if (cached.text.isBlank() || cached.words.isNotEmpty() || cached.lines.isNotEmpty()) {
+                notePageGeometry(book, index, cached)
                 return@withContext cached
             }
             android.util.Log.i("EbookTts", "pdf-layout reextract page=$index chars=${cached.text.length} boxes=0")
@@ -148,8 +149,8 @@ class DeviceBookImporter(private val context: Context) {
         val source = File(dir, "source.bin")
         val hash = if (source.isFile) sourceHash(book, source) else null
         if (hash != null) {
-            val textHit = pageDisk().get(hash, "ocr-text-v11", index.toString())
-            val boxHit = pageDisk().get(hash, "ocr-box-v11", index.toString())
+            val textHit = pageDisk().get(hash, "ocr-text-v12", index.toString())
+            val boxHit = pageDisk().get(hash, "ocr-box-v12", index.toString())
             if (textHit != null && boxHit != null) {
                 app.ebook.core.formats.PageExtractLog.cache = "disk"
                 app.ebook.core.formats.PageExtractLog.source = "cache"
@@ -158,6 +159,7 @@ class DeviceBookImporter(private val context: Context) {
                     textFile.parentFile?.mkdirs()
                     textFile.writeText(layout.text)
                     boxFile.writeText(layout.encodeBoxes())
+                    notePageGeometry(book, index, layout)
                     return@withContext layout
                 }
                 android.util.Log.i("EbookTts", "pdf-layout disk-cache empty boxes page=$index chars=${layout.text.length}")
@@ -178,12 +180,25 @@ class DeviceBookImporter(private val context: Context) {
             if (source.isFile) {
                 val hash = sourceHash(book, source)
                 runCatching {
-                    pageDisk().put(hash, "ocr-text-v11", index.toString(), layout.text.toByteArray(Charsets.UTF_8))
-                    pageDisk().put(hash, "ocr-box-v11", index.toString(), layout.encodeBoxes().toByteArray(Charsets.UTF_8))
+                    pageDisk().put(hash, "ocr-text-v12", index.toString(), layout.text.toByteArray(Charsets.UTF_8))
+                    pageDisk().put(hash, "ocr-box-v12", index.toString(), layout.encodeBoxes().toByteArray(Charsets.UTF_8))
                 }
             }
         }
-        PageLayout.fitFractions(layout)
+        val fitted = PageLayout.fitFractions(layout)
+        notePageGeometry(book, index, fitted)
+        fitted
+    }
+
+    private fun notePageGeometry(book: Book, index: Int, layout: PageLayout) {
+        app.ebook.core.formats.PageExtractLog.noteLayout(layout)
+        if (book.format != BookFormat.PDF) return
+        val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return
+        if (!source.isFile) return
+        val box = runCatching { app.ebook.core.formats.PdfContentText.geometry(source.readBytes(), index) }.getOrNull()
+            ?: return
+        app.ebook.core.formats.PageExtractLog.media = box.first
+        app.ebook.core.formats.PageExtractLog.crop = box.second
     }
 
     /**

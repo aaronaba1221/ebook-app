@@ -5,6 +5,7 @@ package app.ebook.feature.reader
 import app.ebook.core.model.Locator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -67,5 +68,26 @@ class NavigatorAttachTest {
         assertEquals(0.0, PlaceHold.hold(start, kept, userMoved = true).progression)
         assertEquals(0.4, PlaceHold.progression(3200, 8000, existing = null))
         assertEquals(0.4, PlaceHold.progression(3200, 8000, existing = 0.95))
+        val saved = app.ebook.core.model.Locator.reflow(href = "h-2.xhtml", progression = 0.66)
+            .withResume(5980, 40, "x".repeat(9100))
+        val drifted = app.ebook.core.model.Locator.reflow(href = "h-2.xhtml", progression = 0.40)
+            .withResume(3678, 20, "x".repeat(9100))
+        assertEquals(5980, PlaceHold.hold(drifted, saved, userMoved = false).charOffset())
+        assertEquals(3678, PlaceHold.hold(drifted, saved, userMoved = true).charOffset())
+        assertNull(PagedRelayout.locator(saved.copy(position = 12)).position)
+    }
+
+    @Test fun goingBackForwardTwiceThenBackStillRequestsThePreviousEnd() {
+        assertTrue(ChapterEdge.shouldReset(userArrow = true, fromIndex = 2, toIndex = 1))
+        assertFalse(ChapterEdge.toStart(2, 1))
+        assertTrue(ChapterEdge.forceEnd(crossedBackward = true, progression = 0.0))
+        assertTrue(ChapterEdge.toStart(1, 2))
+        assertFalse(ChapterEdge.forceEnd(crossedBackward = false, progression = 0.0))
+        assertTrue(ChapterEdge.toStart(2, 3))
+        assertFalse(ChapterEdge.forceEnd(crossedBackward = false, progression = 0.0))
+        // The cached previous chapter opens at the top and may emit no load event.
+        assertTrue(ChapterEdge.forceEnd(crossedBackward = true, progression = 0.0))
+        assertTrue(ChapterEdge.forceEnd(crossedBackward = true, progression = null))
+        assertFalse(ChapterEdge.forceEnd(crossedBackward = true, progression = 0.98))
     }
 }

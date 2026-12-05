@@ -22,6 +22,18 @@ object PageExtractLog {
     @Volatile var pageHeight: Float = Float.NaN
     @Volatile var inkBands: Int = 0
     @Volatile var lines: Int = 0
+    @Volatile var media: String = ""
+    @Volatile var crop: String = ""
+    /** First few line tops, so a page-tap log can show the body line and not only the title. */
+    @Volatile var lineTops: String = ""
+
+    fun noteLayout(layout: PageLayout) {
+        rawTop = layout.words.minByOrNull { it.start }?.top ?: Float.NaN
+        lines = layout.lines.size
+        lineTops = layout.lines.sortedBy { it.top }.take(4).joinToString(",") { span ->
+            String.format(Locale.US, "%.4f", span.top)
+        }
+    }
 }
 
 data class PageSpan(

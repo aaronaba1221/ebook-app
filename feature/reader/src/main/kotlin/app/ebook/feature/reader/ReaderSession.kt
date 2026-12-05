@@ -56,6 +56,12 @@ class ReaderSession(
      */
     enum class VoiceFollow { FOLLOWING, DETACHED }
 
+    companion object {
+        /** Hidden until this session has spoken, and hidden again while paused on the page in view. */
+        fun showBackToVoice(follow: VoiceFollow, speaking: Boolean): Boolean =
+            follow == VoiceFollow.DETACHED && speaking
+    }
+
     enum class Play { IDLE, PLAYING, PAUSED }
 
     private val states = MutableStateFlow(State())
@@ -212,7 +218,7 @@ class ReaderSession(
                     touched = true,
                     ready = true,
                     pendingSeek = false,
-                    voiceFollow = if (current.play == Play.PLAYING) VoiceFollow.DETACHED else current.voiceFollow,
+                    voiceFollow = if (current.play == Play.PLAYING) VoiceFollow.DETACHED else VoiceFollow.FOLLOWING,
                 )
             }
             TurnWhileSpeaking.PAUSE -> {

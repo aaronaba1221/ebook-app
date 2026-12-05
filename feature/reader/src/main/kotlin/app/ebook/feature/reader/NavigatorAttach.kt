@@ -36,6 +36,18 @@ internal object PlaceHold {
     fun hold(incoming: app.ebook.core.model.Locator, previous: app.ebook.core.model.Locator, userMoved: Boolean): app.ebook.core.model.Locator {
         val merged = incoming.carrySpokenPlace(previous)
         if (userMoved || !ResourceRef.same(incoming.href, previous.href)) return merged
+        // A restored page index can report a progression a couple of pages back.
+        // Keep the saved character offset until the reader moves on purpose.
+        if (previous.charOffset() > merged.charOffset() + 400) {
+            return merged.copy(
+                progression = previous.progression ?: merged.progression,
+                extras = merged.extras + mapOf(
+                    app.ebook.core.model.Locator.CHAR_OFFSET to previous.charOffset().toString(),
+                    app.ebook.core.model.Locator.SENTENCE_INDEX to previous.sentenceIndex().toString(),
+                    app.ebook.core.model.Locator.IN_PAGE_OFFSET to previous.inPageOffset().toString(),
+                ),
+            )
+        }
         val incomingStart = (incoming.progression ?: 0.0) < 0.02
         val kept = previous.charOffset() > 1 || (previous.progression ?: 0.0) > 0.02
         if (incomingStart && kept) {
@@ -104,6 +116,34 @@ internal object ChapterEdge {
         userArrow && fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex
 
     fun toStart(fromIndex: Int, toIndex: Int): Boolean = toIndex > fromIndex
+
+    /**
+     * A backward crossing has to scroll the previous resource to its end even
+     * when that resource was already loaded and opened at progression 0.
+     * A cached document often emits no load event, so the arrow asks the view
+     * itself instead of waiting for one.
+     */
+    fun forceEnd(crossedBackward: Boolean, progression: Double?): Boolean =
+        crossedBackward && (progression == null || progression < 0.5)
+}
+
+/**
+ * Paged columns are sized to the view. After a rotation the old page index
+ * points at a different place, and a go() before the view has a width paints
+ * nothing. Re-apply the saved locator, with the page index cleared, once the
+ * view has been laid out.
+ */
+internal object PagedRelayout {
+    fun locator(saved: app.ebook.core.model.Locator): app.ebook.core.model.Locator =
+        saved.copy(position = null)
+
+    fun reflowScript(): String = """
+        (function() {
+          var view = document.defaultView || window;
+          view.dispatchEvent(new Event('resize'));
+          return view.innerWidth || 0;
+        })()
+    """.trimIndent()
 }
 
 /** Which reading-order item comes after the one on screen. An unknown href is not item 0. */

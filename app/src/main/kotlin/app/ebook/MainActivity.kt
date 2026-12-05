@@ -157,6 +157,8 @@ class MainActivity : FragmentActivity() {
             }
             var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
             var boundBook by remember { mutableStateOf<String?>(null) }
+            var placedFor by remember { mutableStateOf<String?>(null) }
+            var placedLocator by remember { mutableStateOf<app.ebook.core.model.Locator?>(null) }
             val shelf = books.orEmpty()
             val openBook = shelf.firstOrNull { it.id == openBookId }
             DisposableEffect(openBook?.id, openBook?.format) {
@@ -271,6 +273,8 @@ class MainActivity : FragmentActivity() {
                     stored.copy(href = live.href.ifBlank { stored.href }).withResume(live.charOffset, stored.sentenceIndex(), null)
                 }
                 session.restore(locator, force = switching)
+                placedLocator = locator
+                placedFor = book.id
                 boundBook = book.id
                 val layout = ReadingMode.opening(
                     book.format.readsAsText(),
@@ -935,7 +939,7 @@ class MainActivity : FragmentActivity() {
                                         null
                                     }
                                 },
-                                initialLocator = place.locator,
+                                initialLocator = if (placedFor == openBook?.id) placedLocator else null,
                                 onReadiumMoved = { locator ->
                                     val kept = locator.carrySpokenPlace(session.state.value.locator)
                                     session.notePlace(kept, touch = false)
@@ -1084,11 +1088,12 @@ class MainActivity : FragmentActivity() {
                                                     if (restart) {
                                                         session.armVisible(captured.text, captured.charOffset)
                                                     }
+                                                    val started = if (restart) captured.charOffset else playhead
                                                     app.ebook.testlog.TestLog.event(
                                                         "play",
-                                                        "visible=${captured.charOffset} playhead=$playhead",
-                                                        "start at offset ${captured.charOffset}",
-                                                        "started at offset $playhead",
+                                                        "visible=${captured.charOffset} playhead=$playhead restart=$restart",
+                                                        "start at offset $started",
+                                                        "started at offset $started",
                                                     )
                                                     val title = reportedTitle.ifBlank { chapterTitle }
                                                     session.play(NarrationSource.PLAY_BUTTON, captured.text, title)

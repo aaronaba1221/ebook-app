@@ -1087,6 +1087,9 @@ private fun PageReader(
                                         "cache=${app.ebook.core.formats.PageExtractLog.cache} " +
                                         "rawTop=${app.ebook.core.formats.PageExtractLog.rawTop} " +
                                         "pageH=${app.ebook.core.formats.PageExtractLog.pageHeight} " +
+                                        "media=${app.ebook.core.formats.PageExtractLog.media} " +
+                                        "crop=${app.ebook.core.formats.PageExtractLog.crop} " +
+                                        "tops=${app.ebook.core.formats.PageExtractLog.lineTops} " +
                                         "ink=${app.ebook.core.formats.PageExtractLog.inkBands} " +
                                         "first=${sample?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"}",
                                 )
@@ -1226,7 +1229,7 @@ private fun PageReader(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        if (voiceFollow == ReaderSession.VoiceFollow.DETACHED) {
+        if (ReaderSession.showBackToVoice(voiceFollow, speaking)) {
             TextButton(
                 onClick = onRejoinVoice,
                 modifier = Modifier.align(Alignment.Center),

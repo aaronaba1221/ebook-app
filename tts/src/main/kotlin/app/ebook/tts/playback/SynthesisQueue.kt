@@ -328,13 +328,13 @@ class LookaheadSynthesisQueue(
         val spoken = if (cut <= 0) sentence else sentence.copy(
             request = sentence.request.copy(text = sentence.request.text.substring(cut.coerceAtMost(sentence.request.text.length))),
         )
-        val built = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
+        val compressed = WordTimingEstimator.rangesAreCompressed(wordRanges.size, frames, sampleRate)
+        val built = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null } && !compressed) {
             timingFromWordRanges(spoken, sampleRate, frames, wordRanges)
         } else {
-            // Partial audio still needs a word for every frame, or the pill stays on the first word
-            // until the sentence has finished synthesising. A finished sentence with a bad phoneme
-            // list still fails, so a mismatched count is not silently ignored.
-            estimatedTiming(spoken, sampleRate, frames, allowMismatch = !complete)
+            // A prefix of the sentence must not own every word. That runs the
+            // highlight several lines ahead of the voice within the first second.
+            estimatedTiming(spoken, sampleRate, frames, allowMismatch = !complete || compressed)
         }
         val timing = shiftTiming(built, cut, sentence.request.text)
         return SynthesizedSentence(
@@ -380,7 +380,12 @@ private fun estimatedTiming(
         sentence.phonemeCounts.isEmpty() || allowMismatch -> words.map { it.length + 1 }
         else -> sentence.phonemeCounts
     }
-    return if (words.isEmpty() || frames <= 0) {
+    val timeline = if (allowMismatch) {
+        WordTimingEstimator.timelineForPrefix(sampleRate, text, frames)
+    } else {
+        frames
+    }
+    return if (words.isEmpty() || timeline <= 0) {
         WordTimingEstimator.TimingMap(
             utteranceId = sentence.request.utteranceId,
             text = text,
@@ -393,7 +398,7 @@ private fun estimatedTiming(
             utteranceId = sentence.request.utteranceId,
             text = text,
             sampleRateHz = sampleRate,
-            totalFrames = frames,
+            totalFrames = timeline,
             phonemeCounts = counts,
         )
     }

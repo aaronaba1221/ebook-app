@@ -385,7 +385,10 @@ object PageTap {
                 xFraction >= span.left - padX && xFraction <= span.right + padX &&
                 yFraction >= span.top - padY && yFraction <= span.bottom + padY
         }.minByOrNull { span ->
-            kotlin.math.abs(yFraction - (span.top + span.bottom) / 2f)
+            val dy = kotlin.math.abs(yFraction - (span.top + span.bottom) / 2f)
+            val dx = kotlin.math.abs(xFraction - (span.left + span.right) / 2f)
+            // Same line: the pad overlaps the next word, so the nearer glyph wins.
+            dy * 8f + dx
         }?.start
     }
 

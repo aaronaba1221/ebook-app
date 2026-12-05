@@ -756,9 +756,17 @@ class ReadAloudPlaybackController(
         val wordSeek = pendingWord
         if (wordSeek != null && wordSeek.sentenceIndex == index) {
             val word = item.timing.wordAtOrAfter(wordSeek.charOffset)
-            if (word != null && word.startFrame <= item.pcm.size.toLong()) {
-                pendingWord = null
-                seekToFrame(word.startFrame)
+            val pcm = item.pcm.size.toLong()
+            val frame = when {
+                word == null -> null
+                word.startFrame <= pcm -> word.startFrame
+                item.timing.totalFrames > pcm && item.timing.totalFrames > 0L ->
+                    word.startFrame * pcm / item.timing.totalFrames
+                else -> null
+            }
+            if (frame != null) {
+                if (word != null && word.startFrame <= pcm) pendingWord = null
+                seekToFrame(frame)
             }
         }
     }
@@ -836,7 +844,14 @@ class ReadAloudPlaybackController(
     private fun wordStartFrame(item: SynthesizedSentence): Long {
         val pending = pendingWord?.takeIf { it.sentenceIndex == item.sentence.index } ?: return 0L
         val word = item.timing.wordAtOrAfter(pending.charOffset) ?: return -1L
-        if (word.startFrame > item.pcm.size.toLong()) return -1L
+        val pcm = item.pcm.size.toLong()
+        if (word.startFrame > pcm) {
+            // The map describes the whole sentence; this chunk is only the start.
+            // Land proportionally now, and leave the seek pending for the finished audio.
+            val timeline = item.timing.totalFrames
+            if (timeline <= pcm || timeline <= 0L) return -1L
+            return word.startFrame * pcm / timeline
+        }
         pendingWord = null
         return word.startFrame
     }

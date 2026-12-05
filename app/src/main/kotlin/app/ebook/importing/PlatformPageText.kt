@@ -142,10 +142,11 @@ internal object PlatformPageText {
             var x = 0
             while (x < bitmap.width) {
                 val pixel = bitmap.getPixel(x, y)
+                val alpha = (pixel ushr 24) and 0xFF
                 val red = (pixel shr 16) and 0xFF
                 val green = (pixel shr 8) and 0xFF
                 val blue = pixel and 0xFF
-                if (red < 200 || green < 200 || blue < 200) count++
+                if (alpha > 16 && (red < 200 || green < 200 || blue < 200)) count++
                 x += 4
             }
             dark[y] = count > 2
@@ -174,10 +175,11 @@ internal object PlatformPageText {
             var x = 0
             while (x < bitmap.width) {
                 val pixel = bitmap.getPixel(x, y)
+                val alpha = (pixel ushr 24) and 0xFF
                 val red = (pixel shr 16) and 0xFF
                 val green = (pixel shr 8) and 0xFF
                 val blue = pixel and 0xFF
-                if (red < 210 || green < 210 || blue < 210) dark++
+                if (alpha > 16 && (red < 210 || green < 210 || blue < 210)) dark++
                 x += 3
             }
             if (dark > 2) return y.toFloat() / bitmap.height
@@ -197,6 +199,9 @@ internal object PlatformPageText {
             android.graphics.Bitmap.Config.ARGB_8888,
         )
         return try {
+            // A fresh bitmap is transparent black. Counting those pixels as ink
+            // made the whole page one band, so the snap never ran (device ink=1).
+            bitmap.eraseColor(android.graphics.Color.WHITE)
             val matrix = android.graphics.Matrix()
             matrix.setScale(widthPx.toFloat() / page.width, heightPx.toFloat() / page.height)
             page.render(bitmap, null, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -209,8 +214,13 @@ internal object PlatformPageText {
             app.ebook.core.formats.PageExtractLog.rawTop = first?.top ?: Float.NaN
             app.ebook.core.formats.PageExtractLog.pageHeight = page.height.toFloat()
             if (bands.size >= upright.lines.size && upright.lines.isNotEmpty()) {
-                return PageLayout.snapLinesToInk(upright, bands)
+                return app.ebook.core.formats.PageLayout.snapLinesToInk(upright, bands)
             }
+            android.util.Log.i(
+                "EbookTts",
+                "ink-skip bitmap=${widthPx}x${heightPx} bands=${bands.size} lines=${upright.lines.size} " +
+                    "reason=fewer-bands-than-lines",
+            )
             upright
         } catch (_: Exception) {
             layout
