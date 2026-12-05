@@ -50,7 +50,7 @@ class RenderingTextTest {
         assertTrue(text.startsWith("The heading\n\n"), text)
         assertTrue(text.contains("daisychain of events"), text)
         assertFalse(text.contains("daisy-"), text)
-        assertTrue(text.contains("continues here."), text)
+        assertTrue(text.contains("daisychain of events continues here."), text)
         assertTrue(text.contains("\n\nThe next paragraph."), text)
     }
 
@@ -80,7 +80,7 @@ class RenderingTextTest {
     }
 
     @Test fun aMismatchedBodyIsRewrittenAndAGenericTitleLosesToTheFileName() {
-        val broken = "<html><body><p>Hello<br>there</p>"
+        val broken = "<html><body><p>Hello<br>there<body>tail"
         val repaired = LibraryMigration.repairMarkup(broken)
         assertFalse(LibraryMigration.needsMarkupRepair(repaired))
         assertTrue(repaired.contains("there"))

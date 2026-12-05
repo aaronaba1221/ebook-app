@@ -461,14 +461,16 @@ class MainActivity : FragmentActivity() {
                         val cue = PdfPageSpeech.play(listOf(text), 0)
                         if (cue.text.isNotBlank()) {
                             playbackNotice = if (skipped > 0) PdfPageSpeech.EMPTY_MESSAGE else null
-                            session.notePlace(parked(page, 0, 0f, 0))
                             val pageTitle = "Page ${page + 1}"
                             chapterTitle = pageTitle
                             chapterPlain = cue.text
                             reportedPlain = cue.text
                             reportedTitle = pageTitle
+                            // Read the tap before notePlace. notePlace used to write offset 0 first,
+                            // so a word at 1381 started at the top of the page.
                             val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
                             val resume = if (fromStart) onThisPage ?: 0 else onThisPage?.takeIf { it > 0 }
+                            session.notePlace(parked(page, 0, 0f, resume ?: 0))
                             Log.i("EbookTts", "page-play index=$page fromStart=$fromStart offset=${resume ?: -1}")
                             readAloud(cue.text, pageTitle, resume, source)
                             val follow = page + 1
@@ -498,6 +500,11 @@ class MainActivity : FragmentActivity() {
                 val text = reportedPlain
                 val bookId = openBookId
                 if (text.isBlank() || bookId == null) return@LaunchedEffect
+                // Pause must not load another resource over the chapter that just stopped.
+                if (place.play == app.ebook.feature.reader.ReaderSession.Play.PAUSED) {
+                    val live = ReadAloudHost.connected()
+                    if (live?.session()?.bookId == bookId && live.sentenceCount() > 0) return@LaunchedEffect
+                }
                 val known = dismissed ?: return@LaunchedEffect
                 if (ReadAloudDisclosurePreferences.playbackBlockReason(known, voiceKind) != null) return@LaunchedEffect
                 val title = reportedTitle
@@ -789,6 +796,7 @@ class MainActivity : FragmentActivity() {
                                 onWord = { title, plain, offset ->
                                     chapterTitle = title
                                     chapterPlain = plain
+                                    reportedPlain = plain
                                     val word = app.ebook.testlog.TestJournal.snippet(
                                         plain.substring(offset.coerceIn(0, plain.length)).take(24),
                                     )
@@ -1009,9 +1017,9 @@ class MainActivity : FragmentActivity() {
                                                         "EbookTts",
                                                         "play visible=${captured.charOffset} playhead=$playhead restart=$restart",
                                                     )
+                                                    chapterPlain = captured.text
+                                                    reportedPlain = captured.text
                                                     if (restart) {
-                                                        chapterPlain = captured.text
-                                                        reportedPlain = captured.text
                                                         session.armVisible(captured.text, captured.charOffset)
                                                     }
                                                     app.ebook.testlog.TestLog.begin(

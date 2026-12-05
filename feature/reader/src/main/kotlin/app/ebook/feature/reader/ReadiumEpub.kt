@@ -189,6 +189,10 @@ fun ReadiumEpub(
         )
     }
 
+    val opening = run {
+        val first = current.readingOrder.firstOrNull()?.href?.toString()
+        if (first.isNullOrBlank() || !ResourceRef.isSynthetic(initial.href)) initial else initial.copy(href = first)
+    }
     LaunchedEffect(current, host) {
         val view = host ?: return@LaunchedEffect
         val fm = activity.supportFragmentManager
@@ -199,7 +203,7 @@ fun ReadiumEpub(
         if (restored != null && sameBook && NavigatorAttach.reuse(parentId, view.id, attached)) {
             fragment = restored
             if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) {
-                initial.toReadium()?.let { runCatching { restored.go(it, false) } }
+                opening.toReadium()?.let { runCatching { restored.go(it, false) } }
             }
             return@LaunchedEffect
         }
@@ -208,7 +212,7 @@ fun ReadiumEpub(
         }
         val factory = EpubNavigatorFactory(current)
         val created = factory.createFragmentFactory(
-            initialLocator = initial.toReadium(),
+            initialLocator = opening.toReadium(),
             initialPreferences = ReadiumThemes.preferences(theme, scroll, artBehind, textPercent),
         )
         ReadiumRestore.rememberFactory(created)
@@ -226,7 +230,7 @@ fun ReadiumEpub(
         fragment = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
         val opened = fragment
         if (opened != null && ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) {
-            initial.toReadium()?.let { runCatching { opened.go(it, false) } }
+            opening.toReadium()?.let { runCatching { opened.go(it, false) } }
         }
     }
 
@@ -239,7 +243,7 @@ fun ReadiumEpub(
         if (artBehind) nav.view?.let { clearReaderBackground(it) }
         val resume = if (!appliedResume) {
             appliedResume = true
-            if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) initial.toReadium() else null
+            if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) opening.toReadium() else null
         } else {
             null
         }
@@ -376,20 +380,29 @@ fun ReadiumEpub(
             ) {
                 seen = true
                 following = true
-                initial.toReadium()?.let { runCatching { nav.go(it, false) } }
+                opening.toReadium()?.let { runCatching { nav.go(it, false) } }
                 return@collect
             }
-            latestLocator = ours
-            val chapter = stream.focus(ours.href)
-            if (chapter == null) {
-                ebookTts("focus-miss href=${ours.href} held=${chapterHrefNow.value}")
+            val rawHref = raw.href.toString().substringBefore('#')
+            val visibleHref = runCatching {
+                nav.firstVisibleElementLocator()?.href?.toString()?.substringBefore('#')
+            }.getOrNull()
+            val href = ResourceRef.current(visibleHref, rawHref, chapterHrefNow.value)
+            val located = if (href.isBlank()) ours else ours.copy(href = href)
+            latestLocator = located
+            val sameHeld = href.isNotBlank() &&
+                ResourceRef.same(href, chapterHrefNow.value) &&
+                chapterNow.value.isNotBlank()
+            val chapter = if (href.isBlank() || sameHeld) null else stream.focus(href)
+            if (!sameHeld && chapter == null) {
+                ebookTts("focus-miss href=$href raw=$rawHref visible=$visibleHref held=${chapterHrefNow.value}")
             }
             if (chapter != null) {
                 spans = chapter.spans
                 chapterHrefNow.value = chapter.id
+                if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
             }
-            val spoken = chapter?.text ?: ReadiumNarration.text(spans)
-            if (spoken.isNotBlank()) chapterNow.value = spoken
+            val spoken = chapter?.text?.takeIf { it.isNotBlank() } ?: chapterNow.value.ifBlank { ReadiumNarration.text(spans) }
             val now = android.os.SystemClock.uptimeMillis()
             val turn = LocatorTurns.isPageTurn(
                 firstEvent = !seen,
@@ -404,7 +417,7 @@ fun ReadiumEpub(
                 userMoved = false
                 arrowUntil = 0L
                 following = false
-                onTurned(ours, spoken)
+                onTurned(located, spoken)
                 publishVisible(
                     tapScope,
                     nav,
@@ -415,7 +428,7 @@ fun ReadiumEpub(
                 )
             } else {
                 if (following) following = false
-                onMoved(ours)
+                onMoved(located)
             }
         }
     }

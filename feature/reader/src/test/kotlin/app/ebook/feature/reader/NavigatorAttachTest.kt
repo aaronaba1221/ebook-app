@@ -37,5 +37,9 @@ class NavigatorAttachTest {
         assertEquals("chapter1.xhtml", ResourceRef.key("/OEBPS/chapter1.xhtml#frag"))
         assertTrue(ResourceRef.same("OEBPS/text/chapter1.xhtml", "/text/chapter1.xhtml"))
         assertTrue(ResourceRef.same("text/chapter%20i.xhtml", "text/chapter i.xhtml"))
+        assertTrue(ResourceRef.isSynthetic("spine/0.xhtml"))
+        assertEquals("h-1.xhtml", ResourceRef.current("h-1.xhtml", "spine/0.xhtml", "h-0.xhtml"))
+        assertEquals("h-1.xhtml", SpineOrder.next(listOf("h-0.xhtml", "h-1.xhtml"), "h-0.xhtml"))
+        assertEquals(null, SpineOrder.next(listOf("h-0.xhtml", "h-1.xhtml"), "spine/0.xhtml"))
     }
 }

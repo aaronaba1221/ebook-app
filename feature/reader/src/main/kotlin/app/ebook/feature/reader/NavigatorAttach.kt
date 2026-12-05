@@ -37,4 +37,29 @@ internal object ResourceRef {
         val file = key(a)
         return file.isNotEmpty() && file.contains('.') && file == key(b)
     }
+
+    /** `spine/0.xhtml` is this app's placeholder, not a file in the EPUB. */
+    fun isSynthetic(href: String): Boolean =
+        normalize(href).matches(Regex("(spine|page)/\\d+\\.(xhtml|html)"))
+
+    /**
+     * The resource actually on screen. A visible element beats the locator the
+     * navigator echoed back, and a synthetic spine href never replaces a real one.
+     */
+    fun current(visible: String?, reported: String?, held: String?): String {
+        if (!visible.isNullOrBlank() && !isSynthetic(visible)) return normalize(visible)
+        if (!reported.isNullOrBlank() && !isSynthetic(reported)) return normalize(reported)
+        if (!held.isNullOrBlank() && !isSynthetic(held)) return normalize(held)
+        return ""
+    }
+}
+
+/** Which reading-order item comes after the one on screen. An unknown href is not item 0. */
+internal object SpineOrder {
+    fun next(hrefs: List<String>, current: String): String? {
+        if (current.isBlank() || ResourceRef.isSynthetic(current)) return null
+        val index = hrefs.indexOfFirst { ResourceRef.same(it, current) }
+        if (index < 0) return null
+        return hrefs.getOrNull(index + 1)
+    }
 }

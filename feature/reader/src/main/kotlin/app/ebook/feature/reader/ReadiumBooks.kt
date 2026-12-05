@@ -78,8 +78,10 @@ object ReadiumNarration {
     suspend fun nextSpeakable(publication: Publication, href: String, limit: Int = 8): NarrationChapter? {
         val order = publication.readingOrder
         if (order.isEmpty()) return null
-        val start = order.indexOfFirst { ResourceRef.same(it.href.toString(), href) }
-        var index = if (start < 0) 0 else start + 1
+        val nextHref = SpineOrder.next(order.map { it.href.toString() }, href) ?: return null
+        val start = order.indexOfFirst { ResourceRef.same(it.href.toString(), nextHref) }
+        if (start < 0) return null
+        var index = start
         var left = limit
         while (index <= order.lastIndex && left-- > 0) {
             val chapter = chapterAt(publication, order[index].href.toString())

@@ -16,7 +16,7 @@ import java.util.zip.ZipOutputStream
 internal object LibraryMigration {
     private val bareBr = Regex("<br(\\s[^>/]*)?>", RegexOption.IGNORE_CASE)
     private val importId = Regex("(?i)import-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-    const val MARKER = ".library-migrated-v2"
+    const val MARKER = ".library-migrated-v3"
 
     fun looksLikeImportId(title: String): Boolean {
         val leaf = title.trim().substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
@@ -68,15 +68,21 @@ internal object LibraryMigration {
         return open != close
     }
 
+    /**
+     * Lenient HTML parse, then XHTML. Patching individual tags leaves a body
+     * the WebView XML parser still rejects.
+     */
     fun repairMarkup(html: String): String {
-        if (!needsMarkupRepair(html)) return html
+        if (html.isBlank()) return html
         val document = html.contains("<html", ignoreCase = true) || html.contains("<?xml", ignoreCase = true)
         val doc = if (document) org.jsoup.Jsoup.parse(html) else org.jsoup.Jsoup.parseBodyFragment(html)
         doc.outputSettings()
             .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
             .escapeMode(org.jsoup.nodes.Entities.EscapeMode.xhtml)
             .prettyPrint(false)
-        return if (document) doc.outerHtml() else doc.body().html()
+            .charset(Charsets.UTF_8)
+        val written = if (document) doc.outerHtml() else doc.body().html()
+        return written.ifBlank { html }
     }
 
     /** Rewrites xhtml entries that contain a bare br. Returns true when the zip changed. */
@@ -116,23 +122,23 @@ internal object LibraryMigration {
 
     fun repairTree(root: File) {
         if (!root.isDirectory) return
-        root.walkTopDown().filter { it.isFile && isMarkup(it.name) }.forEach { file ->
+        root.walkTopDown().filter { it.isFile && isHtml(it.name) }.forEach { file ->
             val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
-            if (!needsMarkupRepair(text)) return@forEach
-            file.writeText(repairMarkup(text))
+            val repaired = repairMarkup(text)
+            if (repaired != text) file.writeText(repaired)
         }
     }
 
     private fun repairedBytes(name: String, bytes: ByteArray): ByteArray {
-        if (!isMarkup(name)) return bytes
+        if (!isHtml(name)) return bytes
         val text = bytes.toString(Charsets.UTF_8)
-        if (!needsMarkupRepair(text)) return bytes
-        return repairMarkup(text).toByteArray(Charsets.UTF_8)
+        val repaired = repairMarkup(text)
+        return if (repaired == text) bytes else repaired.toByteArray(Charsets.UTF_8)
     }
 
-    private fun isMarkup(name: String): Boolean {
+    private fun isHtml(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
-        return ext == "xhtml" || ext == "html" || ext == "htm" || ext == "xml" || ext == "opf"
+        return ext == "xhtml" || ext == "html" || ext == "htm"
     }
 
     private fun put(zip: ZipOutputStream, name: String, bytes: ByteArray, stored: Boolean) {

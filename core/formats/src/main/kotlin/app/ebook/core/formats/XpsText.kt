@@ -44,7 +44,8 @@ internal object XpsText {
             if (text.isEmpty()) return@forEachIndexed
             if (blocks.isNotEmpty()) {
                 val gap = abs(baseline(line) - baseline(lines[index - 1]))
-                blocks.append(if (gap > paragraphGap) "\n\n" else "\n")
+                // Lines inside a paragraph flow together. A hard break is only the gap between blocks.
+                blocks.append(if (gap > paragraphGap) "\n\n" else " ")
             }
             blocks.append(text)
         }
@@ -71,5 +72,5 @@ internal object XpsText {
     private fun attr(tag: String, name: String): String? =
         Regex("(?i)\\b$name\\s*=\\s*\"([^\"]*)\"").find(tag)?.groupValues?.get(1)
 
-    private const val SAME_LINE = 3f
+    private const val SAME_LINE = 8f
 }
