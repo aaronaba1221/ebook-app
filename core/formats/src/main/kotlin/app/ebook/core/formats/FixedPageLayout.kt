@@ -189,6 +189,48 @@ data class PageLayout(
         }
 
         /**
+         * One spoken string, one box list, one order. Words are read down the left
+         * column, then the right column. A full-width line stays above or below them.
+         */
+        fun fromVisualWords(items: List<Pair<String, PageSpan>>): PageLayout {
+            val words = items.mapNotNull { (raw, box) ->
+                val text = raw.trim()
+                if (text.isEmpty() || box.right <= box.left || box.bottom <= box.top) null else text to box
+            }
+            if (words.isEmpty()) return EMPTY
+            val wide = words.filter { it.second.right - it.second.left >= 0.55f }.sortedBy { it.second.top }
+            val body = words.filter { it.second.right - it.second.left < 0.55f }
+            val columns = visualColumns(body)
+            val bodyTop = columns.firstOrNull()?.second?.top
+            val above = if (bodyTop == null) wide else wide.filter { it.second.bottom <= bodyTop + 0.01f }
+            val below = if (bodyTop == null) emptyList() else wide.filter { it !in above }
+            return fromLineRuns(above + columns + below)
+        }
+
+        private fun visualColumns(words: List<Pair<String, PageSpan>>): List<Pair<String, PageSpan>> {
+            if (words.isEmpty()) return emptyList()
+            val sorted = words.sortedWith(compareBy<Pair<String, PageSpan>> { it.second.top }.thenBy { it.second.left })
+            val gap = 0.12f
+            val columns = ArrayList<MutableList<Pair<String, PageSpan>>>()
+            fun columnAt(x: Float): MutableList<Pair<String, PageSpan>> {
+                val found = columns.firstOrNull { column ->
+                    val left = column.minOf { it.second.left }
+                    val right = column.maxOf { it.second.left }
+                    x in (left - gap)..(right + gap)
+                }
+                if (found != null) return found
+                val created = mutableListOf<Pair<String, PageSpan>>()
+                columns += created
+                return created
+            }
+            for (word in sorted) {
+                columnAt(word.second.left) += word
+            }
+            return columns.sortedBy { it.minOf { word -> word.second.left } }
+                .flatMap { column -> column.sortedWith(compareBy({ it.second.top }, { it.second.left })) }
+        }
+
+        /**
          * Each run is one extracted line (a PdfRenderer text run, for example).
          * The line box is the run's own rectangle. Words divide that box by character count.
          */

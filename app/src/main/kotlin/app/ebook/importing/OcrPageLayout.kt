@@ -9,22 +9,12 @@ import app.ebook.ocr.text.TextSpan
 /** Word and line boxes from the same OCR text the voice speaks. */
 internal fun layoutFromOcr(text: String, spans: List<TextSpan>): PageLayout {
     if (text.isEmpty() || spans.isEmpty()) return PageLayout(text, emptyList(), emptyList())
-    val words = spans.map { span ->
+    val items = spans.mapNotNull { span ->
+        if (span.start < 0 || span.end > text.length || span.end <= span.start) return@mapNotNull null
+        val word = text.substring(span.start, span.end).trim()
+        if (word.isEmpty()) return@mapNotNull null
         val box = span.box.norm
-        PageSpan(span.start, span.end, box.left, box.top, box.right, box.bottom)
+        word to PageSpan(0, 0, box.left, box.top, box.right, box.bottom)
     }
-    val lines = spans.groupBy { Triple(it.blockId, it.paragraphIndex, it.lineIndex) }
-        .values
-        .map { group ->
-            PageSpan(
-                group.minOf { it.start },
-                group.maxOf { it.end },
-                group.minOf { it.box.norm.left },
-                group.minOf { it.box.norm.top },
-                group.maxOf { it.box.norm.right },
-                group.maxOf { it.box.norm.bottom },
-            )
-        }
-        .sortedBy { it.start }
-    return PageLayout(text, words, lines)
+    return PageLayout.fromVisualWords(items)
 }

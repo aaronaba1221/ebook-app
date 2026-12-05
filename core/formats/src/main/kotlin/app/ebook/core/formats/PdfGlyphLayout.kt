@@ -24,11 +24,15 @@ object PdfGlyphLayout {
      * Reading order is columns left to right, then lines from the top of the page,
      * then glyphs left to right. PDF object order is not that order.
      */
-    fun readingOrder(runs: List<PdfGlyphRun>, pageWidth: Float): List<PdfGlyphRun> {
+    fun readingOrder(runs: List<PdfGlyphRun>, pageWidth: Float, yUp: Boolean = false): List<PdfGlyphRun> {
         if (runs.size < 2) return runs
         val heights = runs.map { it.fontSize.coerceAtLeast(1f) }.sorted()
         val slop = (heights[heights.size / 2] * 0.5f).coerceAtLeast(1.5f)
-        val byPosition = runs.sortedWith(compareByDescending<PdfGlyphRun> { it.baseline }.thenBy { it.left })
+        val byPosition = if (yUp) {
+            runs.sortedWith(compareByDescending<PdfGlyphRun> { it.baseline }.thenBy { it.left })
+        } else {
+            runs.sortedWith(compareBy<PdfGlyphRun> { it.baseline }.thenBy { it.left })
+        }
         val lines = ArrayList<MutableList<PdfGlyphRun>>()
         for (run in byPosition) {
             val line = lines.lastOrNull()
@@ -69,9 +73,9 @@ object PdfGlyphLayout {
         return columns.sortedBy { column -> column.minOf { it.left } }.flatten()
     }
 
-    fun layout(runs: List<PdfGlyphRun>, pageWidth: Float, pageHeight: Float): PageLayout {
+    fun layout(runs: List<PdfGlyphRun>, pageWidth: Float, pageHeight: Float, yUp: Boolean = false): PageLayout {
         if (pageWidth <= 0f || pageHeight <= 0f) return PageLayout.EMPTY
-        val ordered = readingOrder(runs, pageWidth)
+        val ordered = readingOrder(runs, pageWidth, yUp)
         val placed = ArrayList<Pair<String, PageSpan>>()
         var index = 0
         while (index < ordered.size) {
@@ -94,8 +98,8 @@ object PdfGlyphLayout {
                     next != null && next.left > run.left + 0.4f -> next.left - run.left
                     else -> (text.length * size * 0.5f).coerceAtLeast(size * 0.4f)
                 }
-                val topPt = pageHeight - (run.baseline + size * 0.8f)
-                val bottomPt = pageHeight - (run.baseline - size * 0.2f)
+                val topPt = if (yUp) pageHeight - (run.baseline + size * 0.8f) else run.baseline - size * 0.8f
+                val bottomPt = if (yUp) pageHeight - (run.baseline - size * 0.2f) else run.baseline + size * 0.2f
                 val span = PageSpan(
                     start = 0,
                     end = 0,

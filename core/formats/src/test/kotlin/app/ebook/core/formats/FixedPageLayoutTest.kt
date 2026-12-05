@@ -83,6 +83,7 @@ class FixedPageLayoutTest {
             ),
             pageWidth = 612f,
             pageHeight = 792f,
+            yUp = true,
         )
         assertTrue(layout.text.startsWith("There"), layout.text)
         val there = layout.words.first { layout.text.substring(it.start, it.end) == "There" }
@@ -97,6 +98,26 @@ class FixedPageLayoutTest {
         val midX = (there.left + there.right) / 2f
         val midY = (there.top + there.bottom) / 2f
         assertTrue(midX in there.left..there.right && midY in there.top..there.bottom)
+    }
+
+    @Test fun oneWordListPutsTheLeftColumnBeforeTheRightAndATapHitsThatWord() {
+        val layout = PageLayout.fromVisualWords(
+            listOf(
+                "UNITY" to PageSpan(0, 0, 0.05f, 0.02f, 0.9f, 0.08f),
+                "Plans" to PageSpan(0, 0, 0.06f, 0.55f, 0.28f, 0.60f),
+                "could" to PageSpan(0, 0, 0.30f, 0.55f, 0.42f, 0.60f),
+                "people" to PageSpan(0, 0, 0.55f, 0.20f, 0.75f, 0.25f),
+            ),
+        )
+        assertTrue(layout.text.startsWith("UNITY"), layout.text)
+        val plans = layout.text.indexOf("Plans")
+        val people = layout.text.indexOf("people")
+        assertTrue(plans in 0 until people, layout.text)
+        val box = layout.words.first { it.start == plans }
+        val hit = plans
+        assertEquals(hit, box.start)
+        assertTrue(box.left < 0.2f && box.top > 0.4f)
+        assertTrue(layout.words.first { it.start == people }.left > 0.5f)
     }
 
     @Test fun aTextPageGlyphRunBecomesAWordATapCanHit() {

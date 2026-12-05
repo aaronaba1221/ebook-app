@@ -44,7 +44,8 @@ internal object PlatformPageText {
             renderer.openPage(index).use { page ->
                 val fromObjects = glyphRuns(page)
                 if (fromObjects.isNotEmpty()) {
-                    val laid = PdfGlyphLayout.layout(fromObjects, page.width.toFloat(), page.height.toFloat())
+                    val yUp = baselineGrowsUp(page, fromObjects)
+                    val laid = PdfGlyphLayout.layout(fromObjects, page.width.toFloat(), page.height.toFloat(), yUp)
                     if (laid.words.isNotEmpty()) {
                         android.util.Log.i(
                             "EbookTts",
@@ -78,10 +79,9 @@ internal object PlatformPageText {
                 } else {
                     source
                 }
-                val layout = if (rects.isEmpty()) {
-                    PageLayout(spoken, emptyList(), emptyList())
-                } else {
-                    PageLayout.fitFractions(PageLayout.placeLines(spoken, rects, width, height))
+                val layout = when {
+                    rects.isNotEmpty() -> PageLayout.fitFractions(PageLayout.placeLines(spoken, rects, width, height))
+                    else -> boxesFromSearch(page, spoken, width, height)
                 }
                 val first = rects.firstOrNull()
                 android.util.Log.i(
@@ -99,7 +99,53 @@ internal object PlatformPageText {
     }
 
     @RequiresApi(35)
+    private fun boxesFromSearch(
+        page: android.graphics.pdf.PdfRenderer.Page,
+        text: String,
+        width: Float,
+        height: Float,
+    ): PageLayout {
+        val placed = ArrayList<Pair<String, app.ebook.core.formats.PageSpan>>()
+        for (match in Regex("\\S+").findAll(text)) {
+            val hits = runCatching { page.searchText(match.value) }.getOrNull().orEmpty()
+            val hit = hits.minByOrNull { kotlin.math.abs(it.textStartIndex - match.range.first) } ?: continue
+            val rect = hit.bounds.firstOrNull() ?: continue
+            // searchText rectangles use the same axis as the bitmap: origin at the top left.
+            val span = app.ebook.core.formats.PageSpan(
+                start = 0,
+                end = 0,
+                left = (kotlin.math.min(rect.left, rect.right) / width).coerceIn(0f, 1f),
+                top = (kotlin.math.min(rect.top, rect.bottom) / height).coerceIn(0f, 1f),
+                right = (kotlin.math.max(rect.left, rect.right) / width).coerceIn(0f, 1f),
+                bottom = (kotlin.math.max(rect.top, rect.bottom) / height).coerceIn(0f, 1f),
+            )
+            if (span.right <= span.left || span.bottom <= span.top) continue
+            placed += match.value to span
+        }
+        if (placed.isEmpty()) return PageLayout(text, emptyList(), emptyList())
+        return PageLayout.fromLineRuns(placed)
+    }
+
+    @RequiresApi(35)
+    private fun baselineGrowsUp(page: android.graphics.pdf.PdfRenderer.Page, runs: List<PdfGlyphRun>): Boolean {
+        val height = page.height.toFloat().coerceAtLeast(1f)
+        for (run in runs) {
+            val word = run.text.trim().take(24)
+            if (word.isEmpty()) continue
+            val rect = runCatching { page.searchText(word) }.getOrNull()?.firstOrNull()?.bounds?.firstOrNull()
+                ?: continue
+            val down = kotlin.math.abs(run.baseline - rect.top)
+            val up = kotlin.math.abs((height - run.baseline) - rect.top)
+            return up < down
+        }
+        return false
+    }
+
+    @RequiresApi(35)
     private fun glyphRuns(page: android.graphics.pdf.PdfRenderer.Page): List<PdfGlyphRun> {
+        if (runCatching { Class.forName("android.graphics.pdf.component.PdfPageTextObject") }.isFailure) {
+            return emptyList()
+        }
         val objects = runCatching { page.pageObjects }.getOrNull() ?: return emptyList()
         val runs = ArrayList<PdfGlyphRun>()
         for (pair in objects) {
