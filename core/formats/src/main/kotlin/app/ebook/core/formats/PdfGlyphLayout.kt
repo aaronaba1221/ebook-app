@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.core.formats
+
+import kotlin.math.hypot
+
+/**
+ * One PDF text run in user space: origin at the bottom left, [baseline] on the
+ * text baseline, [fontSize] in page points. [PageLayout] words are fractions of
+ * the page image, origin at the top left, so a tap on the bitmap can hit them.
+ */
+data class PdfGlyphRun(
+    val text: String,
+    val left: Float,
+    val baseline: Float,
+    val fontSize: Float,
+)
+
+object PdfGlyphLayout {
+    fun layout(runs: List<PdfGlyphRun>, pageWidth: Float, pageHeight: Float): PageLayout {
+        if (pageWidth <= 0f || pageHeight <= 0f) return PageLayout.EMPTY
+        val placed = ArrayList<Pair<String, PageSpan>>()
+        for (run in runs) {
+            val text = run.text.replace('\u0000', ' ').trim()
+            if (text.isEmpty()) continue
+            val size = run.fontSize.coerceAtLeast(1f)
+            val width = (text.length * size * 0.5f).coerceAtLeast(size * 0.4f)
+            val topPt = pageHeight - (run.baseline + size * 0.8f)
+            val bottomPt = pageHeight - (run.baseline - size * 0.2f)
+            val span = PageSpan(
+                start = 0,
+                end = 0,
+                left = (run.left / pageWidth).coerceIn(0f, 1f),
+                top = (topPt / pageHeight).coerceIn(0f, 1f),
+                right = ((run.left + width) / pageWidth).coerceIn(0f, 1f),
+                bottom = (bottomPt / pageHeight).coerceIn(0f, 1f),
+            )
+            if (span.right <= span.left || span.bottom <= span.top) continue
+            placed += text to span
+        }
+        if (placed.isEmpty()) return PageLayout.EMPTY
+        return PageLayout.fromLineRuns(placed)
+    }
+
+    /** Android [android.graphics.Matrix] values, or a 6-number PDF text matrix. */
+    fun runFromMatrix(text: String, matrix: FloatArray, fontSize: Float): PdfGlyphRun? {
+        if (text.isBlank() || matrix.size < 6) return null
+        val (x, y, _, scaleY) = if (matrix.size >= 9) {
+            Quad(matrix[2], matrix[5], hypot(matrix[0], matrix[1]), hypot(matrix[3], matrix[4]))
+        } else {
+            Quad(matrix[4], matrix[5], hypot(matrix[0], matrix[1]), hypot(matrix[2], matrix[3]))
+        }
+        val size = when {
+            scaleY > fontSize * 0.5f && scaleY < fontSize * 4f -> scaleY
+            fontSize > 0f -> fontSize * scaleY.coerceIn(0.2f, 8f)
+            else -> scaleY.coerceAtLeast(1f)
+        }
+        return PdfGlyphRun(text, x, y, size.coerceAtLeast(1f))
+    }
+
+    private data class Quad(val x: Float, val y: Float, val scaleX: Float, val scaleY: Float)
+}

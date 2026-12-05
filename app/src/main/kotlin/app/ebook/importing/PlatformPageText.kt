@@ -9,7 +9,10 @@ import android.os.ext.SdkExtensions
 import androidx.annotation.RequiresApi
 import app.ebook.core.formats.EmbeddedTextIndex
 import app.ebook.core.formats.PageLayout
+import app.ebook.core.formats.PdfGlyphLayout
+import app.ebook.core.formats.PdfGlyphRun
 import app.ebook.core.formats.RawRect
+import android.graphics.pdf.component.PdfPageTextObject
 import java.io.File
 
 /**
@@ -39,6 +42,18 @@ internal object PlatformPageText {
         return try {
             if (index >= renderer.pageCount) return null
             renderer.openPage(index).use { page ->
+                val fromObjects = glyphRuns(page)
+                if (fromObjects.isNotEmpty()) {
+                    val laid = PdfGlyphLayout.layout(fromObjects, page.width.toFloat(), page.height.toFloat())
+                    if (laid.words.isNotEmpty()) {
+                        android.util.Log.i(
+                            "EbookTts",
+                            "pdf-text page=$index objects=${fromObjects.size} words=${laid.words.size} " +
+                                "pagePt=${page.width}x${page.height}",
+                        )
+                        return laid
+                    }
+                }
                 val contents = page.textContents
                 if (contents.isEmpty()) return null
                 val raw = StringBuilder()
@@ -77,10 +92,22 @@ internal object PlatformPageText {
                 )
                 layout
             }
-        } finally {
+        }         finally {
             runCatching { renderer.close() }
             runCatching { fd.close() }
         }
+    }
+
+    @RequiresApi(35)
+    private fun glyphRuns(page: android.graphics.pdf.PdfRenderer.Page): List<PdfGlyphRun> {
+        val objects = runCatching { page.pageObjects }.getOrNull() ?: return emptyList()
+        val runs = ArrayList<PdfGlyphRun>()
+        for (pair in objects) {
+            val text = pair.second as? PdfPageTextObject ?: continue
+            val run = PdfGlyphLayout.runFromMatrix(text.text, text.matrix, text.fontSize) ?: continue
+            runs += run
+        }
+        return runs
     }
 
 }

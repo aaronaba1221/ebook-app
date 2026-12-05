@@ -218,6 +218,22 @@ class DisplayAndGestureTest {
         assertEquals(0, tapped)
         val there = PageTap.wordOnLine("Hello there", listOf(line), 0.7f, 0.24f)
         assertEquals("Hello there".indexOf("there"), there)
+        val page = app.ebook.core.formats.PdfGlyphLayout.layout(
+            listOf(
+                app.ebook.core.formats.PdfGlyphRun("Hello", 72f, 700f, 18f),
+                app.ebook.core.formats.PdfGlyphRun("world", 160f, 700f, 18f),
+            ),
+            612f,
+            792f,
+        )
+        assertTrue(page.words.size >= 2)
+        val hello = page.words.first { page.text.substring(it.start, it.end).startsWith("Hello") }
+        val hit = PageTap.wordStart(
+            page.words,
+            (hello.left + hello.right) / 2f,
+            (hello.top + hello.bottom) / 2f,
+        )
+        assertEquals(hello.start, hit)
     }
 
     @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {

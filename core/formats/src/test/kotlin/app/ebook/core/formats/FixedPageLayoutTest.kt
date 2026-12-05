@@ -71,6 +71,24 @@ class FixedPageLayoutTest {
         assertTrue(hello.top < next.top)
     }
 
+    @Test fun aTextPageGlyphRunBecomesAWordATapCanHit() {
+        val layout = PdfGlyphLayout.layout(
+            listOf(
+                PdfGlyphRun("Hello", left = 72f, baseline = 700f, fontSize = 18f),
+                PdfGlyphRun("world", left = 150f, baseline = 700f, fontSize = 18f),
+            ),
+            pageWidth = 612f,
+            pageHeight = 792f,
+        )
+        assertTrue(layout.words.size >= 2, "boxes=${layout.words.size}")
+        val hello = layout.words.first { layout.text.substring(it.start, it.end).startsWith("Hello") }
+        assertTrue(hello.top < hello.bottom)
+        assertTrue(hello.left >= 0f && hello.right <= 1f)
+        val fromMatrix = PdfGlyphLayout.runFromMatrix("Hello", floatArrayOf(18f, 0f, 72f, 0f, 18f, 700f, 0f, 0f, 1f), 18f)
+        assertEquals(72f, fromMatrix?.left)
+        assertEquals(700f, fromMatrix?.baseline)
+    }
+
     @Test fun pointSizedBoxesBecomePageFractionsATapCanHit() {
         val points = PageLayout(
             "Hello there",

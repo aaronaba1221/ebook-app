@@ -149,10 +149,13 @@ class DeviceBookImporter(private val context: Context) {
             val boxHit = pageDisk().get(hash, "ocr-box", index.toString())
             if (textHit != null && boxHit != null) {
                 val layout = PageLayout.fitFractions(PageLayout.decode(textHit.readText(), boxHit.readText()))
-                textFile.parentFile?.mkdirs()
-                textFile.writeText(layout.text)
-                boxFile.writeText(layout.encodeBoxes())
-                return@withContext layout
+                if (layout.text.isBlank() || layout.words.isNotEmpty() || layout.lines.isNotEmpty()) {
+                    textFile.parentFile?.mkdirs()
+                    textFile.writeText(layout.text)
+                    boxFile.writeText(layout.encodeBoxes())
+                    return@withContext layout
+                }
+                android.util.Log.i("EbookTts", "pdf-layout disk-cache empty boxes page=$index chars=${layout.text.length}")
             }
         }
         val layout = when (book.format) {
