@@ -24,6 +24,13 @@ class NavigatorAttachTest {
         assertFalse(NavigatorAttach.reuse(fragmentParentId = -1, hostId = 44, attachedToHost = false))
     }
 
+    @Test fun resumeStoresTheFractionSoReopenIsNotTheFirstPage() {
+        val text = "x".repeat(8000)
+        val parked = Locator.reflowStart().withResume(6499, 12, text)
+        assertEquals(6499.0 / 8000.0, parked.progression!!, 0.0001)
+        assertEquals("6499", parked.extras[Locator.CHAR_OFFSET])
+    }
+
     @Test fun aSavedWordIsNotTheStartOfTheBook() {
         val parked = Locator.reflowStart().withResume(6499, 12, "x".repeat(8000))
         assertTrue(ResumePlace.awayFromStart(parked.charOffset(), parked.progression))
@@ -41,5 +48,9 @@ class NavigatorAttachTest {
         assertEquals("h-1.xhtml", ResourceRef.current("h-1.xhtml", "spine/0.xhtml", "h-0.xhtml"))
         assertEquals("h-1.xhtml", SpineOrder.next(listOf("h-0.xhtml", "h-1.xhtml"), "h-0.xhtml"))
         assertEquals(null, SpineOrder.next(listOf("h-0.xhtml", "h-1.xhtml"), "spine/0.xhtml"))
+        val order = listOf("h-0.xhtml", "h-1.xhtml", "h-2.xhtml")
+        assertFalse(ChapterStay.allows("h-2.xhtml", "h-1.xhtml", order, userChose = false))
+        assertTrue(ChapterStay.allows("h-2.xhtml", "h-1.xhtml", order, userChose = true))
+        assertTrue(ChapterStay.allows("h-1.xhtml", "h-2.xhtml", order, userChose = false))
     }
 }

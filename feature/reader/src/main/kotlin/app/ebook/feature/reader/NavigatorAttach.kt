@@ -54,6 +54,21 @@ internal object ResourceRef {
     }
 }
 
+/**
+ * An automatic locator must not walk backward to an earlier spine item.
+ * A tap or an arrow may.
+ */
+internal object ChapterStay {
+    fun allows(current: String, next: String, order: List<String>, userChose: Boolean): Boolean {
+        if (next.isBlank() || current.isBlank() || ResourceRef.same(current, next)) return true
+        if (userChose) return true
+        val held = order.indexOfFirst { ResourceRef.same(it, current) }
+        val target = order.indexOfFirst { ResourceRef.same(it, next) }
+        if (held >= 0 && target >= 0 && target < held) return false
+        return true
+    }
+}
+
 /** Which reading-order item comes after the one on screen. An unknown href is not item 0. */
 internal object SpineOrder {
     fun next(hrefs: List<String>, current: String): String? {

@@ -101,6 +101,7 @@ fun ReadiumEpub(
     var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
     var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
     var arrowUntil by remember { mutableLongStateOf(0L) }
+    var allowHrefUntil by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(file.absolutePath) {
         val held = ReadiumRestore.publication?.takeIf { ReadiumRestore.path == file.absolutePath }
@@ -167,7 +168,9 @@ fun ReadiumEpub(
             canForward = true,
             onTurn = { delta ->
                 val nav = fragment
-                arrowUntil = android.os.SystemClock.uptimeMillis() + 1_500L
+                val now = android.os.SystemClock.uptimeMillis()
+                arrowUntil = now + 1_500L
+                allowHrefUntil = now + 1_500L
                 tapScope.launch {
                     val stayed = if (scroll && nav != null) scrollWithinChapter(nav, delta > 0) else false
                     if (!stayed) {
@@ -295,8 +298,11 @@ fun ReadiumEpub(
     suspend fun chapterForVisible(nav: EpubNavigatorFragment): String {
         val locatedHref = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.href?.toString()
         var chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
+        val order = current.readingOrder.map { it.href.toString() }
+        val userChose = userMoved || android.os.SystemClock.uptimeMillis() < allowHrefUntil
         if (!locatedHref.isNullOrBlank() && chapterHrefNow.value.isNotBlank() &&
-            !ResourceRef.same(chapterHrefNow.value, locatedHref)
+            !ResourceRef.same(chapterHrefNow.value, locatedHref) &&
+            ChapterStay.allows(chapterHrefNow.value, locatedHref, order, userChose)
         ) {
             val focused = narrationNow.value?.focus(locatedHref)
             if (focused == null || !focused.text.any { it.isLetterOrDigit() }) {
@@ -314,6 +320,13 @@ fun ReadiumEpub(
         val nav = fragment ?: return@DisposableEffect onDispose {}
         var lastTapMs = 0L
         var lastTapX = Float.NaN
+        var lastDelivered = 0L
+        fun deliver(chapter: String, found: Pair<String, Int>?) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (found == null || now - lastDelivered < 400L) return
+            lastDelivered = now
+            wordNow.value(chapter, found.second)
+        }
         val listener = object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
                 val now = android.os.SystemClock.uptimeMillis()
@@ -323,15 +336,20 @@ fun ReadiumEpub(
                 }
                 lastTapMs = now
                 lastTapX = point.x
+                allowHrefUntil = now + 1_500L
                 visibleJob.value?.cancel()
                 suppressTurnUntil = now + 800L
                 val element = event.targetElement?.content as? Content.TextElement
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
                 tapScope.launch {
                     val chapter = chapterForVisible(nav)
-                    val found = resolveTap(nav, point.x, point.y, chapter, tapOffset.value)
-                    ebookTts("tap-word word=${found?.first?.take(40)} offset=${found?.second}")
-                    if (found != null) wordNow.value(chapter, found.second)
+                    val raw = runCatching { nav.evaluateJavascript(WordTap.caretScript(point.x, point.y)) }.getOrNull()
+                    val found = WordTap.resolve(chapter, raw)
+                    ebookTts(
+                        "tap-word word=${found?.first?.take(40)} offset=${found?.second} " +
+                            "raw=${WordTap.parseScriptResult(raw)?.take(80)}",
+                    )
+                    deliver(chapter, found)
                 }
                 return true
             }
@@ -349,15 +367,45 @@ fun ReadiumEpub(
                 suppressTurnUntil = android.os.SystemClock.uptimeMillis() + 800L
                 tapScope.launch {
                     val chapter = chapterForVisible(nav)
-                    val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, chapter, tapOffset.value)
+                    val found = resolveTap(nav, point?.x ?: 0f, point?.y ?: 0f, chapter)
                     ebookTts("decoration-word word=${found?.first?.take(40)} offset=${found?.second}")
-                    if (found != null) wordNow.value(chapter, found.second)
+                    deliver(chapter, found)
                 }
                 return true
             }
         }
         nav.addInputListener(listener)
         putTapListenerFirst(nav, listener)
+        val hostView = nav.view
+        val taps = { view: android.view.View ->
+            val fresh = WebViewTaps.attach(view) { web, x, y ->
+                allowHrefUntil = android.os.SystemClock.uptimeMillis() + 1_500L
+                tapScope.launch {
+                    val chapter = chapterForVisible(nav)
+                    val raw = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                        web.evaluateJavascript(WordTap.caretScript(x, y)) { value ->
+                            if (cont.isActive) cont.resume(value) {}
+                        }
+                    }
+                    val found = WordTap.resolve(chapter, raw)
+                    ebookTts(
+                        "tap-word word=${found?.first?.take(40)} offset=${found?.second} " +
+                            "web=${web.url?.take(80)} raw=${WordTap.parseScriptResult(raw)?.take(60)}",
+                    )
+                    deliver(chapter, found)
+                }
+            }
+            fresh.forEach { web ->
+                web.evaluateJavascript(WordTap.tapBridgeScript(), null)
+            }
+            fresh
+        }
+        val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            val view = nav.view ?: return@OnGlobalLayoutListener
+            taps(view)
+        }
+        if (hostView != null) taps(hostView)
+        hostView?.viewTreeObserver?.addOnGlobalLayoutListener(layoutListener)
         tapScope.launch { installTapBridge(nav) }
         nav.addDecorationListener(WORD_GROUP, decoration)
         nav.addDecorationListener(SENTENCE_GROUP, decoration)
@@ -372,6 +420,9 @@ fun ReadiumEpub(
             }
         }
         onDispose {
+            hostView?.viewTreeObserver?.let { observer ->
+                if (observer.isAlive) observer.removeOnGlobalLayoutListener(layoutListener)
+            }
             nav.removeInputListener(listener)
             nav.removeDecorationListener(decoration)
             anchor?.captureVisible = null
@@ -396,7 +447,15 @@ fun ReadiumEpub(
             val visibleHref = runCatching {
                 nav.firstVisibleElementLocator()?.href?.toString()?.substringBefore('#')
             }.getOrNull()
-            val href = ResourceRef.current(visibleHref, rawHref, chapterHrefNow.value)
+            val candidate = ResourceRef.current(visibleHref, rawHref, chapterHrefNow.value)
+            val order = current.readingOrder.map { it.href.toString() }
+            val userChose = userMoved || android.os.SystemClock.uptimeMillis() < allowHrefUntil
+            val href = if (ChapterStay.allows(chapterHrefNow.value, candidate, order, userChose)) {
+                candidate
+            } else {
+                ebookTts("href-keep held=${chapterHrefNow.value} ignored=$candidate")
+                chapterHrefNow.value
+            }
             val located = if (href.isBlank()) ours else ours.copy(href = href)
             latestLocator = located
             val sameHeld = href.isNotBlank() &&
@@ -564,12 +623,9 @@ private suspend fun resolveTap(
     x: Float,
     y: Float,
     chapter: String,
-    near: Int,
 ): Pair<String, Int>? {
     val script = runCatching { nav.evaluateJavascript(WordTap.caretScript(x, y)) }.getOrNull()
-    val hit = WordTap.parseTapHit(script) ?: return null
-    val offset = WordTap.locate(chapter, hit.context, hit.indexInContext, near) ?: return null
-    return hit.word to offset
+    return WordTap.resolve(chapter, script)
 }
 
 /** Scroll one viewport. True when the chapter did not have to change. */
@@ -579,8 +635,27 @@ private suspend fun scrollWithinChapter(nav: EpubNavigatorFragment, forward: Boo
 }
 
 private suspend fun installTapBridge(nav: EpubNavigatorFragment) {
-    val raw = runCatching { nav.evaluateJavascript(WordTap.tapBridgeScript()) }.getOrNull()
-    ebookTts("tap-bridge ${WordTap.parseScriptResult(raw) ?: "none"}")
+    val webs = ArrayList<android.webkit.WebView>()
+    fun walk(view: android.view.View) {
+        if (view is android.webkit.WebView) webs += view
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) walk(view.getChildAt(index))
+        }
+    }
+    nav.view?.let { walk(it) }
+    if (webs.isEmpty()) {
+        val raw = runCatching { nav.evaluateJavascript(WordTap.tapBridgeScript()) }.getOrNull()
+        ebookTts("tap-bridge ${WordTap.parseScriptResult(raw) ?: "none"}")
+        return
+    }
+    webs.forEach { web ->
+        val raw = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            web.evaluateJavascript(WordTap.tapBridgeScript()) { value ->
+                if (cont.isActive) cont.resume(value) {}
+            }
+        }
+        ebookTts("tap-bridge ${WordTap.parseScriptResult(raw) ?: "none"} web=${web.url?.take(60)}")
+    }
 }
 
 private fun putTapListenerFirst(nav: EpubNavigatorFragment, listener: InputListener) {

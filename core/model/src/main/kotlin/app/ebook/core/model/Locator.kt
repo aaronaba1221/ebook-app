@@ -53,7 +53,11 @@ data class Locator(
     fun withResume(charOffset: Int, sentenceIndex: Int, text: String? = null): Locator {
         val context = text?.let { LocatorText.at(it, charOffset) }
         val at = charOffset.coerceAtLeast(0).toString()
+        val fraction = text?.takeIf { it.length > 1 }?.let {
+            (charOffset.coerceAtLeast(0).toDouble() / it.length).coerceIn(0.0, 1.0)
+        }
         return copy(
+            progression = fraction ?: progression,
             extras = extras + mapOf(
                 CHAR_OFFSET to at,
                 SENTENCE_INDEX to sentenceIndex.coerceAtLeast(0).toString(),

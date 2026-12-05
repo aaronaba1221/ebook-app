@@ -149,7 +149,7 @@ class DisplayAndGestureTest {
             xFraction = 0.41f,
             yFraction = 0.52f,
         ))
-        assertEquals(12, PageTap.wordStart(
+        assertEquals(null, PageTap.wordStart(
             listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.1f, 0.5f, 0.2f)),
             xFraction = 0.3f,
             yFraction = 0.85f,
@@ -219,6 +219,14 @@ class DisplayAndGestureTest {
         val place = WordTap.locate(repeated, "how many miles I've fallen", 0, near = repeated.length / 2)
         assertEquals(repeated.indexOf("how many"), place)
         assertEquals(null, WordTap.locate(repeated, "how", 0, near = repeated.length / 2))
+        val second = repeated.lastIndexOf("how")
+        val json = """{"w":"how","c":"how","i":0,"n":$second,"t":${repeated.length}}"""
+        assertEquals(second, WordTap.resolve(repeated, json)?.second)
+        val top = app.ebook.core.formats.PageSpan(0, 5, 0.1f, 0.05f, 0.4f, 0.08f)
+        val low = app.ebook.core.formats.PageSpan(80, 88, 0.1f, 0.80f, 0.4f, 0.84f)
+        assertEquals(0, PageTap.wordStart(listOf(top, low), 0.2f, 0.06f))
+        assertEquals(80, PageTap.wordStart(listOf(top, low), 0.2f, 0.82f))
+        assertEquals(null, PageTap.wordStart(listOf(top, low), 0.2f, 0.5f))
         val line = app.ebook.core.formats.PageSpan(0, 11, 0.1f, 0.2f, 0.9f, 0.28f)
         val tapped = PageTap.wordOnLine("Hello there", listOf(line), 0.2f, 0.24f)
         assertEquals(0, tapped)

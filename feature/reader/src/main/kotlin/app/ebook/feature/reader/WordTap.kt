@@ -91,6 +91,36 @@ object WordTap {
                 }
                 return best;
               }
+              function countBefore(doc, node, index) {
+                var walker = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT, null);
+                var n = 0, total = 0, cur;
+                while ((cur = walker.nextNode())) {
+                  var len = (cur.textContent || "").length;
+                  if (cur === node) n = total + Math.min(index, len);
+                  total += len;
+                }
+                return {n: n, t: total};
+              }
+              function fromCaret(doc, x, y) {
+                if (!doc) return "";
+                var range = doc.caretRangeFromPoint && doc.caretRangeFromPoint(x, y);
+                var node = range && range.startContainer;
+                var index = range ? range.startOffset : 0;
+                if (!node || node.nodeType !== 3) {
+                  var pos = doc.caretPositionFromPoint && doc.caretPositionFromPoint(x, y);
+                  if (pos && pos.offsetNode && pos.offsetNode.nodeType === 3) {
+                    node = pos.offsetNode;
+                    index = pos.offset;
+                  } else {
+                    node = null;
+                  }
+                }
+                if (!node) return "";
+                var packed = pack(node, index);
+                if (!packed) return "";
+                var place = countBefore(doc, node, index);
+                return packed.replace(/\}$/, ',"n":' + place.n + ',"t":' + place.t + '}');
+              }
               function look(doc, x, y) {
                 if (!doc || !doc.elementFromPoint) return "";
                 var el = doc.elementFromPoint(x, y);
@@ -98,25 +128,42 @@ object WordTap {
                   var box = el.getBoundingClientRect();
                   return look(el.contentDocument, x - box.left, y - box.top);
                 }
-                var root = el && el !== doc.body && el !== doc.documentElement ? el : null;
-                var hit = words(doc, root, x, y);
-                if (hit) return hit;
-                var range = doc.caretRangeFromPoint && doc.caretRangeFromPoint(x, y);
-                var node = range && range.startContainer;
-                if (node && node.nodeType !== 3) node = null;
-                var pos = !node && doc.caretPositionFromPoint && doc.caretPositionFromPoint(x, y);
-                if (!node && pos && pos.offsetNode && pos.offsetNode.nodeType === 3) node = pos.offsetNode;
-                if (node && node.parentElement) {
-                  hit = words(doc, node.parentElement, x, y);
-                  if (hit) return hit;
-                }
-                return "";
+                var caret = fromCaret(doc, x, y);
+                if (caret) return caret;
+                var root = el && el !== doc.body && el !== doc.documentElement ? el : (doc.body || null);
+                return words(doc, root, x, y);
               }
               var x = $px, y = $py;
               var dpr = window.devicePixelRatio || 1;
               return look(document, x / dpr, y / dpr) || look(document, x, y) || "";
             })()
         """.trimIndent()
+    }
+
+    /** Character index of the tapped word in the document, and the document's text length. */
+    fun docIndex(raw: String?): Pair<Int, Int>? {
+        val text = parseScriptResult(raw) ?: return null
+        val index = Regex(""""n"\s*:\s*(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val total = Regex(""""t"\s*:\s*(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        return index to total
+    }
+
+    /**
+     * The caret's place in the document picks which copy of a repeated word was tapped.
+     * The old playhead does not.
+     */
+    fun resolve(chapter: String, scriptResult: String?): Pair<String, Int>? {
+        val hit = parseTapHit(scriptResult) ?: return null
+        if (chapter.isEmpty()) return null
+        val (index, total) = docIndex(scriptResult) ?: (0 to 0)
+        val near = if (total > 1) {
+            (index.toDouble() / total * chapter.length).toInt().coerceIn(0, chapter.lastIndex)
+        } else {
+            index.coerceIn(0, chapter.lastIndex)
+        }
+        val fromContext = locate(chapter, hit.context, hit.indexInContext, near)
+        val offset = fromContext ?: VisibleSpeech.indexNear(chapter, hit.word, near)
+        return offset?.let { hit.word to it }
     }
 
     fun parseTapHit(raw: String?): TapHit? {
@@ -290,17 +337,19 @@ object PageTap {
             (span.right - span.left).coerceAtLeast(0f) * (span.bottom - span.top).coerceAtLeast(0f)
         }
         hit(xFraction, yFraction)?.let { return it.start }
-        // Some text layers report PDF user space (origin at the bottom).
-        hit(xFraction, 1f - yFraction)?.let { return it.start }
-        val nearest = words.filter { it.end > it.start }.minByOrNull { span ->
+        // A few pixels of slop, still on the same line. Never mirror the page:
+        // a lower tap must not land on an earlier word.
+        val pad = 0.03f
+        words.filter { span ->
+            span.end > span.start &&
+                xFraction >= span.left - pad && xFraction <= span.right + pad &&
+                yFraction >= span.top - pad && yFraction <= span.bottom + pad
+        }.minByOrNull { span ->
             val dx = xFraction - (span.left + span.right) / 2f
             val dy = yFraction - (span.top + span.bottom) / 2f
             dx * dx + dy * dy
-        } ?: return null
-        val dx = xFraction - (nearest.left + nearest.right) / 2f
-        val dy = yFraction - (nearest.top + nearest.bottom) / 2f
-        if (dx * dx + dy * dy > 0.08f * 0.08f) return null
-        return nearest.start
+        }?.let { return it.start }
+        return null
     }
 
     /**
