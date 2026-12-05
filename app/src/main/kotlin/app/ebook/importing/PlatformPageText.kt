@@ -63,11 +63,19 @@ internal object PlatformPageText {
                 } else {
                     source
                 }
-                if (rects.isEmpty()) {
+                val layout = if (rects.isEmpty()) {
                     PageLayout(spoken, emptyList(), emptyList())
                 } else {
-                    PageLayout.placeLines(spoken, rects, width, height)
+                    PageLayout.fitFractions(PageLayout.placeLines(spoken, rects, width, height))
                 }
+                val first = rects.firstOrNull()
+                android.util.Log.i(
+                    "EbookTts",
+                    "pdf-text page=$index runs=${contents.size} rects=${rects.size} " +
+                        "pagePt=${width.toInt()}x${height.toInt()} words=${layout.words.size} " +
+                        "first=${first?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"}",
+                )
+                layout
             }
         } finally {
             runCatching { renderer.close() }

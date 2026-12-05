@@ -136,7 +136,11 @@ class DeviceBookImporter(private val context: Context) {
         val textFile = File(dir, "pages/text-%04d.txt".format(index + 1))
         val boxFile = File(dir, "pages/boxes-%04d.txt".format(index + 1))
         if (textFile.isFile && boxFile.isFile) {
-            return@withContext PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
+            val cached = PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
+            if (cached.text.isBlank() || cached.words.isNotEmpty() || cached.lines.isNotEmpty()) {
+                return@withContext cached
+            }
+            android.util.Log.i("EbookTts", "pdf-layout reextract page=$index chars=${cached.text.length} boxes=0")
         }
         val source = File(dir, "source.bin")
         val hash = if (source.isFile) sourceHash(book, source) else null

@@ -79,6 +79,20 @@ class RenderingTextTest {
         assertTrue(java.io.File(book.readingCopyPath!!, "speakable.txt").readText().contains("Hello"))
     }
 
+    @Test fun aMismatchedBodyIsRewrittenAndAGenericTitleLosesToTheFileName() {
+        val broken = "<html><body><p>Hello<br>there</p>"
+        val repaired = LibraryMigration.repairMarkup(broken)
+        assertFalse(LibraryMigration.needsMarkupRepair(repaired))
+        assertTrue(repaired.contains("there"))
+        assertEquals(
+            "Alice",
+            LibraryMigration.chooseTitle(
+                "import-123e4567-e89b-12d3-a456-426614174000",
+                listOf("book", LibraryMigration.titleFromSource("content://docs/document/primary:Download/Alice.epub")),
+            ),
+        )
+    }
+
     @Test fun anImportTempNameIsNotTheTitle() {
         val temp = File("import-123e4567-e89b-12d3-a456-426614174000.bin")
         assertEquals("Wonderland", bookTitle("Wonderland.xps", temp, null))

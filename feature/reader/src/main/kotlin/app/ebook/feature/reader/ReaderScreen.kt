@@ -1053,7 +1053,14 @@ private fun PageReader(
                                         ?: layoutNow?.let { PageTap.wordOnLine(it.text, it.lines, x, y) }
                                 }
                                 val now = android.os.SystemClock.uptimeMillis()
-                                ebookTts("page-tap x=${origin.x.toInt()} y=${origin.y.toInt()} word=${word ?: "none"}")
+                                val sample = layoutNow?.words?.firstOrNull()
+                                ebookTts(
+                                    "page-tap x=${origin.x.toInt()} y=${origin.y.toInt()} " +
+                                        "fx=${fractions?.first} fy=${fractions?.second} word=${word ?: "none"} " +
+                                        "boxes=${layoutNow?.words?.size ?: 0} lines=${layoutNow?.lines?.size ?: 0} " +
+                                        "image=${imageNow?.width}x${imageNow?.height} " +
+                                        "first=${sample?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"}",
+                                )
                                 if (now - lastTapMs < 300L) {
                                     pan = Offset.Zero
                                     onZoom(PageZoom.doubleTap(zoom))

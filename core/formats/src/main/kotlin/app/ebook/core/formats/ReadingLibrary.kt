@@ -357,14 +357,29 @@ class ReadingLibrary(private val root: File) {
         if (marker.isFile) return book
         LibraryMigration.repairZip(File(dir, "book.epub"))
         LibraryMigration.repairTree(File(dir, "publication"))
-        val epubTitle = runCatching { EpubPackage.read(File(dir, "book.epub")).title }.getOrNull()
-        val htmlTitle = File(dir, "publication").walkTopDown()
+        if (book.format == app.ebook.core.model.BookFormat.XPS) {
+            val source = File(dir, "source.bin")
+            if (source.isFile) {
+                val parsed = runCatching {
+                    XpsConvert.convert(source, LibraryMigration.titleFromSource(book.sourceUri))
+                }.getOrNull()
+                if (parsed is ImportResult.Ok) writeDocument(dir, parsed.document)
+            }
+        }
+        val htmlFile = File(dir, "publication").walkTopDown()
             .firstOrNull { it.isFile && it.extension.equals("xhtml", true) }
-            ?.let { runCatching { LibraryMigration.htmlTitle(it.readText()) }.getOrNull() }
+        val html = htmlFile?.let { runCatching { it.readText() }.getOrNull() }.orEmpty()
+        val epubTitle = runCatching { EpubPackage.read(File(dir, "book.epub")).title }.getOrNull()
         val meta = readMeta(dir).toMutableMap()
         val chosen = LibraryMigration.chooseTitle(
             book.title,
-            listOf(epubTitle, htmlTitle, meta["title"]?.let { it as? String ?: it.toString() }),
+            listOf(
+                epubTitle,
+                LibraryMigration.htmlTitle(html),
+                LibraryMigration.headingTitle(html),
+                LibraryMigration.titleFromSource(book.sourceUri),
+                meta["title"]?.let { it as? String ?: it.toString() },
+            ),
         )
         val updated = if (chosen == book.title) {
             book

@@ -16,34 +16,67 @@ import java.util.zip.ZipOutputStream
 internal object LibraryMigration {
     private val bareBr = Regex("<br(\\s[^>/]*)?>", RegexOption.IGNORE_CASE)
     private val importId = Regex("(?i)import-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-    const val MARKER = ".library-migrated-v1"
+    const val MARKER = ".library-migrated-v2"
 
     fun looksLikeImportId(title: String): Boolean {
         val leaf = title.trim().substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
         return leaf.startsWith("import-") || importId.containsMatchIn(leaf)
     }
 
+    fun meaningful(title: String?): Boolean {
+        if (title.isNullOrBlank()) return false
+        if (title.equals("book", true)) return false
+        if (looksLikeImportId(title)) return false
+        return bookTitle(null, File("book.bin"), title) != "Book"
+    }
+
     fun chooseTitle(current: String, candidates: List<String?>): String {
-        if (!looksLikeImportId(current) && current.isNotBlank() && current != "Book") return current
+        if (meaningful(current)) return current.trim()
         for (candidate in candidates) {
             val picked = bookTitle(null, File("book.bin"), candidate)
-            if (picked != "Book" && !looksLikeImportId(picked)) return picked
+            if (meaningful(picked)) return picked
         }
         return current.ifBlank { "Book" }
     }
+
+    /** A content URI's last path segment, when it is a real file name. */
+    fun titleFromSource(uri: String?): String? {
+        if (uri.isNullOrBlank()) return null
+        val raw = uri.substringAfterLast('/').substringAfterLast(':')
+        val decoded = runCatching { java.net.URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
+        val leaf = decoded.substringAfterLast('/').substringAfterLast('\\')
+        val picked = bookTitle(leaf, File("book.bin"), null)
+        return picked.takeIf { meaningful(it) }
+    }
+
+    fun headingTitle(html: String): String? =
+        Regex("(?is)<h1[^>]*>(.*?)</h1>").find(html)?.let { htmlToText(it.groupValues[1]) }
+            ?.takeIf { meaningful(it) }
 
     fun htmlTitle(html: String): String? =
         Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.let { htmlToText(it.groupValues[1]) }
             ?.takeIf { it.isNotBlank() }
 
-    fun needsMarkupRepair(html: String): Boolean = bareBr.containsMatchIn(html)
+    fun needsMarkupRepair(html: String): Boolean {
+        if (bareBr.containsMatchIn(html)) return true
+        return countTags(html, "body") || countTags(html, "html")
+    }
+
+    private fun countTags(html: String, name: String): Boolean {
+        val open = Regex("(?i)<$name\\b").findAll(html).count()
+        val close = Regex("(?i)</$name\\b").findAll(html).count()
+        return open != close
+    }
 
     fun repairMarkup(html: String): String {
         if (!needsMarkupRepair(html)) return html
-        return bareBr.replace(html) { match ->
-            val attrs = match.groupValues[1]
-            if (attrs.isBlank()) "<br/>" else "<br$attrs/>"
-        }
+        val document = html.contains("<html", ignoreCase = true) || html.contains("<?xml", ignoreCase = true)
+        val doc = if (document) org.jsoup.Jsoup.parse(html) else org.jsoup.Jsoup.parseBodyFragment(html)
+        doc.outputSettings()
+            .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
+            .escapeMode(org.jsoup.nodes.Entities.EscapeMode.xhtml)
+            .prettyPrint(false)
+        return if (document) doc.outerHtml() else doc.body().html()
     }
 
     /** Rewrites xhtml entries that contain a bare br. Returns true when the zip changed. */
