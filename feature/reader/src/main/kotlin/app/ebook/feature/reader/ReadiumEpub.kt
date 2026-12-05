@@ -105,6 +105,11 @@ fun ReadiumEpub(
     var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
     var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
     var arrowUntil by remember { mutableLongStateOf(0L) }
+    val edgeToken = remember { intArrayOf(0) }
+    var spokeHere by remember { mutableStateOf(false) }
+    LaunchedEffect(speaking) {
+        if (speaking) spokeHere = true
+    }
     var allowHrefUntil by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(file.absolutePath) {
@@ -238,10 +243,12 @@ fun ReadiumEpub(
             val text = chapter?.text.orEmpty()
             val fraction = PlaceHold.progression(opening.charOffset(), text.length, opening.progression)
             val away = ResumePlace.awayFromStart(opening.charOffset(), fraction)
+            // Claim the restore before the delay. A second start of this effect
+            // was applying a different progression and winning.
+            appliedResume = true
             // After layout. An immediate go() leaves the loading art up, and a
             // locator with no progression opens the chapter at the top.
             kotlinx.coroutines.delay(600)
-            appliedResume = true
             if (away && fraction != null) {
                 val href = chapter?.id?.takeIf { it.isNotBlank() } ?: opening.href
                 val target = opening.copy(href = href, progression = fraction)
@@ -497,11 +504,14 @@ fun ReadiumEpub(
                     } else {
                         chapter.spans.lastOrNull()?.locator
                     }
+                    val mine = ++edgeToken[0]
                     // Land after layout, then check the rendered progression. A go() that
                     // arrives before the resource exists opens the chapter at the top.
+                    // A newer arrow cancels this one so its scroll cannot hit the next chapter.
                     tapScope.launch {
                         val script = if (toStart) ViewportScroll.toStartScript() else ViewportScroll.toEndScript()
                         kotlinx.coroutines.delay(700)
+                        if (mine != edgeToken[0]) return@launch
                         if (edgeLocator != null) {
                             val progressed = edgeLocator.copy(
                                 locations = edgeLocator.locations.copy(
@@ -511,11 +521,13 @@ fun ReadiumEpub(
                             runCatching { nav.go(progressed, false) }
                         }
                         kotlinx.coroutines.delay(500)
+                        if (mine != edgeToken[0]) return@launch
                         val progressed = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
                             ?.locations?.progression
                         if (!toStart && (progressed == null || progressed < 0.5)) {
                             runCatching { nav.evaluateJavascript(script) }
                             kotlinx.coroutines.delay(600)
+                            if (mine != edgeToken[0]) return@launch
                             val again = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
                                 ?.locations?.progression
                             if (again == null || again < 0.5) runCatching { nav.evaluateJavascript(script) }
@@ -548,6 +560,7 @@ fun ReadiumEpub(
                 userMoved = false
                 arrowUntil = 0L
                 following = false
+                if (!speaking) spokeHere = false
                 onTurned(located.copy(href = hrefNow), spokenNow)
                 publishVisible(
                     tapScope,
@@ -572,8 +585,14 @@ fun ReadiumEpub(
     LaunchedEffect(narrationEnded) {
         if (narrationEnded) narrationStep++
     }
-    LaunchedEffect(narrationStep, voiceFollow, narration, continueReading) {
+    LaunchedEffect(narrationStep, voiceFollow, narration, continueReading, speaking) {
         if (narrationStep == 0 || narrationStep == consumedStep) return@LaunchedEffect
+        // A page turn while nothing is playing must not start the next chapter.
+        // spokeHere stays set when playback itself reaches the end of the chapter.
+        if (!spokeHere) {
+            consumedStep = narrationStep
+            return@LaunchedEffect
+        }
         if (!continueReading) {
             consumedStep = narrationStep
             return@LaunchedEffect
@@ -606,9 +625,9 @@ fun ReadiumEpub(
         val sameResource = resource == followedResource
         if (highlightOffset <= 1 && sameResource) return@LaunchedEffect
         val progression = span.locator.locations.progression ?: 0.0
-        val quote = span.locator.text.highlight
-        // A bare resource locator has no position. Going there reopens the chapter at the top.
-        if (sameResource && progression < 0.02 && quote.isNullOrBlank() && highlightOffset > 200) return@LaunchedEffect
+        // The span that contains a mid-chapter word often locates the start of that
+        // element. Going there jumps the view to the chapter top.
+        if (progression < 0.08 && highlightOffset > 400) return@LaunchedEffect
         if (href == followedHref) return@LaunchedEffect
         followedHref = href
         following = true

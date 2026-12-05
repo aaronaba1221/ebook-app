@@ -238,8 +238,11 @@ class ReadAloudPlaybackController(
         pauseReason = null
         _isPlaying.value = false
         _isEnded.value = false
-        val startSentence = armed?.let { index -> session.sentences.firstOrNull { it.index == index } }
-            ?: session.sentences.minByOrNull { it.index }
+        val startSentence = when (armed) {
+            null -> session.sentences.minByOrNull { it.index }
+            else -> session.sentences.firstOrNull { it.index == armed }
+                ?: session.sentences.minByOrNull { kotlin.math.abs(it.index - armed) }
+        }
         val offset = if (armed != null && startSentence != null) {
             WordTimingEstimator.wordStartAt(startSentence.request.text, armedAt)
         } else {
@@ -287,7 +290,10 @@ class ReadAloudPlaybackController(
         } else {
             // A collector left running by the previous activity drops every event
             // once its generation no longer matches. Play has to start a new one.
-            readAloudLog("play synthesize index=${_currentSentenceIndex.value}")
+            readAloudLog(
+                "play synthesize index=${_currentSentenceIndex.value} armed=$armedSentence " +
+                    "sentences=${session?.sentences?.size ?: 0}",
+            )
             startCollectionFrom(_currentSentenceIndex.value, abortInFlight = collectJob?.isActive == true)
         }
         return true

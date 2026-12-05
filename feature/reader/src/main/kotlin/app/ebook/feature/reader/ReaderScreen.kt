@@ -1083,6 +1083,11 @@ private fun PageReader(
                                         "fx=${fractions?.first} fy=${fractions?.second} word=${word ?: "none"} " +
                                         "boxes=${layoutNow?.words?.size ?: 0} lines=${layoutNow?.lines?.size ?: 0} " +
                                         "image=${imageNow?.width}x${imageNow?.height} " +
+                                        "src=${app.ebook.core.formats.PageExtractLog.source} " +
+                                        "cache=${app.ebook.core.formats.PageExtractLog.cache} " +
+                                        "rawTop=${app.ebook.core.formats.PageExtractLog.rawTop} " +
+                                        "pageH=${app.ebook.core.formats.PageExtractLog.pageHeight} " +
+                                        "ink=${app.ebook.core.formats.PageExtractLog.inkBands} " +
                                         "first=${sample?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"}",
                                 )
                                 if (now - lastTapMs < 300L) {

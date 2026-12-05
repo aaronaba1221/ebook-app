@@ -26,9 +26,11 @@ internal object ResumePlace {
  */
 internal object PlaceHold {
     fun progression(charOffset: Int, textLength: Int, existing: Double?): Double? {
-        if (existing != null && existing > 0.02) return existing
-        if (textLength <= 1 || charOffset <= 1) return existing
-        return (charOffset.toDouble() / textLength).coerceIn(0.0, 1.0)
+        // The character offset is the place. A leftover progression near 1 opens the last page.
+        if (textLength > 1 && charOffset > 1) {
+            return (charOffset.toDouble() / textLength).coerceIn(0.0, 1.0)
+        }
+        return existing
     }
 
     fun hold(incoming: app.ebook.core.model.Locator, previous: app.ebook.core.model.Locator, userMoved: Boolean): app.ebook.core.model.Locator {

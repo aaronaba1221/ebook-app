@@ -14,6 +14,16 @@ import kotlin.math.min
 /** A line rectangle in page points, before it is mapped onto the view. */
 data class RawRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
+/** What produced the boxes the reader is showing. The page-tap log prints these. */
+object PageExtractLog {
+    @Volatile var source: String = ""
+    @Volatile var cache: String = ""
+    @Volatile var rawTop: Float = Float.NaN
+    @Volatile var pageHeight: Float = Float.NaN
+    @Volatile var inkBands: Int = 0
+    @Volatile var lines: Int = 0
+}
+
 data class PageSpan(
     val start: Int,
     val end: Int,
@@ -329,6 +339,39 @@ data class PageLayout(
             val here = sample(x, y)
             val there = sample(x, (1f - y).coerceIn(0f, 1f))
             return if (there > here) flippedVertically(layout) else layout
+        }
+
+        /**
+         * Put each text line on the ink band of the same index. An extra leading
+         * band is a title the text list skipped, so it is dropped. A single shift
+         * of every box onto the last ink row is not used: that pushed the title
+         * down the page.
+         */
+        fun snapLinesToInk(layout: PageLayout, bands: List<Pair<Float, Float>>): PageLayout {
+            if (layout.lines.isEmpty() || bands.isEmpty()) return layout
+            val lines = layout.lines.sortedBy { it.top }
+            val ink = when {
+                bands.size == lines.size -> bands
+                bands.size == lines.size + 1 -> bands.drop(1)
+                bands.size > lines.size -> bands.takeLast(lines.size)
+                else -> return layout
+            }
+            if (ink.size != lines.size) return layout
+            val assigned = lines.zip(ink)
+            fun place(span: PageSpan): PageSpan {
+                val line = assigned.minByOrNull { (old, _) ->
+                    val center = (old.top + old.bottom) / 2f
+                    val y = (span.top + span.bottom) / 2f
+                    kotlin.math.abs(center - y)
+                } ?: return span
+                val (old, band) = line
+                val oldHeight = (old.bottom - old.top).coerceAtLeast(0.001f)
+                val fraction = ((span.top - old.top) / oldHeight).coerceIn(0f, 1f)
+                val height = (span.bottom - span.top).coerceAtLeast(0.004f)
+                val top = band.first + fraction * (band.second - band.first)
+                return span.copy(top = top.coerceIn(0f, 1f), bottom = (top + height).coerceIn(0f, 1f))
+            }
+            return layout.copy(words = layout.words.map(::place), lines = layout.lines.map(::place))
         }
 
         /**

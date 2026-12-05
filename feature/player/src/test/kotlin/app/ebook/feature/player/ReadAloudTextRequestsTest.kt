@@ -30,6 +30,20 @@ class ReadAloudTextRequestsTest {
         assertTrue(ReadAloudTextRequests.requests("   \n").isEmpty())
     }
 
+    @Test fun aMidChapterOffsetDoesNotSynthesizeSentenceZero() {
+        val sentence = "This is one spoken sentence. "
+        val text = sentence.repeat(400)
+        assertTrue(text.length > 9_000)
+        val plan = ReadAloudTextRequests.plan(text)
+        val offset = 4_500
+        val located = ReadAloudTextRequests.locate(plan, offset)
+        val expected = plan.utterances.indexOfLast { it.sourceRange.start <= offset }
+        assertEquals(expected, located?.first)
+        assertTrue((located?.first ?: 0) > 0)
+        val missed = ReadAloudTextRequests.locate(plan, text.length + 500)
+        assertTrue((missed?.first ?: 0) > 0)
+    }
+
     @Test fun locateKeepsTheNormalisedMapAndSnapsWhitespace() {
         val text = "Hello world. Next."
         val plan = ReadAloudTextRequests.plan(text)

@@ -405,6 +405,12 @@ class MainActivity : FragmentActivity() {
                     val controls = ReadAloudHost.connect(context)
                     val saved = disclosure.playbackSpeed.first()
                     val located = fromSource?.let { ReadAloudTextRequests.locate(plan, it) }
+                    android.util.Log.i(
+                        "EbookTts",
+                        "offset→index offset=${fromSource ?: -1} index=${located?.first ?: "none"} " +
+                            "chars=${text.length} sentences=${plan.utterances.size} " +
+                            "last=${plan.utterances.lastOrNull()?.sourceRange?.end ?: 0}",
+                    )
                     val loadedCount = controls.sentenceCount()
                     val same = bookId != null &&
                         controls.session()?.bookId == bookId &&
@@ -473,7 +479,7 @@ class MainActivity : FragmentActivity() {
                             // Read the tap before notePlace. notePlace used to write offset 0 first,
                             // so a word at 1381 started at the top of the page.
                             val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
-                            val resume = if (fromStart) onThisPage ?: 0 else onThisPage?.takeIf { it > 0 }
+                            val resume = if (fromStart) 0 else onThisPage?.takeIf { it > 0 }
                             val spoken = cue.text
                             val prefix = text.takeWhile { it.isWhitespace() }.length
                             val spokenAt = resume?.minus(prefix)?.coerceAtLeast(0)

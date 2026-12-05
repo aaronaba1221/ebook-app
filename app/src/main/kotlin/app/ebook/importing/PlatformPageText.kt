@@ -50,10 +50,11 @@ internal object PlatformPageText {
                         PdfGlyphLayout.layout(fromObjects, page.width.toFloat(), page.height.toFloat(), yUp = true),
                     )
                     if (laid.words.isNotEmpty()) {
+                        app.ebook.core.formats.PageExtractLog.source = "glyph-matrix"
                         android.util.Log.i(
                             "EbookTts",
-                            "pdf-text page=$index objects=${fromObjects.size} words=${laid.words.size} " +
-                                "pagePt=${page.width}x${page.height}",
+                            "pdf-text page=$index src=glyph-matrix objects=${fromObjects.size} words=${laid.words.size} " +
+                                "pagePt=${page.width}x${page.height} firstTop=${laid.words.minByOrNull { it.start }?.top}",
                         )
                         return laid
                     }
@@ -82,6 +83,7 @@ internal object PlatformPageText {
                 } else {
                     source
                 }
+                app.ebook.core.formats.PageExtractLog.source = "text-bounds"
                 val layout = align(
                     page,
                     when {
@@ -132,6 +134,39 @@ internal object PlatformPageText {
         return PageLayout.fromLineRuns(placed)
     }
 
+    private fun inkBands(bitmap: android.graphics.Bitmap): List<Pair<Float, Float>> {
+        val dark = BooleanArray(bitmap.height)
+        var y = 0
+        while (y < bitmap.height) {
+            var count = 0
+            var x = 0
+            while (x < bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                val red = (pixel shr 16) and 0xFF
+                val green = (pixel shr 8) and 0xFF
+                val blue = pixel and 0xFF
+                if (red < 200 || green < 200 || blue < 200) count++
+                x += 4
+            }
+            dark[y] = count > 2
+            y++
+        }
+        val bands = ArrayList<Pair<Float, Float>>()
+        var row = 0
+        while (row < bitmap.height) {
+            if (!dark[row]) {
+                row++
+                continue
+            }
+            val start = row
+            while (row < bitmap.height && dark[row]) row++
+            if (row - start >= 2) {
+                bands += (start.toFloat() / bitmap.height) to (row.toFloat() / bitmap.height)
+            }
+        }
+        return bands
+    }
+
     private fun firstInkRow(bitmap: android.graphics.Bitmap): Float? {
         var y = 0
         while (y < bitmap.height) {
@@ -165,7 +200,17 @@ internal object PlatformPageText {
             matrix.setScale(widthPx.toFloat() / page.width, heightPx.toFloat() / page.height)
             page.render(bitmap, null, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             val inkTop = firstInkRow(bitmap)
-            if (inkTop != null) return PageLayout.uprightAgainstTopInk(layout, inkTop)
+            val upright = if (inkTop != null) PageLayout.uprightAgainstTopInk(layout, inkTop) else layout
+            val bands = inkBands(bitmap)
+            app.ebook.core.formats.PageExtractLog.inkBands = bands.size
+            app.ebook.core.formats.PageExtractLog.lines = upright.lines.size
+            val first = upright.words.minByOrNull { it.start }
+            app.ebook.core.formats.PageExtractLog.rawTop = first?.top ?: Float.NaN
+            app.ebook.core.formats.PageExtractLog.pageHeight = page.height.toFloat()
+            if (bands.size >= upright.lines.size && upright.lines.isNotEmpty()) {
+                return PageLayout.snapLinesToInk(upright, bands)
+            }
+            return upright
             PageLayout.upright(layout) { x, y ->
                 val px = (x * (bitmap.width - 1)).toInt().coerceIn(0, bitmap.width - 1)
                 val py = (y * (bitmap.height - 1)).toInt().coerceIn(0, bitmap.height - 1)

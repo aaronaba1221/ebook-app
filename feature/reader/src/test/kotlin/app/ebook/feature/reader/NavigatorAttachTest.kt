@@ -66,6 +66,6 @@ class NavigatorAttachTest {
         assertEquals(0.55, PlaceHold.hold(start, kept, userMoved = false).progression)
         assertEquals(0.0, PlaceHold.hold(start, kept, userMoved = true).progression)
         assertEquals(0.4, PlaceHold.progression(3200, 8000, existing = null))
-        assertEquals(0.4, PlaceHold.progression(10, 8000, existing = 0.4))
+        assertEquals(0.4, PlaceHold.progression(3200, 8000, existing = 0.95))
     }
 }

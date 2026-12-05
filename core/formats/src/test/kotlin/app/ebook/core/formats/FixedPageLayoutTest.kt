@@ -251,6 +251,18 @@ class FixedPageLayoutTest {
         assertEquals(0.228f, white, 0.008f)
     }
 
+    @Test fun linesSnapOntoInkBandsInOrderSkippingALeadingTitle() {
+        val lines = listOf(
+            PageSpan(0, 5, 0.1f, 0.10f, 0.8f, 0.12f),
+            PageSpan(6, 11, 0.1f, 0.13f, 0.8f, 0.15f),
+        )
+        val layout = PageLayout("Alice\nWhite", emptyList(), lines)
+        val bands = listOf(0.08f to 0.10f, 0.13f to 0.15f, 0.18f to 0.20f)
+        val snapped = PageLayout.snapLinesToInk(layout, bands)
+        assertEquals(0.13f, snapped.lines.minBy { it.start }.top, 0.001f)
+        assertEquals(0.18f, snapped.lines.maxBy { it.start }.top, 0.001f)
+    }
+
     @Test fun aConstantUpwardBiasSitsBackOnTheInk() {
         val high = PageLayout(
             "Alice",

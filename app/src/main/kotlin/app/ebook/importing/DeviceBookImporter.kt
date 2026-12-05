@@ -133,10 +133,12 @@ class DeviceBookImporter(private val context: Context) {
     suspend fun pageLayout(book: Book, index: Int): PageLayout = withContext(Dispatchers.IO) {
         if (index < 0 || !book.format.isFixedPage()) return@withContext PageLayout.EMPTY
         val dir = book.readingCopyPath?.let(::File) ?: return@withContext PageLayout.EMPTY
-        // v9: pdfium character boxes, not ink-shifted ones. A v8 file sits too low.
-        val textFile = File(dir, "pages/text-v9-%04d.txt".format(index + 1))
-        val boxFile = File(dir, "pages/boxes-v9-%04d.txt".format(index + 1))
+        // v10: glyph lines are snapped onto the rendered ink bands. v9 kept Alice too high.
+        val textFile = File(dir, "pages/text-v10-%04d.txt".format(index + 1))
+        val boxFile = File(dir, "pages/boxes-v10-%04d.txt".format(index + 1))
         if (textFile.isFile && boxFile.isFile) {
+            app.ebook.core.formats.PageExtractLog.cache = "file"
+            app.ebook.core.formats.PageExtractLog.source = "cache"
             val cached = PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
             if (cached.text.isBlank() || cached.words.isNotEmpty() || cached.lines.isNotEmpty()) {
                 return@withContext cached
@@ -146,9 +148,11 @@ class DeviceBookImporter(private val context: Context) {
         val source = File(dir, "source.bin")
         val hash = if (source.isFile) sourceHash(book, source) else null
         if (hash != null) {
-            val textHit = pageDisk().get(hash, "ocr-text-v9", index.toString())
-            val boxHit = pageDisk().get(hash, "ocr-box-v9", index.toString())
+            val textHit = pageDisk().get(hash, "ocr-text-v10", index.toString())
+            val boxHit = pageDisk().get(hash, "ocr-box-v10", index.toString())
             if (textHit != null && boxHit != null) {
+                app.ebook.core.formats.PageExtractLog.cache = "disk"
+                app.ebook.core.formats.PageExtractLog.source = "cache"
                 val layout = PageLayout.fitFractions(PageLayout.decode(textHit.readText(), boxHit.readText()))
                 if (layout.text.isBlank() || layout.words.isNotEmpty() || layout.lines.isNotEmpty()) {
                     textFile.parentFile?.mkdirs()
@@ -159,6 +163,7 @@ class DeviceBookImporter(private val context: Context) {
                 android.util.Log.i("EbookTts", "pdf-layout disk-cache empty boxes page=$index chars=${layout.text.length}")
             }
         }
+        app.ebook.core.formats.PageExtractLog.cache = "fresh"
         val layout = when (book.format) {
             BookFormat.PDF -> pdfLayout(book, index)
             BookFormat.DJVU -> djvuLayout(book, index)
@@ -173,8 +178,8 @@ class DeviceBookImporter(private val context: Context) {
             if (source.isFile) {
                 val hash = sourceHash(book, source)
                 runCatching {
-                    pageDisk().put(hash, "ocr-text-v9", index.toString(), layout.text.toByteArray(Charsets.UTF_8))
-                    pageDisk().put(hash, "ocr-box-v9", index.toString(), layout.encodeBoxes().toByteArray(Charsets.UTF_8))
+                    pageDisk().put(hash, "ocr-text-v10", index.toString(), layout.text.toByteArray(Charsets.UTF_8))
+                    pageDisk().put(hash, "ocr-box-v10", index.toString(), layout.encodeBoxes().toByteArray(Charsets.UTF_8))
                 }
             }
         }
