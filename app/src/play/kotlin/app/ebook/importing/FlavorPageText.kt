@@ -20,12 +20,11 @@ internal object FlavorPageText {
             )
             return laid
         }
-        pdfium.exceptionOrNull()?.let { error ->
-            android.util.Log.i(
-                "EbookTts",
-                "pdf-text page=$index src=pdfium-failed ${error.javaClass.simpleName}:${error.message}",
-            )
-        }
+        val reason = pdfium.exceptionOrNull()?.let { error ->
+            "${error.javaClass.simpleName}:${error.message}"
+        } ?: "empty"
+        android.util.Log.i("EbookTts", "pdf-text page=$index src=pdfium-skipped reason=$reason")
+        app.ebook.core.formats.PageExtractLog.source = "pdfium-skipped:$reason"
         return runCatching { PlatformPageText.layout(pdf, index) }.getOrNull()
     }
 }

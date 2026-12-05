@@ -61,9 +61,20 @@ class ReaderSession(
     private val states = MutableStateFlow(State())
     val state: StateFlow<State> = states.asStateFlow()
 
-    fun restore(locator: Locator) {
-        if (states.value.touched) return
-        states.value = states.value.copy(ready = true, locator = locator, pendingSeek = false)
+    fun restore(locator: Locator, force: Boolean = false) {
+        if (states.value.touched && !force) return
+        val saved = when (locator.readerLayout()) {
+            ReaderLayout.PAGED.name -> ReaderLayout.PAGED
+            ReaderLayout.SCROLL.name -> ReaderLayout.SCROLL
+            else -> states.value.layout
+        }
+        states.value = states.value.copy(
+            ready = true,
+            locator = locator.withReaderLayout(saved.name),
+            layout = saved,
+            pendingSeek = false,
+            touched = if (force) false else states.value.touched,
+        )
     }
 
     fun setContinueWhenTurning(enabled: Boolean) {
@@ -74,7 +85,11 @@ class ReaderSession(
         val changed = layout != states.value.layout
         // Scroll to paged shows a different page. The next Play starts on that page.
         if (touch && changed) playFromVisible = true
-        states.value = states.value.copy(layout = layout, touched = if (touch) true else states.value.touched)
+        states.value = states.value.copy(
+            layout = layout,
+            locator = states.value.locator.withReaderLayout(layout.name),
+            touched = if (touch) true else states.value.touched,
+        )
     }
 
     /** The previous WebView reader. Off by default, so text books open in Readium. */
@@ -197,7 +212,7 @@ class ReaderSession(
                     touched = true,
                     ready = true,
                     pendingSeek = false,
-                    voiceFollow = VoiceFollow.DETACHED,
+                    voiceFollow = if (current.play == Play.PLAYING) VoiceFollow.DETACHED else current.voiceFollow,
                 )
             }
             TurnWhileSpeaking.PAUSE -> {

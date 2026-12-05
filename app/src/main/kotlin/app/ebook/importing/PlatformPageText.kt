@@ -188,7 +188,8 @@ internal object PlatformPageText {
 
     private fun align(page: android.graphics.pdf.PdfRenderer.Page, layout: PageLayout): PageLayout {
         if (layout.words.isEmpty() || page.width <= 0 || page.height <= 0) return layout
-        val widthPx = 180
+        // 180px merges neighbouring lines into one ink band (the device logged ink=1).
+        val widthPx = 800
         val heightPx = (widthPx.toFloat() * page.height / page.width).toInt().coerceAtLeast(1)
         val bitmap = android.graphics.Bitmap.createBitmap(
             widthPx,
@@ -210,24 +211,7 @@ internal object PlatformPageText {
             if (bands.size >= upright.lines.size && upright.lines.isNotEmpty()) {
                 return PageLayout.snapLinesToInk(upright, bands)
             }
-            return upright
-            PageLayout.upright(layout) { x, y ->
-                val px = (x * (bitmap.width - 1)).toInt().coerceIn(0, bitmap.width - 1)
-                val py = (y * (bitmap.height - 1)).toInt().coerceIn(0, bitmap.height - 1)
-                var dark = 0
-                for (dy in -2..2) {
-                    for (dx in -3..3) {
-                        val sx = (px + dx).coerceIn(0, bitmap.width - 1)
-                        val sy = (py + dy).coerceIn(0, bitmap.height - 1)
-                        val pixel = bitmap.getPixel(sx, sy)
-                        val red = (pixel shr 16) and 0xFF
-                        val green = (pixel shr 8) and 0xFF
-                        val blue = pixel and 0xFF
-                        if (red < 210 || green < 210 || blue < 210) dark++
-                    }
-                }
-                dark
-            }
+            upright
         } catch (_: Exception) {
             layout
         } finally {

@@ -23,6 +23,7 @@ object ReadiumRestore {
 
     /** The book the navigator fragment was built for. A later book must not reuse it. */
     @Volatile var fragmentPath: String? = null
+    @Volatile var lastRestoreKey: String? = null
     @Volatile private var container = android.view.View.NO_ID
 
     /** The same id across an activity recreate, so the navigator can find its container. */

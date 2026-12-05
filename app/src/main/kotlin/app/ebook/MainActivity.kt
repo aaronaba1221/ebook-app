@@ -156,6 +156,7 @@ class MainActivity : FragmentActivity() {
                 books = withContext(Dispatchers.IO) { importer.books() }
             }
             var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
+            var boundBook by remember { mutableStateOf<String?>(null) }
             val shelf = books.orEmpty()
             val openBook = shelf.firstOrNull { it.id == openBookId }
             DisposableEffect(openBook?.id, openBook?.format) {
@@ -252,7 +253,8 @@ class MainActivity : FragmentActivity() {
             val pageZoom = place.locator.zoom()
             LaunchedEffect(openBook?.id, openBook?.format, openBook?.lastLocator) {
                 val book = openBook ?: return@LaunchedEffect
-                if (place.touched) return@LaunchedEffect
+                val switching = boundBook != book.id
+                if (place.touched && !switching) return@LaunchedEffect
                 val stored = LocatorMigration.resolve(
                     positions.storedText(book.id),
                     book.lastLocator?.json,
@@ -268,7 +270,8 @@ class MainActivity : FragmentActivity() {
                 } else {
                     stored.copy(href = live.href.ifBlank { stored.href }).withResume(live.charOffset, stored.sentenceIndex(), null)
                 }
-                session.restore(locator)
+                session.restore(locator, force = switching)
+                boundBook = book.id
                 val layout = ReadingMode.opening(
                     book.format.readsAsText(),
                     session.state.value.locator.readerLayout(),
@@ -296,7 +299,7 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(place.ready, place.locator, openBookId) {
                 if (!place.ready) return@LaunchedEffect
                 val id = openBookId ?: return@LaunchedEffect
-                val locator = place.locator
+                val locator = place.locator.withReaderLayout(place.layout.name)
                 positions.writeLocator(id, locator)
                 withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
             }
@@ -396,7 +399,12 @@ class MainActivity : FragmentActivity() {
                 val cachedPlain = chapterPlain
                 scope.launch(Dispatchers.Default) {
                     try {
-                    val plan = if (text == cachedPlain && cachedPlan.utterances.isNotEmpty()) {
+                    val covered = cachedPlan.utterances.lastOrNull()?.sourceRange?.end ?: 0
+                    val plan = if (
+                        text == cachedPlain &&
+                        cachedPlan.utterances.isNotEmpty() &&
+                        covered >= text.length * 8 / 10
+                    ) {
                         cachedPlan
                     } else {
                         ReadAloudTextRequests.plan(text)
@@ -408,7 +416,8 @@ class MainActivity : FragmentActivity() {
                     android.util.Log.i(
                         "EbookTts",
                         "offset→index offset=${fromSource ?: -1} index=${located?.first ?: "none"} " +
-                            "chars=${text.length} sentences=${plan.utterances.size} " +
+                            "href=${session.state.value.locator.href} chars=${text.length} " +
+                            "sentences=${plan.utterances.size} " +
                             "last=${plan.utterances.lastOrNull()?.sourceRange?.end ?: 0}",
                     )
                     val loadedCount = controls.sentenceCount()
@@ -479,7 +488,12 @@ class MainActivity : FragmentActivity() {
                             // Read the tap before notePlace. notePlace used to write offset 0 first,
                             // so a word at 1381 started at the top of the page.
                             val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
-                            val resume = if (fromStart) 0 else onThisPage?.takeIf { it > 0 }
+                            val resume = PdfSpeakOffset.chars(
+                                source,
+                                fromStart,
+                                freshPage = session.pendingPageStart(),
+                                onPage = onThisPage,
+                            )
                             val spoken = cue.text
                             val prefix = text.takeWhile { it.isWhitespace() }.length
                             val spokenAt = resume?.minus(prefix)?.coerceAtLeast(0)
@@ -630,7 +644,8 @@ class MainActivity : FragmentActivity() {
             LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
                 resumed = false
                 val id = openBookId ?: return@LifecycleEventEffect
-                val locator = session.state.value.locator
+                val state = session.state.value
+                val locator = state.locator.withReaderLayout(state.layout.name)
                 scope.launch {
                     positions.writeLocator(id, locator)
                     withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
@@ -638,7 +653,8 @@ class MainActivity : FragmentActivity() {
             }
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 val id = openBookId ?: return@LifecycleEventEffect
-                val locator = session.state.value.locator
+                val state = session.state.value
+                val locator = state.locator.withReaderLayout(state.layout.name)
                 scope.launch {
                     positions.writeLocator(id, locator)
                     withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
@@ -906,6 +922,7 @@ class MainActivity : FragmentActivity() {
                                 chromeVisible = place.chromeVisible,
                                 onToggleChrome = { session.toggleChrome() },
                                 readiumFile = openBook?.let { book ->
+                                    if (boundBook != book.id) return@let null
                                     val copy = book.readingCopyPath
                                         ?.let { java.io.File(it, "book.epub") }
                                         ?.takeIf { it.isFile }

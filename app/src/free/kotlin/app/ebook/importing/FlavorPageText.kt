@@ -7,6 +7,9 @@ import java.io.File
 
 /** Free flavor: framework text runs on API 35, otherwise the caller OCRs. No Pdfium. */
 internal object FlavorPageText {
-    fun embedded(pdf: File, index: Int): PageLayout? =
-        runCatching { PlatformPageText.layout(pdf, index) }.getOrNull()
+    fun embedded(pdf: File, index: Int): PageLayout? {
+        android.util.Log.i("EbookTts", "pdf-text page=$index src=pdfium-skipped reason=free-flavor")
+        app.ebook.core.formats.PageExtractLog.source = "pdfium-skipped:free-flavor"
+        return runCatching { PlatformPageText.layout(pdf, index) }.getOrNull()
+    }
 }

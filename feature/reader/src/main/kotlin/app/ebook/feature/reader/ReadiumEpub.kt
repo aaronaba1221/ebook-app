@@ -246,18 +246,20 @@ fun ReadiumEpub(
             // Claim the restore before the delay. A second start of this effect
             // was applying a different progression and winning.
             appliedResume = true
-            // After layout. An immediate go() leaves the loading art up, and a
-            // locator with no progression opens the chapter at the top.
-            kotlinx.coroutines.delay(600)
+            // After the first locator the web view has a document. One go(); a second
+            // one was leaving the page blank until Play.
             if (away && fraction != null) {
                 val href = chapter?.id?.takeIf { it.isNotBlank() } ?: opening.href
                 val target = opening.copy(href = href, progression = fraction)
-                ebookTts("restore href=${target.href} progression=$fraction offset=${opening.charOffset()}")
-                val readium = target.toReadium()
-                readium?.let { runCatching { nav.go(it, false) } }
-                // submitPreferences reloads the document. Place the locator again once it has.
-                kotlinx.coroutines.delay(700)
-                readium?.let { runCatching { nav.go(it, false) } }
+                val key = "${file.absolutePath}|${target.href}|${opening.charOffset()}|$fraction"
+                if (ReadiumRestore.lastRestoreKey == key) {
+                    ebookTts("restore-skip duplicate href=${target.href} progression=$fraction")
+                } else {
+                    ReadiumRestore.lastRestoreKey = key
+                    ebookTts("restore href=${target.href} progression=$fraction offset=${opening.charOffset()} book=${file.name}")
+                    kotlinx.coroutines.delay(800)
+                    target.toReadium()?.let { runCatching { nav.go(it, false) } }
+                }
             }
             restoring.value = false
         } else {
@@ -522,9 +524,13 @@ fun ReadiumEpub(
                         }
                         kotlinx.coroutines.delay(500)
                         if (mine != edgeToken[0]) return@launch
-                        val progressed = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
-                            ?.locations?.progression
-                        if (!toStart && (progressed == null || progressed < 0.5)) {
+                        val visibleNow = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
+                        val hrefOk = edgeLocator == null || ResourceRef.same(
+                            visibleNow?.href?.toString().orEmpty(),
+                            edgeLocator.href.toString(),
+                        )
+                        val progressed = visibleNow?.locations?.progression
+                        if (!toStart && (!hrefOk || progressed == null || progressed < 0.5)) {
                             runCatching { nav.evaluateJavascript(script) }
                             kotlinx.coroutines.delay(600)
                             if (mine != edgeToken[0]) return@launch
