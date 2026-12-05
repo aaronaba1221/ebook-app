@@ -105,7 +105,7 @@ class LookaheadSynthesisQueue(
      * TextToSpeech cannot resume an utterance; the remainder is a new speak().
      * PCM engines ignore this.
      */
-    private val speakFromChar: () -> Int = { 0 },
+    private val speakFromChar: (Int) -> Int = { 0 },
 ) : SynthesisQueue {
     init {
         require(lookahead >= 0) { "lookahead must be >= 0" }
@@ -195,8 +195,8 @@ class LookaheadSynthesisQueue(
         val speed = playbackSpeed()
         val request = if (speed == sentence.request.speed) sentence.request else sentence.request.copy(speed = speed)
         if (!engine.producesPcm) return synthesizeSelf(sentence, request, emit)
-        val from = speakFromChar().coerceIn(0, request.text.length)
-        val spoken = if (from == 0 || from >= request.text.length) request else request.copy(text = request.text.substring(from))
+        val from = wordCut(request.text, speakFromChar(sentence.index))
+        val spoken = if (from == 0) request else request.copy(text = request.text.substring(from))
         return try {
             val pcm = ShortArrayBuffer()
             var sampleRate = 0
@@ -212,7 +212,7 @@ class LookaheadSynthesisQueue(
                         pcm.append(event.samples)
                         emit(
                             SynthesisQueueEvent.Chunk(
-                                sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = false),
+                                sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = false, cut = from),
                             ),
                         )
                     }
@@ -227,11 +227,7 @@ class LookaheadSynthesisQueue(
                             (relative < lastRelative || (relative == 0L && pcm.size > 0))
                         if (newSentence) sentenceBase = pcm.size.toLong()
                         lastRelative = relative
-                        val shifted = if (from == 0) event.range else app.ebook.core.model.TextRange(
-                            event.range.start + from,
-                            event.range.end + from,
-                        )
-                        wordRanges.add(event.copy(range = shifted, atFrame = sentenceBase + relative))
+                        wordRanges.add(event.copy(atFrame = sentenceBase + relative))
                     }
                     is SpeechEvent.Started, is SpeechEvent.Done -> Unit
                 }
@@ -243,7 +239,7 @@ class LookaheadSynthesisQueue(
             }
             emit(
                 SynthesisQueueEvent.Ready(
-                    sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = true),
+                    sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = true, cut = from),
                 ),
             )
             SynthesizeResult.Sent
@@ -269,7 +265,7 @@ class LookaheadSynthesisQueue(
         request: SpeechRequest,
         emit: suspend (SynthesisQueueEvent) -> Unit,
     ): SynthesizeResult {
-        val from = speakFromChar().coerceIn(0, request.text.length)
+        val from = wordCut(request.text, speakFromChar(sentence.index))
         if (from >= request.text.length && request.text.isNotEmpty()) {
             emit(SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, word = null, finished = true))
             return SynthesizeResult.Sent
@@ -326,16 +322,21 @@ class LookaheadSynthesisQueue(
         sampleRate: Int,
         wordRanges: List<SpeechEvent.WordRange>,
         complete: Boolean,
+        cut: Int = 0,
     ): SynthesizedSentence {
         val frames = pcm.size.toLong()
-        val timing = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
-            timingFromWordRanges(sentence, sampleRate, frames, wordRanges)
+        val spoken = if (cut <= 0) sentence else sentence.copy(
+            request = sentence.request.copy(text = sentence.request.text.substring(cut.coerceAtMost(sentence.request.text.length))),
+        )
+        val built = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
+            timingFromWordRanges(spoken, sampleRate, frames, wordRanges)
         } else {
             // Partial audio still needs a word for every frame, or the pill stays on the first word
             // until the sentence has finished synthesising. A finished sentence with a bad phoneme
             // list still fails, so a mismatched count is not silently ignored.
-            estimatedTiming(sentence, sampleRate, frames, allowMismatch = !complete)
+            estimatedTiming(spoken, sampleRate, frames, allowMismatch = !complete)
         }
+        val timing = shiftTiming(built, cut, sentence.request.text)
         return SynthesizedSentence(
             sentence = sentence,
             pcm = pcm.toShortArray(),
@@ -343,6 +344,27 @@ class LookaheadSynthesisQueue(
             timing = timing,
         )
     }
+}
+
+private fun wordCut(text: String, offset: Int): Int {
+    if (text.isEmpty() || offset <= 0) return 0
+    val at = offset.coerceAtMost(text.length)
+    if (at >= text.length) return 0
+    return WordTimingEstimator.wordStartAt(text, at)
+}
+
+private fun shiftTiming(
+    map: WordTimingEstimator.TimingMap,
+    cut: Int,
+    fullText: String,
+): WordTimingEstimator.TimingMap {
+    if (cut <= 0) return map
+    return map.copy(
+        text = fullText,
+        words = map.words.map { word ->
+            word.copy(range = TextRange(word.range.start + cut, word.range.end + cut))
+        },
+    )
 }
 
 private fun estimatedTiming(

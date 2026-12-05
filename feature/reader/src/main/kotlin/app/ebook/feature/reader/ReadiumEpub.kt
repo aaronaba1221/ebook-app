@@ -69,6 +69,7 @@ fun ReadiumEpub(
     highlightOffset: Int = 0,
     highlight: HighlightSettings = HighlightSettings(),
     voiceFollow: ReaderSession.VoiceFollow = ReaderSession.VoiceFollow.FOLLOWING,
+    speaking: Boolean = false,
     onRejoinVoice: () -> Unit = {},
     artBehind: Boolean = false,
     textPercent: Int = 100,
@@ -98,6 +99,9 @@ fun ReadiumEpub(
     var consumedStep by remember(file.absolutePath) { mutableIntStateOf(0) }
     var followedHref by remember(file.absolutePath) { mutableStateOf<String?>(null) }
     var appliedResume by remember(file.absolutePath) { mutableStateOf(false) }
+    val restoring = remember(file.absolutePath) {
+        mutableStateOf(ResumePlace.awayFromStart(initial.charOffset(), initial.progression))
+    }
     var scrolledLine by remember(file.absolutePath) { mutableStateOf<IntRange?>(null) }
     var latestLocator by remember(file.absolutePath) { mutableStateOf(initial) }
     var arrowUntil by remember { mutableLongStateOf(0L) }
@@ -197,9 +201,6 @@ fun ReadiumEpub(
         val sameBook = ReadiumRestore.fragmentPath == file.absolutePath
         if (restored != null && sameBook && NavigatorAttach.reuse(parentId, view.id, attached)) {
             fragment = restored
-            if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) {
-                opening.toReadium()?.let { runCatching { restored.go(it, false) } }
-            }
             return@LaunchedEffect
         }
         if (restored != null) {
@@ -223,27 +224,38 @@ fun ReadiumEpub(
             return@LaunchedEffect
         }
         fragment = fm.findFragmentByTag(READIUM_TAG) as? EpubNavigatorFragment
-        val opened = fragment
-        if (opened != null && ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) {
-            opening.toReadium()?.let { runCatching { opened.go(it, false) } }
-        }
     }
 
-    LaunchedEffect(fragment, theme, scroll, artBehind, textPercent) {
+    LaunchedEffect(fragment, narration, theme, scroll, artBehind, textPercent) {
         val nav = fragment ?: return@LaunchedEffect
-        // Scroll mode often never emits a new locator, so latestLocator can still
-        // be the cover. Capture the element on screen before the layout rebuilds.
-        val captured = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
         nav.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
         if (artBehind) nav.view?.let { clearReaderBackground(it) }
-        val resume = if (!appliedResume) {
+        if (!appliedResume) {
+            val stream = narration ?: return@LaunchedEffect
+            val chapter = stream.focus(opening.href) ?: stream.start()
+            val text = chapter?.text.orEmpty()
+            val fraction = PlaceHold.progression(opening.charOffset(), text.length, opening.progression)
+            val away = ResumePlace.awayFromStart(opening.charOffset(), fraction)
+            // After layout. An immediate go() leaves the loading art up, and a
+            // locator with no progression opens the chapter at the top.
+            kotlinx.coroutines.delay(600)
             appliedResume = true
-            if (ResumePlace.awayFromStart(initial.charOffset(), initial.progression)) opening.toReadium() else null
+            if (away && fraction != null) {
+                val href = chapter?.id?.takeIf { it.isNotBlank() } ?: opening.href
+                val target = opening.copy(href = href, progression = fraction)
+                ebookTts("restore href=${target.href} progression=$fraction offset=${opening.charOffset()}")
+                val readium = target.toReadium()
+                readium?.let { runCatching { nav.go(it, false) } }
+                // submitPreferences reloads the document. Place the locator again once it has.
+                kotlinx.coroutines.delay(700)
+                readium?.let { runCatching { nav.go(it, false) } }
+            }
+            restoring.value = false
         } else {
-            null
+            kotlinx.coroutines.delay(200)
+            val target = runCatching { nav.firstVisibleElementLocator() }.getOrNull() ?: latestLocator.toReadium()
+            if (target != null) nav.go(target, false)
         }
-        val target = resume ?: captured ?: latestLocator.toReadium()
-        if (target != null) nav.go(target, false)
     }
 
     val tapSpans = rememberUpdatedState(spans)
@@ -427,12 +439,14 @@ fun ReadiumEpub(
         var seen = false
         nav.currentLocator.collect { raw ->
             val ours = raw.toOurs() ?: return@collect
-            if (!seen && ResumePlace.awayFromStart(initial.charOffset(), initial.progression) &&
+            if (!seen && restoring.value &&
+                ResumePlace.awayFromStart(initial.charOffset(), initial.progression) &&
                 ours.charOffset() + 1 < initial.charOffset()
             ) {
+                // The navigator emits the chapter start before the saved progression
+                // is applied. Ignore it. Going to that href opens the top.
                 seen = true
                 following = true
-                opening.toReadium()?.let { runCatching { nav.go(it, false) } }
                 return@collect
             }
             val rawHref = raw.href.toString().substringBefore('#')
@@ -461,6 +475,7 @@ fun ReadiumEpub(
             if (!sameHeld && chapter == null) {
                 ebookTts("focus-miss href=$href raw=$rawHref visible=$visibleHref held=${chapterHrefNow.value}")
             }
+            var reportDelay = 0L
             if (chapter != null) {
                 val previous = chapterHrefNow.value
                 val orderNow = current.readingOrder.map { it.href.toString() }
@@ -470,16 +485,28 @@ fun ReadiumEpub(
                 chapterHrefNow.value = chapter.id
                 if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
                 val userArrow = android.os.SystemClock.uptimeMillis() < arrowUntil
-                if (ChapterEdge.shouldReset(userArrow, fromIndex, toIndex)) {
-                    val script = if (ChapterEdge.toStart(fromIndex, toIndex)) {
-                        ViewportScroll.toStartScript()
+                val edge = ChapterEdge.shouldReset(userArrow, fromIndex, toIndex)
+                if (edge) reportDelay = 1_800L
+                if (edge) {
+                    val toStart = ChapterEdge.toStart(fromIndex, toIndex)
+                    val edgeLocator = if (toStart) {
+                        chapter.spans.firstOrNull()?.locator
                     } else {
-                        ViewportScroll.toEndScript()
+                        chapter.spans.lastOrNull()?.locator
                     }
-                    // After the new resource has laid out, once. Not on rotate or restore.
+                    // After the new resource has laid out. Not on rotate or restore.
                     tapScope.launch {
-                        kotlinx.coroutines.delay(700)
-                        if (android.os.SystemClock.uptimeMillis() < arrowUntil + 2_000L) {
+                        val script = if (toStart) ViewportScroll.toStartScript() else ViewportScroll.toEndScript()
+                        repeat(3) { attempt ->
+                            kotlinx.coroutines.delay(if (attempt == 0) 450L else 550L)
+                            if (edgeLocator != null) {
+                                val progressed = edgeLocator.copy(
+                                    locations = edgeLocator.locations.copy(
+                                        progression = if (toStart) 0.0 else 0.995,
+                                    ),
+                                )
+                                runCatching { nav.go(progressed, false) }
+                            }
                             runCatching { nav.evaluateJavascript(script) }
                         }
                     }
@@ -498,6 +525,7 @@ fun ReadiumEpub(
                 arrow = now < arrowUntil,
                 following = following,
                 scroll = scroll,
+                restoring = restoring.value,
             )
             seen = true
             if (turn) {
@@ -512,10 +540,13 @@ fun ReadiumEpub(
                     tokenNow.value(),
                     reportVisible.value,
                     chapter?.id,
+                    // A chapter crossing scrolls after layout. Read the rendered position then.
+                    delayMs = reportDelay,
                 )
             } else {
                 if (following) following = false
-                onMoved(located)
+                val reported = if (restoring.value) PlaceHold.hold(located, initial, userMoved = false) else located
+                onMoved(reported)
             }
         }
     }
@@ -543,11 +574,13 @@ fun ReadiumEpub(
         onNarrationChapter(next.text, target)
     }
 
-    LaunchedEffect(fragment, spans, highlightOffset, voiceFollow) {
+    LaunchedEffect(fragment, spans, highlightOffset, voiceFollow, speaking) {
         val nav = fragment ?: return@LaunchedEffect
-        if (voiceFollow != ReaderSession.VoiceFollow.FOLLOWING || spans.isEmpty()) return@LaunchedEffect
+        if (!speaking || voiceFollow != ReaderSession.VoiceFollow.FOLLOWING || spans.isEmpty()) return@LaunchedEffect
         val span = spans.firstOrNull { highlightOffset in it.range } ?: return@LaunchedEffect
         val href = span.locator.href.toString()
+        val held = chapterHrefNow.value
+        if (held.isNotBlank() && !ResourceRef.same(held, href)) return@LaunchedEffect
         // A pause can report offset 0 on the chapter already on screen.
         // Following that jumps the viewport to the start. A new resource still moves.
         val resource = href.substringBefore('#')
@@ -566,6 +599,7 @@ fun ReadiumEpub(
 
     val liveSpans = rememberUpdatedState(spans)
     val liveOffset = rememberUpdatedState(highlightOffset)
+    val playingNow = rememberUpdatedState(speaking)
     LaunchedEffect(fragment, theme, highlight, scroll) {
         val nav = fragment ?: return@LaunchedEffect
         val gate = DecorationApplicator()
@@ -607,7 +641,7 @@ fun ReadiumEpub(
                 ) { nav.applyDecorations(it, LINE_GROUP) }
                 val spoken = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
                     ?: plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
-                if (spoken != null && SpokenFollow.moveViewport(scroll, scrolledLine, spoken) && here != null) {
+                if (spoken != null && SpokenFollow.moveViewport(scroll, playingNow.value, scrolledLine, spoken) && here != null) {
                     scrolledLine = spoken
                     following = true
                     nav.go(narrowed(here, spoken), false)
@@ -697,9 +731,11 @@ private fun publishVisible(
     token: Int,
     onVisible: (String, Int, Int) -> Unit,
     chapterHref: String? = null,
+    delayMs: Long = 0L,
 ) {
     if (chapter.isBlank()) return
     scope.launch {
+        if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
         val offset = readVisibleOffset(nav, chapter, chapterHref) ?: run {
             ebookTts("page-start offset=none chars=${chapter.length}")
             return@launch

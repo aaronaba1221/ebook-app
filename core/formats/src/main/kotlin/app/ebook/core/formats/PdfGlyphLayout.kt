@@ -99,8 +99,8 @@ object PdfGlyphLayout {
                     next != null && next.left > run.left + 0.4f -> next.left - run.left
                     else -> (text.length * size * 0.5f).coerceAtLeast(size * 0.4f)
                 }
-                val topPt = if (yUp) pageHeight - (run.baseline + size * 0.8f) else run.baseline - size * 0.8f
-                val bottomPt = if (yUp) pageHeight - (run.baseline - size * 0.2f) else run.baseline + size * 0.2f
+                val topPt = topPoint(run.baseline, size, pageHeight, yUp)
+                val bottomPt = bottomPoint(run.baseline, size, pageHeight, yUp)
                 val span = PageSpan(
                     start = 0,
                     end = 0,
@@ -127,6 +127,26 @@ object PdfGlyphLayout {
         }
         if (placed.isEmpty()) return PageLayout.EMPTY
         return PageLayout.fromLineRuns(placed)
+    }
+
+    /**
+     * Glyph top in page points, origin at the top of the bitmap.
+     * PDF user space measures the baseline from the bottom, and the ink starts
+     * one ascent above that baseline. Helvetica's ascent is about 0.72 em.
+     */
+    fun topFraction(baseline: Float, fontSize: Float, pageHeight: Float): Float {
+        if (pageHeight <= 0f) return 0f
+        return (topPoint(baseline, fontSize, pageHeight, yUp = true) / pageHeight).coerceIn(0f, 1f)
+    }
+
+    private fun topPoint(baseline: Float, fontSize: Float, pageHeight: Float, yUp: Boolean): Float {
+        val ascent = fontSize.coerceAtLeast(1f) * 0.72f
+        return if (yUp) pageHeight - (baseline + ascent) else baseline - ascent
+    }
+
+    private fun bottomPoint(baseline: Float, fontSize: Float, pageHeight: Float, yUp: Boolean): Float {
+        val descent = fontSize.coerceAtLeast(1f) * 0.2f
+        return if (yUp) pageHeight - (baseline - descent) else baseline + descent
     }
 
     /** Android [android.graphics.Matrix] values, or a 6-number PDF text matrix. */

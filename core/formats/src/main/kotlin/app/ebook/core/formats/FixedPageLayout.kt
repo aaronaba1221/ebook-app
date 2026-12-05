@@ -331,6 +331,23 @@ data class PageLayout(
             return if (there > here) flippedVertically(layout) else layout
         }
 
+        /**
+         * A constant upward bias (the baseline was read a few lines too high) is
+         * removed by seating the last line on the last ink. A large gap is a
+         * mirror, which [uprightAgainstTopInk] handles, and is left alone.
+         */
+        fun anchorToInk(layout: PageLayout, inkBottom: Float): PageLayout {
+            if (layout.lines.isEmpty()) return layout
+            val last = layout.lines.maxOf { it.bottom }
+            val shift = inkBottom - last
+            if (kotlin.math.abs(shift) < 0.008f || kotlin.math.abs(shift) > 0.15f) return layout
+            fun move(span: PageSpan) = span.copy(
+                top = (span.top + shift).coerceIn(0f, 1f),
+                bottom = (span.bottom + shift).coerceIn(0f, 1f),
+            )
+            return layout.copy(words = layout.words.map(::move), lines = layout.lines.map(::move))
+        }
+
         /** The first word of the page should sit on the first line of ink, not its mirror. */
         fun uprightAgainstTopInk(layout: PageLayout, inkTop: Float): PageLayout {
             val word = layout.words.minByOrNull { it.start } ?: return layout

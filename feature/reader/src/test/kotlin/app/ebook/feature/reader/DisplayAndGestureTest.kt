@@ -120,7 +120,8 @@ class DisplayAndGestureTest {
         val lineAtSecond = atSecond.single { it.kind == DecorationKind.LINE }.range
         val lineAtSpoken = atSpoken.single { it.kind == DecorationKind.LINE }.range
         assertEquals(lineAtSecond, lineAtSpoken)
-        assertFalse(SpokenFollow.moveViewport(scrollMode = true, previousLine = lineAtSecond, spokenLine = lineAtSpoken))
+        assertFalse(SpokenFollow.moveViewport(scrollMode = true, playing = true, previousLine = lineAtSecond, spokenLine = lineAtSpoken))
+        assertFalse(SpokenFollow.moveViewport(scrollMode = true, playing = false, previousLine = lineAtSecond, spokenLine = lineAtSpoken))
         assertTrue(text.substring(lineAtSecond).contains("second"))
         assertFalse(text.substring(lineAtSecond).contains("About"))
     }
@@ -253,11 +254,34 @@ class DisplayAndGestureTest {
         assertEquals(hello.bottom, painted.bottom)
     }
 
+    @Test fun aTapUsesTheFittedImageNotTheView() {
+        val frame = PageTap.frame(2000f, 2625f, 1045, 1600, topInset = 0f)
+        assertTrue(frame != null)
+        assertTrue(frame!!.height < 2625f || frame.width < 2000f)
+        val fractions = PageTap.fractions(
+            tapX = frame.left + frame.width / 2f,
+            tapY = frame.top + frame.height * 0.5f,
+            boxWidth = 2000f,
+            imageWidth = 1045,
+            imageHeight = 1600,
+            zoom = 1f,
+            panX = 0f,
+            panY = 0f,
+            viewHeight = 2625f,
+        )
+        assertEquals(0.5f, fractions?.first ?: -1f, 0.02f)
+        assertEquals(0.5f, fractions?.second ?: -1f, 0.02f)
+        assertEquals(
+            null,
+            PageTap.wordStart(listOf(app.ebook.core.formats.PageSpan(0, 4, 0.2f, 0.2f, 0.99f, 0.3f)), 0.96f, 0.25f),
+        )
+    }
+
     @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {
         val first = 0 until 6
         val second = 7 until 20
-        assertTrue(SpokenFollow.moveViewport(scrollMode = true, previousLine = first, spokenLine = second))
-        assertFalse(SpokenFollow.moveViewport(scrollMode = false, previousLine = first, spokenLine = second))
-        assertFalse(SpokenFollow.moveViewport(scrollMode = true, previousLine = second, spokenLine = second))
+        assertTrue(SpokenFollow.moveViewport(scrollMode = true, playing = true, previousLine = first, spokenLine = second))
+        assertFalse(SpokenFollow.moveViewport(scrollMode = false, playing = true, previousLine = first, spokenLine = second))
+        assertFalse(SpokenFollow.moveViewport(scrollMode = true, playing = true, previousLine = second, spokenLine = second))
     }
 }

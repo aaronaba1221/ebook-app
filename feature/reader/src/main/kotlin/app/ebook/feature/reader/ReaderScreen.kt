@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -366,6 +368,7 @@ fun ReaderScreen(
                             highlightOffset = highlightOffset,
                             highlight = chrome.highlight,
                             voiceFollow = voiceFollow,
+                            speaking = chrome.speaking,
                             onRejoinVoice = onRejoinVoice,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
@@ -994,7 +997,16 @@ private fun PageReader(
                     val current = currentZoom
                     val next = PageZoom.clamp(current * zoomChange)
                     val aspect = bitmap?.let { image ->
-                        if (image.width > 0) image.height.toFloat() / image.width else 1.4f
+                        val fitted = PageTap.frame(
+                            widthPx.toFloat(),
+                            heightPx.toFloat().coerceAtLeast(1f),
+                            image.width,
+                            image.height,
+                            0f,
+                        )
+                        if (fitted != null && fitted.width > 0f) fitted.height / fitted.width
+                        else if (image.width > 0) image.height.toFloat() / image.width
+                        else 1.4f
                     } ?: 1.4f
                     val moved = PageZoom.zoomAbout(
                         current,
@@ -1020,7 +1032,7 @@ private fun PageReader(
                     if (next != current) onZoom(next)
                 }
             }
-            .pointerInput(safe, count, zoom, topInset) {
+            .pointerInput(safe, count, zoom, topInset, widthPx, heightPx) {
                 // Initial pass so a transform gesture cannot swallow the tap.
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
@@ -1044,13 +1056,15 @@ private fun PageReader(
                                 } else {
                                     PageTap.fractions(
                                         origin.x,
-                                        origin.y - topInset.toPx(),
+                                        origin.y,
                                         size.width.toFloat(),
                                         imageNow.width,
                                         imageNow.height,
                                         zoom,
                                         tapPan.value.x,
                                         tapPan.value.y,
+                                        viewHeight = size.height.toFloat(),
+                                        topInset = topInset.toPx(),
                                     )
                                 }
                                 val pageText = layoutNow?.text.orEmpty().ifBlank { spokenText }
@@ -1119,12 +1133,31 @@ private fun PageReader(
             val wordBoxes = if (layout == null || wordRange == null) emptyList() else layout.words.filter { it.overlaps(wordRange) }
             val lineBox = if (layout == null || lineRange == null) null else layout.lines.firstOrNull { it.overlaps(lineRange) }
             val pageColor = if (pageDark) Color.Black else Color.White
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val insetPx = with(density) { topInset.toPx() }
+            val fitted = PageTap.frame(
+                widthPx.toFloat().coerceAtLeast(1f),
+                heightPx.toFloat().coerceAtLeast(1f),
+                image.width,
+                image.height,
+                insetPx,
+            )
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .padding(top = topInset)
+                    .offset {
+                        androidx.compose.ui.unit.IntOffset(
+                            (fitted?.left ?: 0f).toInt(),
+                            (fitted?.top ?: insetPx).toInt(),
+                        )
+                    }
+                    .then(
+                        if (fitted != null) {
+                            with(density) { Modifier.size(fitted.width.toDp(), fitted.height.toDp()) }
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                    )
                     .background(pageColor)
-                    .align(Alignment.TopCenter)
                     .graphicsLayer {
                         scaleX = zoom
                         scaleY = zoom
@@ -1134,11 +1167,7 @@ private fun PageReader(
                     },
             ) {
                 if (throughArt) {
-                    Canvas(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(image.width.coerceAtLeast(1).toFloat() / image.height.coerceAtLeast(1)),
-                    ) {
+                    Canvas(Modifier.fillMaxSize()) {
                         // An opaque page. Multiply/Screen let the decorative art tint the letters.
                         drawRect(pageColor)
                         drawImage(
@@ -1154,9 +1183,9 @@ private fun PageReader(
                     Image(
                         bitmap = image.asImageBitmap(),
                         contentDescription = "Page ${safe + 1}",
-                        contentScale = ContentScale.FillWidth,
+                        contentScale = ContentScale.FillBounds,
                         alignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
                 if (layout != null && highlight != Color.Unspecified &&

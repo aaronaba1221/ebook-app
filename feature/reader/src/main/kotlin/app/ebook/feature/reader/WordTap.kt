@@ -315,7 +315,7 @@ object ViewportScroll {
                 view.scrollTo(0, Math.min(Math.max(0, max), y + step));
                 return "page";
               }
-              if (y <= 4) return "chapter";
+              if (y <= Math.max(24, Math.floor(step * 0.25))) return "chapter";
               view.scrollTo(0, Math.max(0, y - step));
               return "page";
             })()
@@ -349,7 +349,32 @@ object ViewportScroll {
 
 /** A tap on a fixed page. A word starts narration there. Empty page space does not. */
 object PageTap {
+    data class Frame(val left: Float, val top: Float, val width: Float, val height: Float)
+
+    /**
+     * Where the page bitmap is drawn. Fit the whole page inside the view:
+     * bars on the sides or below, never a fraction of the view itself.
+     * The image stays at the top, which is where the reader draws it.
+     */
+    fun frame(
+        viewWidth: Float,
+        viewHeight: Float,
+        imageWidth: Int,
+        imageHeight: Int,
+        topInset: Float,
+    ): Frame? {
+        if (viewWidth <= 0f || imageWidth <= 0 || imageHeight <= 0) return null
+        val availH = (viewHeight - topInset).coerceAtLeast(1f)
+        val naturalH = viewWidth * imageHeight / imageWidth.toFloat()
+        val height = naturalH.coerceAtMost(availH)
+        val width = height * imageWidth / imageHeight.toFloat()
+        val left = ((viewWidth - width) / 2f).coerceAtLeast(0f)
+        return Frame(left, topInset, width, height)
+    }
+
     fun wordStart(words: List<PageSpan>, xFraction: Float, yFraction: Float): Int? {
+        // The outer margin is not a word, even when a line box runs into it.
+        if (xFraction < 0.04f || xFraction > 0.94f) return null
         fun hit(x: Float, y: Float): PageSpan? = words.filter { span ->
             span.end > span.start &&
                 x >= span.left && x <= span.right &&
@@ -357,13 +382,7 @@ object PageTap {
         }.minByOrNull { span ->
             (span.right - span.left).coerceAtLeast(0f) * (span.bottom - span.top).coerceAtLeast(0f)
         }
-        hit(xFraction, yFraction)?.let { span ->
-            if (xFraction < 0.04f || xFraction > 0.94f) {
-                val center = (span.left + span.right) / 2f
-                if (kotlin.math.abs(center - xFraction) > 0.08f) return null
-            }
-            return span.start
-        }
+        hit(xFraction, yFraction)?.let { return it.start }
         // A few pixels of slop, still on the same line. Never mirror the page:
         // a lower tap must not land on an earlier word.
         val pad = 0.008f
@@ -416,12 +435,20 @@ object PageTap {
         zoom: Float,
         panX: Float,
         panY: Float,
+        viewHeight: Float = 0f,
+        topInset: Float = 0f,
     ): Pair<Float, Float>? {
         if (boxWidth <= 0f || imageWidth <= 0 || imageHeight <= 0 || zoom <= 0f) return null
-        val x = (tapX - panX) / zoom
-        val y = (tapY - panY) / zoom
-        val contentHeight = boxWidth * imageHeight.toFloat() / imageWidth
-        if (x < 0f || y < 0f || x > boxWidth || y > contentHeight) return null
-        return (x / boxWidth) to (y / contentHeight)
+        val fitted = frame(
+            boxWidth,
+            if (viewHeight > 0f) viewHeight else boxWidth * imageHeight / imageWidth.toFloat(),
+            imageWidth,
+            imageHeight,
+            topInset,
+        ) ?: return null
+        val x = (tapX - panX) / zoom - fitted.left
+        val y = (tapY - panY) / zoom - fitted.top
+        if (x < 0f || y < 0f || x > fitted.width || y > fitted.height) return null
+        return (x / fitted.width) to (y / fitted.height)
     }
 }

@@ -77,8 +77,9 @@ internal object LocatorTurns {
         arrow: Boolean,
         following: Boolean,
         scroll: Boolean,
+        restoring: Boolean = false,
     ): Boolean {
-        if (firstEvent || suppressed || following) return false
+        if (firstEvent || suppressed || following || restoring) return false
         if (userMoved || arrow) return true
         return !scroll
     }

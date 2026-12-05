@@ -19,6 +19,30 @@ internal object ResumePlace {
         charOffset > 1 || (progression ?: 0.0) > 0.02
 }
 
+/**
+ * The navigator's first locator is the chapter start. It must not replace a
+ * saved progression, and a character offset has to become a progression when
+ * the saved one was dropped.
+ */
+internal object PlaceHold {
+    fun progression(charOffset: Int, textLength: Int, existing: Double?): Double? {
+        if (existing != null && existing > 0.02) return existing
+        if (textLength <= 1 || charOffset <= 1) return existing
+        return (charOffset.toDouble() / textLength).coerceIn(0.0, 1.0)
+    }
+
+    fun hold(incoming: app.ebook.core.model.Locator, previous: app.ebook.core.model.Locator, userMoved: Boolean): app.ebook.core.model.Locator {
+        val merged = incoming.carrySpokenPlace(previous)
+        if (userMoved || !ResourceRef.same(incoming.href, previous.href)) return merged
+        val incomingStart = (incoming.progression ?: 0.0) < 0.02
+        val kept = previous.charOffset() > 1 || (previous.progression ?: 0.0) > 0.02
+        if (incomingStart && kept) {
+            return merged.copy(progression = previous.progression ?: merged.progression)
+        }
+        return merged
+    }
+}
+
 /** Spine hrefs differ by directory prefix, encoding, and a leading slash. */
 internal object ResourceRef {
     fun normalize(href: String): String {

@@ -156,8 +156,8 @@ object DecorationPlanner {
  * Paged mode leaves the page where it is and only moves the mark.
  */
 object SpokenFollow {
-    fun moveViewport(scrollMode: Boolean, previousLine: IntRange?, spokenLine: IntRange): Boolean =
-        scrollMode && !spokenLine.isEmpty() && spokenLine != previousLine
+    fun moveViewport(scrollMode: Boolean, playing: Boolean, previousLine: IntRange?, spokenLine: IntRange): Boolean =
+        playing && scrollMode && !spokenLine.isEmpty() && spokenLine != previousLine
 }
 
 /**

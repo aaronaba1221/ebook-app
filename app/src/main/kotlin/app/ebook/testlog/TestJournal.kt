@@ -209,6 +209,13 @@ object TestMatch {
     fun page(text: String): Int? = Regex("page\\s+(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull()
 }
 
+fun stampedCommit(context: android.content.Context, fallback: String): String {
+    val fromAsset = runCatching {
+        context.assets.open("git-sha.txt").bufferedReader().use { it.readText().trim() }
+    }.getOrNull()
+    return fromAsset?.takeIf { it.length >= 7 && it.all { ch -> ch.isLetterOrDigit() } } ?: fallback
+}
+
 object TestReport {
     fun format(
         header: TestReportHeader,

@@ -177,6 +177,26 @@ tasks.configureEach {
     }
 }
 
+// BuildConfig.GIT_SHA is fixed when Gradle configures, so an incremental assemble
+// can stamp an older commit. The asset is written at execution time from HEAD.
+val gitShaDir = file("build/generated/gitSha")
+val writeGitSha = tasks.register("writeGitSha") {
+    outputs.file(gitShaDir.resolve("git-sha.txt"))
+    outputs.upToDateWhen { false }
+    doLast {
+        val proc = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val sha = proc.inputStream.bufferedReader().readText().trim().filter { it.isLetterOrDigit() }
+        proc.waitFor()
+        gitShaDir.mkdirs()
+        gitShaDir.resolve("git-sha.txt").writeText(if (sha.length >= 7) sha else "unknown")
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(gitShaDir)
+tasks.named("preBuild").configure { dependsOn(writeGitSha) }
+
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }

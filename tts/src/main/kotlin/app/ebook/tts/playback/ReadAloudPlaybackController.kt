@@ -82,12 +82,15 @@ class ReadAloudPlaybackController(
     private var armedSentence: Int? = null
     private var armedChar: Int = 0
 
+    /** Only this sentence is cut. Later prefetched sentences start at the first word. */
+    private var cutSentence: Int? = null
+
     private val queue = LookaheadSynthesisQueue(
         engine,
         lookahead,
         prefetchEnabled,
         playbackSpeed = { speedFactor },
-        speakFromChar = { resumeCharOffset },
+        speakFromChar = { index -> if (index == cutSentence) resumeCharOffset else 0 },
     )
 
     private val _isPlaying = MutableStateFlow(false)
@@ -243,6 +246,7 @@ class ReadAloudPlaybackController(
             0
         }
         resumeCharOffset = offset
+        cutSentence = if (offset > 0) startSentence?.index else null
         pendingWord = if (armed != null && startSentence != null) PendingWordSeek(startSentence.index, offset) else null
         _currentSentenceIndex.value = startSentence?.index ?: 0
         if (startSentence != null && offset > 0) pinWord(startSentence, offset)
@@ -384,7 +388,13 @@ class ReadAloudPlaybackController(
     private fun skipToSentenceNow(index: Int, fromPlayheadEnd: Boolean = false) {
         val sentences = session?.sentences ?: return
         val keepWord = pendingWord?.takeIf { it.sentenceIndex == index }
-        if (keepWord == null) resumeCharOffset = 0 else resumeCharOffset = keepWord.charOffset
+        if (keepWord == null) {
+            resumeCharOffset = 0
+            if (cutSentence != index) cutSentence = null
+        } else {
+            resumeCharOffset = keepWord.charOffset
+            cutSentence = index
+        }
         if (sentences.isEmpty()) {
             finishChapter()
             return
@@ -749,6 +759,7 @@ class ReadAloudPlaybackController(
 
     private fun seekSelfPlaying(target: QueuedSentence, offset: Int) {
         resumeCharOffset = offset
+        cutSentence = if (offset > 0) target.index else null
         pendingSeekFrame = null
         pendingWord = PendingWordSeek(target.index, offset)
         pinWord(target, offset)
@@ -765,6 +776,7 @@ class ReadAloudPlaybackController(
         if (event.index != _currentSentenceIndex.value) return
         val sentence = session?.sentences?.firstOrNull { it.index == event.index } ?: return
         if (event.finished) {
+            if (event.index == cutSentence) cutSentence = null
             resumeCharOffset = 0
             if (playWhenReady) skipToSentence(event.index + 1, fromPlayheadEnd = true)
             return
@@ -772,6 +784,7 @@ class ReadAloudPlaybackController(
         val word = event.word
         if (word != null) {
             resumeCharOffset = word.start
+            cutSentence = sentence.index
             pinWord(sentence, word.start)
         }
         _isPlaying.value = playWhenReady

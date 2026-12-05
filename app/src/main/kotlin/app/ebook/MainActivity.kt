@@ -1149,7 +1149,7 @@ class MainActivity : FragmentActivity() {
                                 header = app.ebook.testlog.TestReportHeader(
                                     versionName = app.ebook.BuildConfig.VERSION_NAME,
                                     versionCode = app.ebook.BuildConfig.VERSION_CODE.toLong(),
-                                    commit = app.ebook.BuildConfig.GIT_SHA,
+                                    commit = app.ebook.testlog.stampedCommit(context, app.ebook.BuildConfig.GIT_SHA),
                                     mappingId = app.ebook.BuildConfig.MAPPING_ID,
                                     device = android.os.Build.MODEL,
                                     androidVersion = android.os.Build.VERSION.RELEASE,

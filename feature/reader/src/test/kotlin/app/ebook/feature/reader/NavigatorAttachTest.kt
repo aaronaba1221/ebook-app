@@ -62,5 +62,10 @@ class NavigatorAttachTest {
         val moved = app.ebook.core.model.Locator.reflow(href = "h-3.xhtml", progression = 0.42)
         assertEquals(4400, moved.carrySpokenPlace(kept).charOffset())
         assertEquals(0.42, moved.carrySpokenPlace(kept).progression)
+        val start = app.ebook.core.model.Locator.reflow(href = "h-3.xhtml", progression = 0.0)
+        assertEquals(0.55, PlaceHold.hold(start, kept, userMoved = false).progression)
+        assertEquals(0.0, PlaceHold.hold(start, kept, userMoved = true).progression)
+        assertEquals(0.4, PlaceHold.progression(3200, 8000, existing = null))
+        assertEquals(0.4, PlaceHold.progression(10, 8000, existing = 0.4))
     }
 }

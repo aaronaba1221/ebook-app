@@ -242,6 +242,27 @@ class FixedPageLayoutTest {
         assertEquals(raw.lastIndex, indexed.rawIndex.last())
     }
 
+    @Test fun aliceBaselinesMatchTheRenderedPage() {
+        // ReportLab user space on alice-ch1-text.pdf, 612×792.
+        // "Alice" baseline 676, "White" baseline 604. Ascent is 0.72 em.
+        val alice = PdfGlyphLayout.topFraction(baseline = 676f, fontSize = 10f, pageHeight = 792f)
+        val white = PdfGlyphLayout.topFraction(baseline = 604f, fontSize = 10f, pageHeight = 792f)
+        assertEquals(0.137f, alice, 0.008f)
+        assertEquals(0.228f, white, 0.008f)
+    }
+
+    @Test fun aConstantUpwardBiasSitsBackOnTheInk() {
+        val high = PageLayout(
+            "Alice",
+            listOf(PageSpan(0, 5, 0.1f, 0.10f, 0.3f, 0.12f)),
+            listOf(PageSpan(0, 5, 0.1f, 0.10f, 0.3f, 0.12f)),
+        )
+        val seated = PageLayout.anchorToInk(high, inkBottom = 0.15f)
+        assertEquals(0.15f, seated.lines.single().bottom, 0.001f)
+        val already = PageLayout.anchorToInk(high, inkBottom = 0.125f)
+        assertEquals(0.12f, already.lines.single().bottom, 0.001f)
+    }
+
     private fun box(left: Float, top: Float, right: Float, bottom: Float) =
         PageSpan(0, 0, left, top, right, bottom)
 }
