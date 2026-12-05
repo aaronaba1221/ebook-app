@@ -283,6 +283,7 @@ class ReadAloudPlaybackController(
         } else {
             // A collector left running by the previous activity drops every event
             // once its generation no longer matches. Play has to start a new one.
+            readAloudLog("play synthesize index=${_currentSentenceIndex.value}")
             startCollectionFrom(_currentSentenceIndex.value, abortInFlight = collectJob?.isActive == true)
         }
         return true

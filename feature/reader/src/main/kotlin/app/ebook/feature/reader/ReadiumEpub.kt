@@ -266,13 +266,17 @@ fun ReadiumEpub(
             var href = chapterHrefNow.value
             if (!locatedHref.isNullOrBlank() && href.isNotBlank() && !ResourceRef.same(href, locatedHref)) {
                 val focused = narrationNow.value?.focus(locatedHref)
-                if (focused != null && focused.text.any { it.isLetterOrDigit() }) {
-                    chapter = focused.text
-                    href = focused.id
-                    chapterNow.value = chapter
-                    chapterHrefNow.value = href
-                    spans = focused.spans
+                if (focused == null || !focused.text.any { it.isLetterOrDigit() }) {
+                    ebookTts(
+                        "page-start offset=none resource=${ResourceRef.key(locatedHref)} chapter=${ResourceRef.key(href)}",
+                    )
+                    return@launch
                 }
+                chapter = focused.text
+                href = focused.id
+                chapterNow.value = chapter
+                chapterHrefNow.value = href
+                spans = focused.spans
             }
             if (chapter.isBlank()) return@launch
             val offset = readVisibleOffset(nav, chapter, href.ifBlank { null })
@@ -291,12 +295,14 @@ fun ReadiumEpub(
             !ResourceRef.same(chapterHrefNow.value, locatedHref)
         ) {
             val focused = narrationNow.value?.focus(locatedHref)
-            if (focused != null && focused.text.any { it.isLetterOrDigit() }) {
-                chapter = focused.text
-                chapterNow.value = chapter
-                chapterHrefNow.value = focused.id
-                spans = focused.spans
+            if (focused == null || !focused.text.any { it.isLetterOrDigit() }) {
+                ebookTts("tap-chapter miss resource=${ResourceRef.key(locatedHref)} held=${ResourceRef.key(chapterHrefNow.value)}")
+                return ""
             }
+            chapter = focused.text
+            chapterNow.value = chapter
+            chapterHrefNow.value = focused.id
+            spans = focused.spans
         }
         return chapter
     }
@@ -365,8 +371,19 @@ fun ReadiumEpub(
         var seen = false
         nav.currentLocator.collect { raw ->
             val ours = raw.toOurs() ?: return@collect
+            if (!seen && ResumePlace.awayFromStart(initial.charOffset(), initial.progression) &&
+                ours.charOffset() + 1 < initial.charOffset()
+            ) {
+                seen = true
+                following = true
+                initial.toReadium()?.let { runCatching { nav.go(it, false) } }
+                return@collect
+            }
             latestLocator = ours
             val chapter = stream.focus(ours.href)
+            if (chapter == null) {
+                ebookTts("focus-miss href=${ours.href} held=${chapterHrefNow.value}")
+            }
             if (chapter != null) {
                 spans = chapter.spans
                 chapterHrefNow.value = chapter.id
@@ -412,13 +429,18 @@ fun ReadiumEpub(
             consumedStep = narrationStep
             return@LaunchedEffect
         }
-        val next = narration?.advanceSpeakable()
+        val href = chapterHrefNow.value.ifBlank { latestLocator.href }
+        val next = narration?.nextAfter(href) ?: ReadiumNarration.nextSpeakable(current, href)
         consumedStep = narrationStep
-        if (next == null || !next.text.any { it.isLetterOrDigit() }) return@LaunchedEffect
+        if (next == null || !next.text.any { it.isLetterOrDigit() }) {
+            ebookTts("chapter-advance none from=${ResourceRef.key(href)}")
+            return@LaunchedEffect
+        }
+        ebookTts("chapter-advance href=${next.id}")
         spans = next.spans
         chapterHrefNow.value = next.id
-        val href = next.spans.firstOrNull()?.locator?.href?.toString()?.substringBefore('#') ?: next.id
-        onNarrationChapter(next.text, href)
+        val target = next.spans.firstOrNull()?.locator?.href?.toString()?.substringBefore('#') ?: next.id
+        onNarrationChapter(next.text, target)
     }
 
     LaunchedEffect(fragment, spans, highlightOffset, voiceFollow) {

@@ -50,6 +50,12 @@ class SpineNarration(
         return null
     }
 
+    /** Position on [id], then the next speakable spine item. */
+    suspend fun nextAfter(id: String, limit: Int = 8): NarrationChapter? {
+        if (id.isNotEmpty()) focus(id)
+        return advanceSpeakable(limit)
+    }
+
     /**
      * Makes [id] the current chapter. Chapters already passed are dropped.
      * An earlier id reopens the book when [reopen] was supplied.

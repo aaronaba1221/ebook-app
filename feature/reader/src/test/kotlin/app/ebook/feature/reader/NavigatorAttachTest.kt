@@ -35,5 +35,7 @@ class NavigatorAttachTest {
         assertTrue(ResourceRef.same("/OEBPS/chapter1.xhtml", "chapter1.xhtml"))
         assertFalse(ResourceRef.same("/OEBPS/contents.xhtml", "/OEBPS/chapter1.xhtml"))
         assertEquals("chapter1.xhtml", ResourceRef.key("/OEBPS/chapter1.xhtml#frag"))
+        assertTrue(ResourceRef.same("OEBPS/text/chapter1.xhtml", "/text/chapter1.xhtml"))
+        assertTrue(ResourceRef.same("text/chapter%20i.xhtml", "text/chapter i.xhtml"))
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -174,6 +175,9 @@ class MainActivity : FragmentActivity() {
                 val book = openBook
                 val loaded = withContext(Dispatchers.IO) { book?.let { importer.load(it) } }
                 reading = loaded
+                if (loaded != null && book != null && book.title != loaded.title) {
+                    books = withContext(Dispatchers.IO) { importer.books() }
+                }
                 missingCopy = if (book != null && loaded == null) {
                     "That book’s copy is missing or can’t be opened."
                 } else {
@@ -227,12 +231,19 @@ class MainActivity : FragmentActivity() {
             val idlePlaying = remember { kotlinx.coroutines.flow.MutableStateFlow(false) }
             val idleSentence = remember { kotlinx.coroutines.flow.MutableStateFlow(0) }
             val speaking by (transport?.isPlaying ?: idlePlaying).collectAsState()
+            var playedThisVisit by remember(openBookId) { mutableStateOf(false) }
+            LaunchedEffect(speaking, openBookId) {
+                if (speaking) playedThisVisit = true
+            }
             val sentenceIndex by (transport?.sentenceIndex ?: idleSentence).collectAsState()
             val bridge = remember { BridgeTts() }
             val positions = remember { context.readingPositionStore() }
             val session = viewModel(key = openBookId ?: "shelf") {
                 ReaderSession(SpeechController(bridge), SystemReaderClock())
             }
+            // Rotation keeps this ViewModel and drops the old bridge. Bind the bridge
+            // this composition owns, or Play logs and never synthesizes.
+            SideEffect { session.bind(bridge) }
             val place by session.state.collectAsState()
             val chapterIndex = place.locator.chapterIndex()
             val pendingScroll = place.locator.scrollY()
@@ -242,7 +253,7 @@ class MainActivity : FragmentActivity() {
             LaunchedEffect(openBook?.id, openBook?.format, openBook?.lastLocator) {
                 val book = openBook ?: return@LaunchedEffect
                 if (place.touched) return@LaunchedEffect
-                val locator = LocatorMigration.resolve(
+                val stored = LocatorMigration.resolve(
                     positions.storedText(book.id),
                     book.lastLocator?.json,
                     book.format,
@@ -250,6 +261,12 @@ class MainActivity : FragmentActivity() {
                     Locator.fixed(0, 0, book.format.placeMediaType())
                 } else {
                     Locator.reflowStart()
+                }
+                val live = app.ebook.feature.player.LivePlace.mark?.takeIf { it.bookId == book.id && it.charOffset > stored.charOffset() }
+                val locator = if (live == null) {
+                    stored
+                } else {
+                    stored.copy(href = live.href.ifBlank { stored.href }).withResume(live.charOffset, stored.sentenceIndex(), null)
                 }
                 session.restore(locator)
                 val layout = ReadingMode.opening(
@@ -271,6 +288,10 @@ class MainActivity : FragmentActivity() {
                     settings.readerLayout,
                 )
                 if (place.layout != layout) session.setLayout(layout, touch = false)
+            }
+            LaunchedEffect(place.locator.href, openBookId) {
+                val id = openBookId ?: return@LaunchedEffect
+                app.ebook.feature.player.LivePlace.noteHref(id, place.locator.href)
             }
             LaunchedEffect(place.ready, place.locator, openBookId) {
                 if (!place.ready || pendingScroll < 0) return@LaunchedEffect
@@ -920,7 +941,7 @@ class MainActivity : FragmentActivity() {
                                 voiceFollow = place.voiceFollow,
                                 onRejoinVoice = { session.rejoinVoice() },
                                 highlightOffset = pageHighlight,
-                                narrationEnded = ended && !pageModeNow,
+                                narrationEnded = ended && playedThisVisit && !pageModeNow,
                                 continueReading = place.continueWhenTurning,
                                 onNarrationChapter = { text, href ->
                                     chapterPlain = text

@@ -69,6 +69,31 @@ data class ReadiumSpan(
  * The caller keeps only the current item and one look-ahead item.
  */
 object ReadiumNarration {
+    /**
+     * The next speakable spine item after [href], read from the publication's
+     * reading order. A forward-only content iterator that has already been
+     * scanned to the end cannot do this, which is how an EPUB stopped at the
+     * front matter while an FB2 with a short spine did not.
+     */
+    suspend fun nextSpeakable(publication: Publication, href: String, limit: Int = 8): NarrationChapter? {
+        val order = publication.readingOrder
+        if (order.isEmpty()) return null
+        val start = order.indexOfFirst { ResourceRef.same(it.href.toString(), href) }
+        var index = if (start < 0) 0 else start + 1
+        var left = limit
+        while (index <= order.lastIndex && left-- > 0) {
+            val chapter = chapterAt(publication, order[index].href.toString())
+            if (chapter != null && chapter.text.any { it.isLetterOrDigit() }) return chapter
+            index++
+        }
+        return null
+    }
+
+    private suspend fun chapterAt(publication: Publication, href: String): NarrationChapter? {
+        val stream = SpineNarration(source(publication), lookAhead = 0)
+        return stream.focus(href)
+    }
+
     suspend fun source(publication: Publication): suspend () -> NarrationChapter? {
         val content = publication.content() ?: return { null }
         return ReadiumChapterSource(content.iterator())::nextChapter

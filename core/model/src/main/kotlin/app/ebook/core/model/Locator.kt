@@ -52,10 +52,14 @@ data class Locator(
 
     fun withResume(charOffset: Int, sentenceIndex: Int, text: String? = null): Locator {
         val context = text?.let { LocatorText.at(it, charOffset) }
+        val at = charOffset.coerceAtLeast(0).toString()
         return copy(
             extras = extras + mapOf(
-                CHAR_OFFSET to charOffset.coerceAtLeast(0).toString(),
+                CHAR_OFFSET to at,
                 SENTENCE_INDEX to sentenceIndex.coerceAtLeast(0).toString(),
+                // Fixed pages read [IN_PAGE_OFFSET] first. A tap must move that too,
+                // or speech and the highlight stay at the old in-page offset.
+                IN_PAGE_OFFSET to at,
             ),
             before = context?.before ?: before,
             highlight = context?.highlight ?: highlight,

@@ -19,15 +19,22 @@ internal object ResumePlace {
         charOffset > 1 || (progression ?: 0.0) > 0.02
 }
 
-/** Spine hrefs differ by directory prefix. The file name is the chapter. */
+/** Spine hrefs differ by directory prefix, encoding, and a leading slash. */
 internal object ResourceRef {
-    fun key(href: String): String =
-        href.substringBefore('#').substringBefore('?').substringAfterLast('/').lowercase()
+    fun normalize(href: String): String {
+        val cut = href.substringBefore('#').substringBefore('?').trim().trimStart('/')
+        val decoded = runCatching { java.net.URLDecoder.decode(cut, Charsets.UTF_8.name()) }.getOrDefault(cut)
+        return decoded.replace('\\', '/').lowercase()
+    }
+
+    fun key(href: String): String = normalize(href).substringAfterLast('/')
 
     fun same(a: String, b: String): Boolean {
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (a.substringBefore('#') == b.substringBefore('#')) return true
-        val left = key(a)
-        return left.isNotEmpty() && left == key(b)
+        val left = normalize(a)
+        val right = normalize(b)
+        if (left.isEmpty() || right.isEmpty()) return false
+        if (left == right || left.endsWith("/$right") || right.endsWith("/$left")) return true
+        val file = key(a)
+        return file.isNotEmpty() && file.contains('.') && file == key(b)
     }
 }

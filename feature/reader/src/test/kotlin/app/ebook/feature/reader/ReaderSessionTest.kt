@@ -26,6 +26,31 @@ class ReaderSessionTest {
     private fun nextPage() = Locator.reflow(href = "spine/1.xhtml", progression = 0.0)
         .withResume(0, 0)
 
+    @Test fun playAfterRebindUsesTheEngineFromTheNewScreen() {
+        val clock = ManualClock()
+        val first = FakeTts()
+        val second = FakeTts()
+        val session = ReaderSession(SpeechController(first), clock)
+        session.bind(first)
+        session.play(NarrationSource.PLAY_BUTTON, text, "Chapter")
+        session.bind(second)
+        session.play(NarrationSource.PLAY_BUTTON, text, "Chapter")
+        assertEquals(1, first.starts.size)
+        assertEquals(1, second.starts.size)
+        assertEquals(NarrationSource.PLAY_BUTTON, second.starts.single().source)
+        val tapped = Locator.fixed(0, 0, "application/pdf").withResume(1507, 2, "A long page of text.")
+        assertEquals(1507, tapped.inPageOffset())
+        assertEquals(1507, tapped.charOffset())
+    }
+
+    @Test fun switchingToPagedStartsTheNextPlayOnTheShownPage() {
+        val (session, _) = session()
+        session.restore(Locator.reflowStart().withResume(2231, 4, text))
+        session.setLayout(ReaderLayout.SCROLL, touch = false)
+        session.setLayout(ReaderLayout.PAGED)
+        assertTrue(session.pendingPageStart())
+    }
+
     @Test fun aPageTurnNeverStartsSpeech() {
         val (session, engine) = session()
         session.restore(Locator.reflowStart().withResume(4, 0, text))

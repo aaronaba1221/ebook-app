@@ -199,6 +199,14 @@ class ReadAloudPlaybackService : MediaSessionService() {
                 }
             }
         }
+        serviceScope.launch {
+            ctrl.currentSentenceIndex.collect { index ->
+                val spoken = ctrl.session ?: return@collect
+                val id = spoken.bookId ?: return@collect
+                val sentence = spoken.sentences.firstOrNull { it.index == index } ?: return@collect
+                LivePlace.remember(id, "", sentence.sourceRange.start)
+            }
+        }
         publish(this)
     }
 

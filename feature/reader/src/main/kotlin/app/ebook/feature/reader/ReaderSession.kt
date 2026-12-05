@@ -18,9 +18,18 @@ import kotlinx.coroutines.flow.asStateFlow
  * [speech] is the one narration controller. A manual page turn consults [NarrationGate] and never starts speech.
  */
 class ReaderSession(
-    private val speech: SpeechController,
+    speech: SpeechController,
     private val clock: ReaderClock,
 ) : ViewModel() {
+    /**
+     * The activity is recreated on rotation. The ViewModel stays, but the new
+     * screen has a new bridge. Play must call that bridge or synthesis never starts.
+     */
+    private var speech: SpeechController = speech
+
+    fun bind(engine: TtsEngine) {
+        speech = SpeechController(engine)
+    }
     /** The next Play starts at the page on screen, not the playhead from before the turn. */
     private var playFromVisible = false
 
@@ -62,6 +71,9 @@ class ReaderSession(
     }
 
     fun setLayout(layout: ReaderLayout, touch: Boolean = true) {
+        val changed = layout != states.value.layout
+        // Scroll to paged shows a different page. The next Play starts on that page.
+        if (touch && changed) playFromVisible = true
         states.value = states.value.copy(layout = layout, touched = if (touch) true else states.value.touched)
     }
 
