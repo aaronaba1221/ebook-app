@@ -59,7 +59,26 @@ object ReaderRoute {
 }
 
 /** Chapter text and character offset the next Play should speak. */
-data class VisibleAnchor(val text: String, val charOffset: Int)
+data class VisibleAnchor(val text: String, val charOffset: Int, val href: String = "")
+
+/**
+ * A paged column's DOM index is the first word on that page, not a place in the chapter.
+ * Trust the index only when the walker saw most of the resource. Otherwise use progression.
+ */
+object VisiblePlace {
+    fun offset(chapter: String, docIndex: Int, docTotal: Int, progression: Double?, highlight: String?): Int? {
+        if (chapter.isEmpty()) return null
+        val wholeResource = docTotal > 80 && docTotal * 2 > chapter.length
+        val near = when {
+            wholeResource -> docIndex.coerceIn(0, chapter.lastIndex)
+            progression != null -> (progression.coerceIn(0.0, 1.0) * chapter.length).toInt().coerceIn(0, chapter.lastIndex)
+            else -> return null
+        }
+        val quote = highlight?.takeIf { it.isNotBlank() }?.let { VisibleSpeech.indexNear(chapter, it, near) }
+        val close = quote != null && kotlin.math.abs(quote - near) < (chapter.length / 5).coerceAtLeast(80)
+        return if (close) quote else VisibleSpeech.wordOffset(chapter, near)
+    }
+}
 
 /**
  * Set by the open Readium navigator. Play asks it for the first visible text

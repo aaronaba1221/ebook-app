@@ -405,10 +405,12 @@ class MainActivity : FragmentActivity() {
                     val controls = ReadAloudHost.connect(context)
                     val saved = disclosure.playbackSpeed.first()
                     val located = fromSource?.let { ReadAloudTextRequests.locate(plan, it) }
+                    val loadedCount = controls.sentenceCount()
                     val same = bookId != null &&
                         controls.session()?.bookId == bookId &&
                         controls.session()?.chapterTitle == title &&
-                        controls.sentenceCount() == plan.utterances.size &&
+                        loadedCount == plan.utterances.size &&
+                        (located == null || located.first < loadedCount) &&
                         controls.ended.value == false
                     when (ReadAloudStart.choose(same, fromSource)) {
                         ListenStart.SEEK -> {
@@ -1015,12 +1017,30 @@ class MainActivity : FragmentActivity() {
                                             scope.launch {
                                                 val captured = if (pdf) null else readiumAnchor.captureVisible?.invoke()
                                                 if (captured != null && captured.text.isNotBlank()) {
+                                                    fun sameResource(a: String, b: String): Boolean {
+                                                        val left = a.substringBefore('#').substringAfterLast('/')
+                                                        val right = b.substringBefore('#').substringAfterLast('/')
+                                                        return left.isNotBlank() && left.equals(right, ignoreCase = true)
+                                                    }
+                                                    if (captured.href.isNotBlank() &&
+                                                        !sameResource(session.state.value.locator.href, captured.href)
+                                                    ) {
+                                                        session.notePlace(
+                                                            session.state.value.locator.copy(
+                                                                href = captured.href,
+                                                                progression = null,
+                                                            ),
+                                                            touch = false,
+                                                        )
+                                                    }
                                                     val playhead = session.state.value.locator.charOffset()
+                                                    val sameChapter = captured.href.isBlank() ||
+                                                        sameResource(session.state.value.locator.href, captured.href)
                                                     val restart = PageStart.restart(
                                                         playhead,
                                                         captured.charOffset,
                                                         captured.text,
-                                                        session.pendingPageStart(),
+                                                        session.pendingPageStart() || !sameChapter,
                                                     )
                                                     Log.i(
                                                         "EbookTts",

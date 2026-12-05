@@ -254,6 +254,18 @@ class DisplayAndGestureTest {
         assertEquals(hello.bottom, painted.bottom)
     }
 
+    @Test fun aPageLocalIndexIsNotTheChapterStart() {
+        val chapter = "Chapter III. " + "word ".repeat(400) + "What a curious feeling."
+        val pageLocal = VisiblePlace.offset(chapter, docIndex = 0, docTotal = 40, progression = 0.9, highlight = "What")
+        val absolute = (0.9 * chapter.length).toInt()
+        assertTrue((pageLocal ?: 0) > chapter.length / 2, "offset=$pageLocal near=$absolute")
+        val header = "CHAPTER " + "word ".repeat(500)
+        val kept = VisiblePlace.offset(header, docIndex = 0, docTotal = 12, progression = 0.5, highlight = "CHAPTER")
+        assertTrue((kept ?: 0) > 100, "offset=$kept")
+        val trusted = VisiblePlace.offset(chapter, docIndex = chapter.indexOf("What"), docTotal = chapter.length, progression = 0.1, highlight = "What")
+        assertEquals(chapter.indexOf("What"), trusted)
+    }
+
     @Test fun aTapUsesTheFittedImageNotTheView() {
         val frame = PageTap.frame(2000f, 2625f, 1045, 1600, topInset = 0f)
         assertTrue(frame != null)

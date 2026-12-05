@@ -375,14 +375,15 @@ object PageTap {
     fun wordStart(words: List<PageSpan>, xFraction: Float, yFraction: Float): Int? {
         // The outer margin is not a word, even when a line box runs into it.
         if (xFraction < 0.04f || xFraction > 0.94f) return null
-        fun hit(x: Float, y: Float): PageSpan? = words.filter { span ->
+        val band = 0.012f
+        words.filter { span ->
             span.end > span.start &&
-                x >= span.left && x <= span.right &&
-                y >= span.top && y <= span.bottom
+                xFraction >= span.left && xFraction <= span.right &&
+                yFraction >= span.top - band && yFraction <= span.bottom + band
         }.minByOrNull { span ->
-            (span.right - span.left).coerceAtLeast(0f) * (span.bottom - span.top).coerceAtLeast(0f)
-        }
-        hit(xFraction, yFraction)?.let { return it.start }
+            val dy = yFraction - (span.top + span.bottom) / 2f
+            kotlin.math.abs(dy)
+        }?.let { return it.start }
         // A few pixels of slop, still on the same line. Never mirror the page:
         // a lower tap must not land on an earlier word.
         val pad = 0.008f

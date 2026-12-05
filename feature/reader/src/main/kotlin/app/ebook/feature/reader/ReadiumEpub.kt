@@ -228,6 +228,8 @@ fun ReadiumEpub(
 
     LaunchedEffect(fragment, narration, theme, scroll, artBehind, textPercent) {
         val nav = fragment ?: return@LaunchedEffect
+        val switching = appliedResume
+        if (switching) restoring.value = true
         nav.submitPreferences(ReadiumThemes.preferences(theme, scroll, artBehind, textPercent))
         if (artBehind) nav.view?.let { clearReaderBackground(it) }
         if (!appliedResume) {
@@ -252,9 +254,13 @@ fun ReadiumEpub(
             }
             restoring.value = false
         } else {
-            kotlinx.coroutines.delay(200)
-            val target = runCatching { nav.firstVisibleElementLocator() }.getOrNull() ?: latestLocator.toReadium()
-            if (target != null) nav.go(target, false)
+            // submitPreferences reloads at the first resource. Go back to the place
+            // we had, not to whatever the reload is showing.
+            val target = latestLocator.toReadium()
+            kotlinx.coroutines.delay(500)
+            if (target != null) runCatching { nav.go(target, false) }
+            kotlinx.coroutines.delay(700)
+            restoring.value = false
         }
     }
 
@@ -267,11 +273,25 @@ fun ReadiumEpub(
     val tokenNow = rememberUpdatedState(visibleToken)
     val wordNow = rememberUpdatedState(onWord)
     val visibleJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    /** The resource actually on screen, not the first spine item loaded at open. */
+    suspend fun focusOnScreen(nav: EpubNavigatorFragment): NarrationChapter? {
+        val locatedHref = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.href?.toString()
+        if (locatedHref.isNullOrBlank() || ResourceRef.isSynthetic(locatedHref)) return null
+        val focused = narrationNow.value?.focus(locatedHref) ?: return null
+        if (!focused.text.any { it.isLetterOrDigit() }) return null
+        chapterNow.value = focused.text
+        chapterHrefNow.value = focused.id
+        spans = focused.spans
+        return focused
+    }
+    suspend fun chapterForVisible(nav: EpubNavigatorFragment): String =
+        focusOnScreen(nav)?.text ?: chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
     scheduleVisible.value = { nav ->
         visibleJob.value?.cancel()
         val token = tokenNow.value()
         visibleJob.value = tapScope.launch {
             kotlinx.coroutines.delay(320)
+            focusOnScreen(nav)
             val locatedHref = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.href?.toString()
             var chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
             var href = chapterHrefNow.value
@@ -298,27 +318,6 @@ fun ReadiumEpub(
             ebookTts("page-start offset=$offset chars=${chapter.length}")
             reportVisible.value(chapter, offset, token)
         }
-    }
-    suspend fun chapterForVisible(nav: EpubNavigatorFragment): String {
-        val locatedHref = runCatching { nav.firstVisibleElementLocator() }.getOrNull()?.href?.toString()
-        var chapter = chapterNow.value.ifBlank { ReadiumNarration.text(tapSpans.value) }
-        val order = current.readingOrder.map { it.href.toString() }
-        val userChose = userMoved || android.os.SystemClock.uptimeMillis() < allowHrefUntil
-        if (!locatedHref.isNullOrBlank() && chapterHrefNow.value.isNotBlank() &&
-            !ResourceRef.same(chapterHrefNow.value, locatedHref) &&
-            ChapterStay.allows(chapterHrefNow.value, locatedHref, order, userChose)
-        ) {
-            val focused = narrationNow.value?.focus(locatedHref)
-            if (focused == null || !focused.text.any { it.isLetterOrDigit() }) {
-                ebookTts("tap-chapter miss resource=${ResourceRef.key(locatedHref)} held=${ResourceRef.key(chapterHrefNow.value)}")
-                return ""
-            }
-            chapter = focused.text
-            chapterNow.value = chapter
-            chapterHrefNow.value = focused.id
-            spans = focused.spans
-        }
-        return chapter
     }
     DisposableEffect(fragment) {
         val nav = fragment ?: return@DisposableEffect onDispose {}
@@ -415,12 +414,14 @@ fun ReadiumEpub(
         nav.addDecorationListener(SENTENCE_GROUP, decoration)
         nav.addDecorationListener(LINE_GROUP, decoration)
         anchor?.captureVisible = suspend {
-            val chapter = chapterForVisible(nav)
-            val offset = if (chapter.isBlank()) null else readVisibleOffset(nav, chapter, chapterHrefNow.value.ifBlank { null })
+            val onScreen = focusOnScreen(nav)
+            val chapter = onScreen?.text ?: chapterForVisible(nav)
+            val href = onScreen?.id ?: chapterHrefNow.value
+            val offset = if (chapter.isBlank()) null else readVisibleOffset(nav, chapter, href.ifBlank { null })
             if (chapter.isBlank() || offset == null) {
                 null
             } else {
-                VisibleAnchor(chapter, offset)
+                VisibleAnchor(chapter, offset, href)
             }
         }
         onDispose {
@@ -449,6 +450,7 @@ fun ReadiumEpub(
                 following = true
                 return@collect
             }
+            if (!restoring.value) focusOnScreen(nav)
             val rawHref = raw.href.toString().substringBefore('#')
             val visibleHref = runCatching {
                 nav.firstVisibleElementLocator()?.href?.toString()?.substringBefore('#')
@@ -486,27 +488,38 @@ fun ReadiumEpub(
                 if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
                 val userArrow = android.os.SystemClock.uptimeMillis() < arrowUntil
                 val edge = ChapterEdge.shouldReset(userArrow, fromIndex, toIndex)
-                if (edge) reportDelay = 1_800L
+                if (edge) reportDelay = 2_200L
                 if (edge) {
+                    suppressTurnUntil = android.os.SystemClock.uptimeMillis() + 2_500L
                     val toStart = ChapterEdge.toStart(fromIndex, toIndex)
                     val edgeLocator = if (toStart) {
                         chapter.spans.firstOrNull()?.locator
                     } else {
                         chapter.spans.lastOrNull()?.locator
                     }
-                    // After the new resource has laid out. Not on rotate or restore.
+                    // Land after layout, then check the rendered progression. A go() that
+                    // arrives before the resource exists opens the chapter at the top.
                     tapScope.launch {
                         val script = if (toStart) ViewportScroll.toStartScript() else ViewportScroll.toEndScript()
-                        repeat(3) { attempt ->
-                            kotlinx.coroutines.delay(if (attempt == 0) 450L else 550L)
-                            if (edgeLocator != null) {
-                                val progressed = edgeLocator.copy(
-                                    locations = edgeLocator.locations.copy(
-                                        progression = if (toStart) 0.0 else 0.995,
-                                    ),
-                                )
-                                runCatching { nav.go(progressed, false) }
-                            }
+                        kotlinx.coroutines.delay(700)
+                        if (edgeLocator != null) {
+                            val progressed = edgeLocator.copy(
+                                locations = edgeLocator.locations.copy(
+                                    progression = if (toStart) 0.0 else 0.995,
+                                ),
+                            )
+                            runCatching { nav.go(progressed, false) }
+                        }
+                        kotlinx.coroutines.delay(500)
+                        val progressed = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
+                            ?.locations?.progression
+                        if (!toStart && (progressed == null || progressed < 0.5)) {
+                            runCatching { nav.evaluateJavascript(script) }
+                            kotlinx.coroutines.delay(600)
+                            val again = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
+                                ?.locations?.progression
+                            if (again == null || again < 0.5) runCatching { nav.evaluateJavascript(script) }
+                        } else if (toStart && (progressed == null || progressed > 0.2)) {
                             runCatching { nav.evaluateJavascript(script) }
                         }
                     }
@@ -529,23 +542,28 @@ fun ReadiumEpub(
             )
             seen = true
             if (turn) {
+                val onScreen = focusOnScreen(nav)
+                val spokenNow = onScreen?.text?.takeIf { it.isNotBlank() } ?: spoken
+                val hrefNow = onScreen?.id?.takeIf { it.isNotBlank() } ?: located.href
                 userMoved = false
                 arrowUntil = 0L
                 following = false
-                onTurned(located, spoken)
+                onTurned(located.copy(href = hrefNow), spokenNow)
                 publishVisible(
                     tapScope,
                     nav,
-                    spoken,
+                    spokenNow,
                     tokenNow.value(),
                     reportVisible.value,
-                    chapter?.id,
+                    hrefNow,
                     // A chapter crossing scrolls after layout. Read the rendered position then.
                     delayMs = reportDelay,
                 )
             } else {
                 if (following) following = false
-                val reported = if (restoring.value) PlaceHold.hold(located, initial, userMoved = false) else located
+                val visibleHrefNow = chapterHrefNow.value
+                val withHref = if (visibleHrefNow.isBlank()) located else located.copy(href = visibleHrefNow)
+                val reported = if (restoring.value) PlaceHold.hold(withHref, initial, userMoved = false) else withHref
                 onMoved(reported)
             }
         }
@@ -762,29 +780,22 @@ private suspend fun readVisibleOffset(
     val hit = WordTap.parseTapHit(raw)
     val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
     val sameHref = chapterHref.isNullOrBlank() || visibleHref.isNullOrBlank() || ResourceRef.same(chapterHref, visibleHref)
-    val fromWord = WordTap.resolve(chapter, raw)?.second
-    // A snippet that is not in this chapter belongs to the resource now on screen.
-    if (fromWord == null && !snippet.isNullOrBlank() && snippet.length >= 12 && !chapter.contains(snippet)) {
-        ebookTts("visible-resolve offset=none highlight=${snippet.take(40)} chars=${chapter.length}")
+    val (docIndex, docTotal) = WordTap.docIndex(raw) ?: (0 to 0)
+    val progression = if (sameHref) WordTap.progressionOf(raw) ?: located?.progression else null
+    // A column walker reports the first word on the page (index 0 of a short total).
+    // That is not an offset in the chapter, and it must not be applied to another resource.
+    val offset = if (!sameHref) {
+        null
+    } else {
+        VisiblePlace.offset(chapter, docIndex, docTotal, progression, snippet)
+    }
+    if (offset == null && !snippet.isNullOrBlank()) {
+        ebookTts("visible-resolve offset=none highlight=${snippet.take(40)} chars=${chapter.length} doc=$docIndex/$docTotal")
         return null
     }
-    // A fraction belongs to the resource it was measured on. Ch I's 0.8 is not a place in Ch II.
-    val fromProgression = if (sameHref) {
-        (WordTap.progressionOf(raw) ?: located?.progression)?.let { fraction ->
-            val at = (fraction.coerceIn(0.0, 1.0) * chapter.length).toInt().coerceIn(0, (chapter.length - 1).coerceAtLeast(0))
-            VisibleSpeech.wordOffset(chapter, at)
-        }
-    } else {
-        null
-    }
-    val offset = when {
-        fromWord != null && fromProgression != null && fromWord < 80 && fromProgression > chapter.length / 3 -> fromWord
-        fromWord != null -> fromWord
-        else -> fromProgression
-    }
     ebookTts(
-        "visible-resolve offset=${offset ?: "none"} progression=${located?.progression} " +
-            "highlight=${snippet?.take(40)}",
+        "visible-resolve offset=${offset ?: "none"} href=${visibleHref?.let { ResourceRef.key(it) } ?: "none"} " +
+            "progression=${located?.progression} doc=$docIndex/$docTotal highlight=${snippet?.take(40)}",
     )
     return offset
 }
