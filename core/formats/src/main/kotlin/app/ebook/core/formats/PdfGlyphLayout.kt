@@ -88,6 +88,7 @@ object PdfGlyphLayout {
                 line += ordered[index]
                 index++
             }
+            val pieces = ArrayList<Pair<String, PageSpan>>()
             line.forEachIndexed { at, run ->
                 val text = run.text.replace('\u0000', ' ').trim()
                 if (text.isEmpty()) return@forEachIndexed
@@ -109,7 +110,19 @@ object PdfGlyphLayout {
                     bottom = (bottomPt / pageHeight).coerceIn(0f, 1f),
                 )
                 if (span.right <= span.left || span.bottom <= span.top) return@forEachIndexed
-                placed += text to span
+                pieces += text to span
+            }
+            if (pieces.isNotEmpty()) {
+                val text = pieces.joinToString(" ") { it.first }
+                val box = PageSpan(
+                    start = 0,
+                    end = 0,
+                    left = pieces.minOf { it.second.left },
+                    top = pieces.minOf { it.second.top },
+                    right = pieces.maxOf { it.second.right },
+                    bottom = pieces.maxOf { it.second.bottom },
+                )
+                placed += text to box
             }
         }
         if (placed.isEmpty()) return PageLayout.EMPTY

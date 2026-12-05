@@ -69,6 +69,17 @@ internal object ChapterStay {
     }
 }
 
+/**
+ * Scroll the new resource to its start or end only after the reader actually
+ * crosses a chapter. A recreate restores the same locator and must not scroll.
+ */
+internal object ChapterEdge {
+    fun shouldReset(userArrow: Boolean, fromIndex: Int, toIndex: Int): Boolean =
+        userArrow && fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex
+
+    fun toStart(fromIndex: Int, toIndex: Int): Boolean = toIndex > fromIndex
+}
+
 /** Which reading-order item comes after the one on screen. An unknown href is not item 0. */
 internal object SpineOrder {
     fun next(hrefs: List<String>, current: String): String? {

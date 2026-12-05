@@ -175,15 +175,7 @@ fun ReadiumEpub(
                     val stayed = if (scroll && nav != null) scrollWithinChapter(nav, delta > 0) else false
                     if (!stayed) {
                         userMoved = true
-                        if (delta < 0) {
-                            nav?.goBackward(animated = false)
-                            if (nav != null) {
-                                kotlinx.coroutines.delay(350)
-                                runCatching { nav.evaluateJavascript(ViewportScroll.toEndScript()) }
-                            }
-                        } else {
-                            nav?.goForward(animated = true)
-                        }
+                        if (delta < 0) nav?.goBackward(animated = false) else nav?.goForward(animated = false)
                     }
                     if (nav != null) scheduleVisible.value(nav)
                 }
@@ -477,13 +469,17 @@ fun ReadiumEpub(
                 spans = chapter.spans
                 chapterHrefNow.value = chapter.id
                 if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
-                if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-                    val script = if (toIndex > fromIndex) ViewportScroll.toStartScript() else ViewportScroll.toEndScript()
-                    // The new resource lays out after this locator event and can restore the
-                    // previous chapter's scroll. Put it at the edge again once it has laid out.
+                val userArrow = android.os.SystemClock.uptimeMillis() < arrowUntil
+                if (ChapterEdge.shouldReset(userArrow, fromIndex, toIndex)) {
+                    val script = if (ChapterEdge.toStart(fromIndex, toIndex)) {
+                        ViewportScroll.toStartScript()
+                    } else {
+                        ViewportScroll.toEndScript()
+                    }
+                    // After the new resource has laid out, once. Not on rotate or restore.
                     tapScope.launch {
-                        repeat(4) { attempt ->
-                            kotlinx.coroutines.delay(if (attempt == 0) 60L else 320L)
+                        kotlinx.coroutines.delay(700)
+                        if (android.os.SystemClock.uptimeMillis() < arrowUntil + 2_000L) {
                             runCatching { nav.evaluateJavascript(script) }
                         }
                     }

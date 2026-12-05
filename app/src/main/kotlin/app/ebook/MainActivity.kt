@@ -911,14 +911,18 @@ class MainActivity : FragmentActivity() {
                                     }
                                 },
                                 initialLocator = place.locator,
-                                onReadiumMoved = { locator -> session.notePlace(locator, touch = false) },
+                                onReadiumMoved = { locator ->
+                                    val kept = locator.carrySpokenPlace(session.state.value.locator)
+                                    session.notePlace(kept, touch = false)
+                                },
                                 onReadiumTurned = { locator, text ->
-                                    session.turn(PageTurn.SWIPE, locator, text)
+                                    val kept = locator.carrySpokenPlace(session.state.value.locator)
+                                    session.turn(PageTurn.SWIPE, kept, text)
                                     app.ebook.testlog.TestLog.event(
                                         "arrow",
-                                        locator.href,
-                                        "visible page",
-                                        "href=${locator.href}",
+                                        kept.href,
+                                        "href=${kept.href}",
+                                        "href=${kept.href}",
                                     )
                                     Log.i("EbookTts", "readium-turn href=${locator.href}")
                                     app.ebook.qa.QaRuntime.event("page-turn", mapOf("kind" to "SWIPE"))
@@ -1045,7 +1049,12 @@ class MainActivity : FragmentActivity() {
                                                     val title = reportedTitle.ifBlank { chapterTitle }
                                                     session.play(NarrationSource.PLAY_BUTTON, captured.text, title)
                                                 } else if (pdf) {
-                                                    app.ebook.testlog.TestLog.begin("play", "page", "start at offset 0")
+                                                    val pageOffset = session.state.value.locator.inPageOffset()
+                                                    app.ebook.testlog.TestLog.begin(
+                                                        "play",
+                                                        "page",
+                                                        if (pageOffset > 0) "resumed" else "start at offset 0",
+                                                    )
                                                     session.play(NarrationSource.PLAY_BUTTON, "page", "Page ${chapterIndex + 1}")
                                                 } else {
                                                     val text = reportedPlain.ifBlank { chapterPlain }

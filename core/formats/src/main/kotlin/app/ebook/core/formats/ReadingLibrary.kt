@@ -458,9 +458,15 @@ class ReadingLibrary(private val root: File) {
     private fun writeAtomic(file: File, text: String) {
         file.parentFile?.mkdirs()
         val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(text)
+        java.io.FileOutputStream(temp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
         if (!temp.renameTo(file)) {
-            file.writeText(text)
+            java.io.FileOutputStream(file).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
             temp.delete()
         }
     }

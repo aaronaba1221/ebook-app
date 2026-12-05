@@ -357,7 +357,13 @@ object PageTap {
         }.minByOrNull { span ->
             (span.right - span.left).coerceAtLeast(0f) * (span.bottom - span.top).coerceAtLeast(0f)
         }
-        hit(xFraction, yFraction)?.let { return it.start }
+        hit(xFraction, yFraction)?.let { span ->
+            if (xFraction < 0.04f || xFraction > 0.94f) {
+                val center = (span.left + span.right) / 2f
+                if (kotlin.math.abs(center - xFraction) > 0.08f) return null
+            }
+            return span.start
+        }
         // A few pixels of slop, still on the same line. Never mirror the page:
         // a lower tap must not land on an earlier word.
         val pad = 0.008f

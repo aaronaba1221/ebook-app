@@ -222,7 +222,38 @@ data class PageLayout(
             val byPosition = compareBy<Pair<String, PageSpan>>({ it.second.top }, { it.second.left })
             left.sortWith(byPosition)
             right.sortWith(byPosition)
-            return fromLineRuns(headers + left + right + footers)
+            return fromLineRuns(
+                joinLine(headers) + joinLine(left) + joinLine(right) + joinLine(footers),
+            )
+        }
+
+        /** Words on one baseline become one line. A column is not one box per word. */
+        fun joinLine(words: List<Pair<String, PageSpan>>): List<Pair<String, PageSpan>> {
+            if (words.isEmpty()) return words
+            val sorted = words.sortedWith(compareBy({ it.second.top }, { it.second.left }))
+            val lines = ArrayList<MutableList<Pair<String, PageSpan>>>()
+            for (word in sorted) {
+                val line = lines.lastOrNull()
+                val height = line?.maxOf { it.second.bottom - it.second.top } ?: 0.02f
+                val top = line?.minOf { it.second.top } ?: word.second.top
+                if (line == null || kotlin.math.abs(word.second.top - top) > height * 0.7f) {
+                    lines += mutableListOf(word)
+                } else {
+                    line += word
+                }
+            }
+            return lines.map { line ->
+                val text = line.joinToString(" ") { it.first }
+                val box = PageSpan(
+                    start = 0,
+                    end = 0,
+                    left = line.minOf { it.second.left },
+                    top = line.minOf { it.second.top },
+                    right = line.maxOf { it.second.right },
+                    bottom = line.maxOf { it.second.bottom },
+                )
+                text to box
+            }
         }
 
         /** One visual row. A masthead and a body row are separate bands, so each can have its own gutter. */

@@ -52,5 +52,15 @@ class NavigatorAttachTest {
         assertFalse(ChapterStay.allows("h-2.xhtml", "h-1.xhtml", order, userChose = false))
         assertTrue(ChapterStay.allows("h-2.xhtml", "h-1.xhtml", order, userChose = true))
         assertTrue(ChapterStay.allows("h-1.xhtml", "h-2.xhtml", order, userChose = false))
+        assertFalse(ChapterEdge.shouldReset(userArrow = false, fromIndex = 0, toIndex = 2))
+        assertFalse(ChapterEdge.shouldReset(userArrow = true, fromIndex = -1, toIndex = 2))
+        assertTrue(ChapterEdge.shouldReset(userArrow = true, fromIndex = 1, toIndex = 2))
+        assertTrue(ChapterEdge.toStart(1, 2))
+        assertFalse(ChapterEdge.toStart(2, 1))
+        val kept = app.ebook.core.model.Locator.reflow(href = "h-3.xhtml", progression = 0.4)
+            .withResume(4400, 12, "x".repeat(8000))
+        val moved = app.ebook.core.model.Locator.reflow(href = "h-3.xhtml", progression = 0.42)
+        assertEquals(4400, moved.carrySpokenPlace(kept).charOffset())
+        assertEquals(0.42, moved.carrySpokenPlace(kept).progression)
     }
 }
