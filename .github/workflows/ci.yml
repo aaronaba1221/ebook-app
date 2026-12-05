@@ -6,6 +6,7 @@
 #   android-actions/setup-android v4.0.4 be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
 #   gradle/actions          v6.4.1  8da46b539cd8fe6ab27ca75128919a18d757604c (setup-gradle, wrapper-validation)
 #   actions/upload-artifact v7.0.2  cf430e030ddbb5b0abf93d22962f4752f3646cd9
+#   actions/cache           v4.3.0  0057852bfaa89a56745cba8c7296529d2fc39830
 # Toolchain mirrors README.md: JDK 21, AGP 9.5.3 (max API 37 per its release notes), compileSdk 37.0 (:ocr) + 37.2
 # (app modules), build-tools 36.0.0, NDK 28.2.13676358 (r28c), CMake 3.31.6, targetSdk 36.
 name: ci
@@ -26,6 +27,8 @@ concurrency:
 env:
   # Builds are not reused on hosted runners; no daemon (also matches F-Droid's buildserver gradle.properties).
   GRADLE_OPTS: -Dorg.gradle.daemon=false
+  # actions/checkout on pull_request leaves HEAD at the merge commit. Stamp the PR head instead.
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   JAVA_VERSION: "21"
   NDK_VERSION: "28.2.13676358"
   SDK_PACKAGES: >-
@@ -103,10 +106,22 @@ jobs:
       # expected-shas.txt is the reproducibility gate. Must run before any assemble (and before
       # :tts:sherpa-native packaging).
 
+      # Cache only the stripped jniLibs. The key covers the build scripts, pinned
+      # source versions, the NDK/CMake pins in versions.env, and expected-shas.txt.
+      # A hit skips the compile. The sha gate below still runs on the restored files.
+      - name: Cache sherpa-onnx and ONNX Runtime native build
+        id: sherpa-native
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: third_party/sherpa-android-build/artifacts/minimal
+          key: sherpa-native-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ hashFiles('third_party/sherpa-android-build/build.sh', 'third_party/sherpa-android-build/scripts/**', 'third_party/sherpa-android-build/config/**', 'third_party/sherpa-android-build/patches/**', 'scripts/ci-build-sherpa-native.sh', 'scripts/sync-sherpa-native.sh', 'tts/sherpa-native/expected-shas.txt') }}
+
       - name: Host tools for the from-source ORT/sherpa build
+        if: steps.sherpa-native.outputs.cache-hit != 'true'
         run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y g++ ninja-build python3-flatbuffers
 
       - name: Enable a network-less namespace for the native compile
+        if: steps.sherpa-native.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           # GitHub-hosted ubuntu-24.04 blocks unprivileged user namespaces
@@ -133,20 +148,21 @@ jobs:
 
 
       - name: Build sherpa-onnx and ONNX Runtime from source
+        if: steps.sherpa-native.outputs.cache-hit != 'true'
         env:
           ANDROID_SDK: ${{ env.ANDROID_HOME }}
           JOBS: "2"
           UNSHARE_NET: "1"
-        run: scripts/ci-build-sherpa-native.sh
+        run: bash third_party/sherpa-android-build/build.sh --abi arm64-v8a --abi x86_64
 
-      # `test` covers every module. `testPlayDebugUnitTest testFreeDebugUnitTest` (README) only reaches :app and :ocr;
-      # the unflavoured modules (:core:*, :feature:*, :tts, :ui:theme) have testDebugUnitTest / test instead.
-      - name: Unit tests (all modules; AGP 9 runs debug unit tests only)
-        run: ./gradlew --stacktrace test
+      - name: Verify sherpa native artifacts against expected-shas.txt
+        run: scripts/sync-sherpa-native.sh third_party/sherpa-android-build/artifacts/minimal
 
       # Fetches model.ort from the sha-pinned voice-run-5090 release. The repo is still
       # private, so the script uses GITHUB_TOKEN (contents: read, set at the workflow
       # level) via the GitHub API. VOICE_MODEL=required: a failed fetch fails the job.
+      # This and the release build run before unit tests so the unsigned APKs are
+      # uploaded before the longer test and gate steps. A later failure still fails the job.
       - name: Fetch candidate voice model
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -154,7 +170,26 @@ jobs:
         run: scripts/sync-voice-model.sh
 
       - name: Release builds (both flavours, R8 on, unsigned)
-        run: ./gradlew --stacktrace assemblePlayRelease assembleFreeRelease
+        run: |
+          # Gradle 9.9 disables Maven Central after one HTTP 429. Retry that
+          # case in a new process. Any other failure still fails this step.
+          scripts/ci-gradle-retry.sh ./gradlew --stacktrace assemblePlayRelease assembleFreeRelease
+          mkdir -p ci-out/apk
+          cp app/build/outputs/apk/play/release/app-play-release-unsigned.apk \
+            app/build/outputs/apk/free/release/app-free-release-unsigned.apk ci-out/apk/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-apks-unsigned-early
+          path: ci-out/apk/*.apk
+          retention-days: 14
+          if-no-files-found: warn
+
+      # `test` covers every module. `testPlayDebugUnitTest testFreeDebugUnitTest` (README) only reaches :app and :ocr;
+      # the unflavoured modules (:core:*, :feature:*, :tts, :ui:theme) have testDebugUnitTest / test instead.
+      - name: Unit tests (all modules; AGP 9 runs debug unit tests only)
+        run: ./gradlew --stacktrace test
 
       - name: Stash unsigned release APKs (the signing-block gate below re-packages freeRelease)
         run: |

@@ -10,6 +10,10 @@ import java.io.File
  * 64 MiB model.ort on every [app.ebook.tts.engines.OwnerVoiceEngine.isAvailable]
  * or speak() call. A size or mtime change (or a different expected digest)
  * recomputes. Missing files are not hashed. Thread-safe.
+ *
+ * The on-disk stamp sits beside the model in app-private storage. It is not
+ * written under `src/main/assets`, which is an allow-listed voice directory:
+ * a unit test that checks the fetched model must not leave a sidecar there.
  */
 class Sha256PresenceCache(
     private val hasher: (File) -> String = { CandidateVoiceConfig.sha256File(it) },
@@ -76,11 +80,16 @@ class Sha256PresenceCache(
         synchronized(lock) { entries.clear() }
     }
 
-    private fun stampFile(file: File): File = File(file.parentFile, file.name + ".sha256stamp")
+    private fun stampFile(file: File): File? {
+        val parent = file.parentFile ?: return null
+        val path = file.absolutePath.replace('\\', '/')
+        if (path.contains("/src/main/assets/")) return null
+        return File(parent, file.name + ".sha256stamp")
+    }
 
     /** Size + mtime + expected digest, so the next process can skip the 64 MiB hash. */
     private fun readStamp(file: File, size: Long, mtime: Long, expectedSha: String): Boolean? {
-        val stamp = stampFile(file)
+        val stamp = stampFile(file) ?: return null
         if (!stamp.isFile) return null
         val parts = stamp.readText().trim().split(' ')
         if (parts.size != 4) return null
@@ -91,7 +100,7 @@ class Sha256PresenceCache(
     }
 
     private fun writeStamp(file: File, size: Long, mtime: Long, expectedSha: String, matches: Boolean) {
-        val stamp = stampFile(file)
+        val stamp = stampFile(file) ?: return
         runCatching {
             stamp.writeText("$size $mtime $expectedSha ${if (matches) 1 else 0}")
         }

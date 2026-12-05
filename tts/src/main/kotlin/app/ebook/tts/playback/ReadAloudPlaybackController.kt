@@ -19,12 +19,16 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Book / chapter / voice identity applied to a list of sentences. */
 data class ReadAloudSession(
@@ -64,6 +68,7 @@ class ReadAloudPlaybackController(
     private val focus: AudioFocusGate,
     private val scope: CoroutineScope,
     private val lookahead: Int = 1,
+    private val commandLock: Any = Any(),
     private val prefetchEnabled: () -> Boolean = { true },
     private val playbackDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) : PlayheadSource, WordHighlightClock, AutoCloseable {
@@ -77,12 +82,15 @@ class ReadAloudPlaybackController(
     private var armedSentence: Int? = null
     private var armedChar: Int = 0
 
+    /** Only this sentence is cut. Later prefetched sentences start at the first word. */
+    private var cutSentence: Int? = null
+
     private val queue = LookaheadSynthesisQueue(
         engine,
         lookahead,
         prefetchEnabled,
         playbackSpeed = { speedFactor },
-        speakFromChar = { resumeCharOffset },
+        speakFromChar = { index -> if (index == cutSentence) resumeCharOffset else 0 },
     )
 
     private val _isPlaying = MutableStateFlow(false)
@@ -99,6 +107,9 @@ class ReadAloudPlaybackController(
     private val timeline = PlaybackTimeline()
     private var held: PlayheadSnapshot? = null
     private var sinkLoading = false
+    private var trimming = false
+    /** pause() inside a seek reports the old buffer as ended and must not start another skip. */
+    private var ignoreEnded = false
     private var stopped = false
 
     // After the StateFlows and [prepared]: the clock samples immediately and calls [snapshot].
@@ -126,22 +137,72 @@ class ReadAloudPlaybackController(
         }
 
     private var collectJob: Job? = null
+    /**
+     * Every play, seek, skip, tap, and page-start that needs new audio asks this worker
+     * to start it. The worker is the only caller of [LookaheadSynthesisQueue.enqueue].
+     * It joins the previous collector before starting the next one.
+     */
+    private val collectionRequests = Channel<Unit>(Channel.CONFLATED)
+    private val collectionGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    private var requestedStart = 0
+    /** Sink pause/play reports the playhead on the calling thread. Advancing inline would re-enter [commandLock]. */
+    private val sentenceAdvanceQueued = AtomicBoolean(false)
+    private val advances = AdvanceGuard()
     private var playWhenReady = false
     private var pausedForTransientFocus = false
     private var pauseReason: ReadAloudPauseReason? = null
 
     init {
+        scope.launch {
+            for (ignored in collectionRequests) {
+                val token = collectionGeneration.get()
+                val start = requestedStart
+                val previous = collectJob
+                try {
+                    previous?.join()
+                    if (token != collectionGeneration.get() || stopped) continue
+                    coroutineContext.ensureActive()
+                    val job = launchCollection(start, token)
+                    synchronized(commandLock) {
+                        if (token == collectionGeneration.get()) collectJob = job else job.cancel()
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    recoverFromCollectorFailure(error)
+                }
+            }
+        }
         sink.setListener { frame, _, ended ->
+            // load() pauses the old buffer, which looks like the sentence ended.
+            // Acting on that cancels the seek that caused the load.
+            if (trimming || sinkLoading || ignoreEnded) return@setListener
             val heard = timeline.locate(frame)
-            if (heard != null && pendingSeekFrame == null &&
-                heard.segment.sentenceIndex != _currentSentenceIndex.value
-            ) {
-                _currentSentenceIndex.value = heard.segment.sentenceIndex
-                appendIfNextPrepared()
+            if (heard != null && pendingSeekFrame == null) {
+                val heardIndex = heard.segment.sentenceIndex
+                val currentIndex = _currentSentenceIndex.value
+                // The playhead is still in the sentence that just finished. Snapping
+                // the index backward, then advancing again, flips the media item forever.
+                val snapBack = heardIndex < currentIndex && sentenceFinished.contains(heardIndex)
+                if (!snapBack && heardIndex != currentIndex) {
+                    _currentSentenceIndex.value = heardIndex
+                    appendIfNextPrepared()
+                    scheduleAhead()
+                    releasePlayedAudio()
+                }
             }
             val index = _currentSentenceIndex.value
             if (ended && playWhenReady && sentenceFinished.contains(index)) {
-                skipToSentence(index + 1, fromPlayheadEnd = true)
+                if (sentenceAdvanceQueued.compareAndSet(false, true)) {
+                    val next = index + 1
+                    scope.launch {
+                        try {
+                            skipToSentence(next, fromPlayheadEnd = true)
+                        } finally {
+                            sentenceAdvanceQueued.set(false)
+                        }
+                    }
+                }
             } else if (playWhenReady) {
                 clock.refresh()
             }
@@ -167,6 +228,7 @@ class ReadAloudPlaybackController(
         held = null
         stopped = false
         sentenceFinished.clear()
+        advances.reset()
         pendingSeekFrame = null
         sink.pause()
         sink.flush()
@@ -176,14 +238,18 @@ class ReadAloudPlaybackController(
         pauseReason = null
         _isPlaying.value = false
         _isEnded.value = false
-        val startSentence = armed?.let { index -> session.sentences.firstOrNull { it.index == index } }
-            ?: session.sentences.minByOrNull { it.index }
+        val startSentence = when (armed) {
+            null -> session.sentences.minByOrNull { it.index }
+            else -> session.sentences.firstOrNull { it.index == armed }
+                ?: session.sentences.minByOrNull { kotlin.math.abs(it.index - armed) }
+        }
         val offset = if (armed != null && startSentence != null) {
             WordTimingEstimator.wordStartAt(startSentence.request.text, armedAt)
         } else {
             0
         }
         resumeCharOffset = offset
+        cutSentence = if (offset > 0) startSentence?.index else null
         pendingWord = if (armed != null && startSentence != null) PendingWordSeek(startSentence.index, offset) else null
         _currentSentenceIndex.value = startSentence?.index ?: 0
         if (startSentence != null && offset > 0) pinWord(startSentence, offset)
@@ -213,12 +279,22 @@ class ReadAloudPlaybackController(
             return true
         }
         val preparedCurrent = prepared[_currentSentenceIndex.value]
-        if (preparedCurrent != null && timeline.contains(preparedCurrent.sentence.index)) {
+        if (preparedCurrent != null && preparedCurrent.pcm.isNotEmpty() &&
+            timeline.contains(preparedCurrent.sentence.index)
+        ) {
             if (!sink.isPlaying) sink.play()
             _isPlaying.value = true
             clock.refresh(force = true)
-        } else if (preparedCurrent != null) {
+        } else if (preparedCurrent != null && preparedCurrent.pcm.isNotEmpty()) {
             startCurrent(preparedCurrent)
+        } else {
+            // A collector left running by the previous activity drops every event
+            // once its generation no longer matches. Play has to start a new one.
+            readAloudLog(
+                "play synthesize index=${_currentSentenceIndex.value} armed=$armedSentence " +
+                    "sentences=${session?.sentences?.size ?: 0}",
+            )
+            startCollectionFrom(_currentSentenceIndex.value, abortInFlight = collectJob?.isActive == true)
         }
         return true
     }
@@ -254,6 +330,16 @@ class ReadAloudPlaybackController(
         clock.refresh()
     }
 
+    /**
+     * Synthesise the sentences just past the playhead. The service calls this on
+     * the player looper so a stopped activity does not stall the chapter after
+     * the first prefetched window.
+     */
+    fun keepAhead() {
+        if (!playWhenReady || session == null) return
+        scheduleAhead(finishedJob = false)
+    }
+
     fun skipToNext() = seekTo(SeekTo(_currentSentenceIndex.value + 1))
 
     fun skipToPrevious() = seekTo(SeekTo((_currentSentenceIndex.value - 1).coerceAtLeast(0)))
@@ -263,7 +349,9 @@ class ReadAloudPlaybackController(
      * A frame seeks inside the current sentence's samples. Any other target
      * moves to that sentence and, once its audio exists, to [SeekTo.spokenOffset] or [SeekTo.frame].
      */
-    fun seekTo(target: SeekTo) {
+    fun seekTo(target: SeekTo) = synchronized(commandLock) { seekToNow(target) }
+
+    private fun seekToNow(target: SeekTo) {
         val sentences = session?.sentences ?: return
         if (sentences.isEmpty()) return
         val min = sentences.minOf { it.index }
@@ -300,18 +388,36 @@ class ReadAloudPlaybackController(
         seekToWord(index, target.spokenOffset)
     }
 
-    fun skipToSentence(index: Int, fromPlayheadEnd: Boolean = false) {
-        resumeCharOffset = 0
+    fun skipToSentence(index: Int, fromPlayheadEnd: Boolean = false) =
+        synchronized(commandLock) { skipToSentenceNow(index, fromPlayheadEnd) }
+
+    private fun skipToSentenceNow(index: Int, fromPlayheadEnd: Boolean = false) {
         val sentences = session?.sentences ?: return
-        if (sentences.isEmpty()) return
+        val keepWord = pendingWord?.takeIf { it.sentenceIndex == index }
+        if (keepWord == null) {
+            resumeCharOffset = 0
+            if (cutSentence != index) cutSentence = null
+        } else {
+            resumeCharOffset = keepWord.charOffset
+            cutSentence = index
+        }
+        if (sentences.isEmpty()) {
+            finishChapter()
+            return
+        }
         val min = sentences.minOf { it.index }
         val max = sentences.maxOf { it.index }
+        if (fromPlayheadEnd && advances.repeated(_currentSentenceIndex.value, index)) {
+            finishChapter()
+            return
+        }
         if (index > max) {
-            playWhenReady = false
-            _isEnded.value = true
-            sink.pause()
-            _isPlaying.value = false
-            clock.refresh()
+            finishChapter()
+            return
+        }
+        if (fromPlayheadEnd && !canSpeak(index)) {
+            sentenceFinished.add(index)
+            skipToSentenceNow(index + 1, fromPlayheadEnd = true)
             return
         }
         _isEnded.value = false
@@ -345,15 +451,18 @@ class ReadAloudPlaybackController(
                 startCurrent(item)
             } else {
                 sink.pause()
-                loadIntoSink(item, startFrame = 0L)
+                loadIntoSink(item, startFrame = wordStartFrame(item))
                 _currentSentenceIndex.value = clamped
                 clock.refresh(force = true)
             }
-        } else if (fromPlayheadEnd && collectJob?.isActive == true) {
-            // N+1 is already in the producer. Leave the audible sentence in the
-            // timeline so a poll does not clear the highlight or pair this index
-            // with the previous playhead.
-            readAloudLog("natural end keep in-flight index=$clamped")
+            } else if (fromPlayheadEnd) {
+            // The next sentence is not in the track yet. Stay in PLAYING so the
+            // session does not flash PAUSED and cut the buffer between items.
+            _currentSentenceIndex.value = clamped
+            _isPlaying.value = playWhenReady
+            if (collectJob?.isActive != true) {
+                scope.launch { startCollectionFrom(clamped, abortInFlight = false) }
+            }
             clock.refresh(force = true)
         } else {
             _currentSentenceIndex.value = clamped
@@ -366,13 +475,16 @@ class ReadAloudPlaybackController(
             // Drop the old timeline before the new audio arrives, but keep [held]
             // so a poll does not clear the highlight or read a stale playhead.
             timeline.reset(0L)
-            sink.pause()
-            sink.flush()
-            _isPlaying.value = false
-            // Abort the in-flight producer. cancelFrom(target + lookahead) still
-            // synthesises every sentence before the target, and the next collector
-            // waits on that job. A natural end must not cancel the speak() that
-            // just finished, or awaitClose stops the next utterance.
+            ignoreEnded = true
+            try {
+                sink.pause()
+                sink.flush()
+            } finally {
+                ignoreEnded = false
+            }
+            // A skip, a speed change, or a page seek is not Pause. Stay in the
+            // playing state while the new audio is synthesised.
+            _isPlaying.value = playWhenReady
             if (fromPlayheadEnd) {
                 readAloudLog("natural end resynthesize index=$clamped")
                 scope.launch { startCollectionFrom(clamped, abortInFlight = false) }
@@ -432,9 +544,14 @@ class ReadAloudPlaybackController(
         timeline.reset(0L)
         held = null
         sentenceFinished.clear()
-        sink.pause()
-        sink.flush()
-        _isPlaying.value = false
+        ignoreEnded = true
+        try {
+            sink.pause()
+            sink.flush()
+        } finally {
+            ignoreEnded = false
+        }
+        _isPlaying.value = playWhenReady
         if (engine.producesPcm || playWhenReady) {
             startCollectionFrom(index, abortInFlight = true)
         }
@@ -557,8 +674,35 @@ class ReadAloudPlaybackController(
      * A sentence that is not current is only retained for seek and for when we
      * land on it.
      */
+    private fun finishChapter() {
+        playWhenReady = false
+        _isEnded.value = true
+        _isPlaying.value = false
+        ignoreEnded = true
+        try {
+            sink.pause()
+        } finally {
+            ignoreEnded = false
+        }
+        clock.refresh()
+    }
+
+    /** A run of stars or other punctuation is not a sentence the voice can say. */
+    private fun canSpeak(index: Int): Boolean {
+        val text = session?.sentences?.firstOrNull { it.index == index }?.request?.text ?: return false
+        return text.any { it.isLetterOrDigit() }
+    }
+
     private fun acceptSentenceAudio(item: SynthesizedSentence, complete: Boolean) {
         val index = item.sentence.index
+        if (!canSpeak(index) || (complete && item.pcm.isEmpty())) {
+            prepared.remove(index)
+            sentenceFinished.add(index)
+            if (playWhenReady && index >= _currentSentenceIndex.value) {
+                skipToSentence(index + 1, fromPlayheadEnd = true)
+            }
+            return
+        }
         val previous = prepared[index]
         prepared[index] = item
         if (complete) sentenceFinished.add(index)
@@ -612,15 +756,24 @@ class ReadAloudPlaybackController(
         val wordSeek = pendingWord
         if (wordSeek != null && wordSeek.sentenceIndex == index) {
             val word = item.timing.wordAtOrAfter(wordSeek.charOffset)
-            if (word != null && word.startFrame <= item.pcm.size.toLong()) {
-                pendingWord = null
-                seekToFrame(word.startFrame)
+            val pcm = item.pcm.size.toLong()
+            val frame = when {
+                word == null -> null
+                word.startFrame <= pcm -> word.startFrame
+                item.timing.totalFrames > pcm && item.timing.totalFrames > 0L ->
+                    word.startFrame * pcm / item.timing.totalFrames
+                else -> null
+            }
+            if (frame != null) {
+                if (word != null && word.startFrame <= pcm) pendingWord = null
+                seekToFrame(frame)
             }
         }
     }
 
     private fun seekSelfPlaying(target: QueuedSentence, offset: Int) {
         resumeCharOffset = offset
+        cutSentence = if (offset > 0) target.index else null
         pendingSeekFrame = null
         pendingWord = PendingWordSeek(target.index, offset)
         pinWord(target, offset)
@@ -637,6 +790,7 @@ class ReadAloudPlaybackController(
         if (event.index != _currentSentenceIndex.value) return
         val sentence = session?.sentences?.firstOrNull { it.index == event.index } ?: return
         if (event.finished) {
+            if (event.index == cutSentence) cutSentence = null
             resumeCharOffset = 0
             if (playWhenReady) skipToSentence(event.index + 1, fromPlayheadEnd = true)
             return
@@ -644,6 +798,7 @@ class ReadAloudPlaybackController(
         val word = event.word
         if (word != null) {
             resumeCharOffset = word.start
+            cutSentence = sentence.index
             pinWord(sentence, word.start)
         }
         _isPlaying.value = playWhenReady
@@ -685,12 +840,37 @@ class ReadAloudPlaybackController(
         )
     }
 
+    /** Frame of the tapped word, or 0 when this sentence is not waiting on one. */
+    private fun wordStartFrame(item: SynthesizedSentence): Long {
+        val pending = pendingWord?.takeIf { it.sentenceIndex == item.sentence.index } ?: return 0L
+        val word = item.timing.wordAtOrAfter(pending.charOffset) ?: return -1L
+        val pcm = item.pcm.size.toLong()
+        if (word.startFrame > pcm) {
+            // The map describes the whole sentence; this chunk is only the start.
+            // Land proportionally now, and leave the seek pending for the finished audio.
+            val timeline = item.timing.totalFrames
+            if (timeline <= pcm || timeline <= 0L) return -1L
+            return word.startFrame * pcm / timeline
+        }
+        pendingWord = null
+        return word.startFrame
+    }
+
     private fun startCurrent(item: SynthesizedSentence) {
-        loadIntoSink(item, startFrame = 0L)
+        val frame = wordStartFrame(item)
+        if (frame < 0L) {
+            // The synth chunk does not contain the tapped word yet. Playing from 0
+            // shows that word and then jumps back to the start of the chunk.
+            _currentSentenceIndex.value = item.sentence.index
+            clock.refresh()
+            return
+        }
+        loadIntoSink(item, startFrame = frame)
         _currentSentenceIndex.value = item.sentence.index
         sink.play()
         _isPlaying.value = true
         appendIfNextPrepared()
+        scheduleAhead()
         clock.refresh()
     }
 
@@ -731,6 +911,32 @@ class ReadAloudPlaybackController(
         )
     }
 
+    /**
+     * Drops sentences the listener has already heard once the track is holding a long buffer.
+     * The native AudioTrack copy is released by reloading from the current sentence.
+     */
+    private fun releasePlayedAudio() {
+        val rate = sink.sampleRateHz
+        if (rate <= 0 || sink.retainedFrames() < rate * 20L || trimming) return
+        val current = _currentSentenceIndex.value
+        prepared.keys.filter { it < current - 1 }.forEach { prepared.remove(it) }
+        val item = prepared[current] ?: return
+        val hit = timeline.locate(sink.playheadFrame) ?: return
+        if (hit.segment.sentenceIndex != current) return
+        val wasPlaying = playWhenReady
+        trimming = true
+        try {
+            loadIntoSink(item, startFrame = hit.localFrame)
+            appendIfNextPrepared()
+            if (wasPlaying) {
+                sink.play()
+                _isPlaying.value = true
+            }
+        } finally {
+            trimming = false
+        }
+    }
+
     private fun appendIfNextPrepared() {
         val current = _currentSentenceIndex.value
         if (timeline.lastSentenceIndex != current || timeline.contains(current + 1)) return
@@ -738,67 +944,121 @@ class ReadAloudPlaybackController(
         appendSentence(next)
     }
 
+    /**
+     * Asks the single collection worker to speak from [startIndex].
+     * [abortInFlight] cancels the current collector now. The worker joins that job,
+     * then starts the enqueue. A newer request invalidates this one.
+     */
     private fun startCollectionFrom(startIndex: Int, abortInFlight: Boolean = false) {
         val sentences = session?.sentences ?: return
         // A cancelled prefetch can leave a partial buffer that is not finished.
         // Keeping that key would skip the sentence forever and stall at its end.
         val pending = sentences.filter { it.index >= startIndex && !sentenceFinished.contains(it.index) }
         for (sentence in pending) prepared.remove(sentence.index)
-        val previous = collectJob
         if (abortInFlight) {
             queue.cancelFrom(Int.MIN_VALUE)
-            previous?.cancel()
+            collectJob?.cancel()
         } else {
             queue.cancelFrom(startIndex)
         }
-        collectJob = scope.launch {
-            previous?.join()
-            if (!engine.producesPcm && !playWhenReady) return@launch
-            // System TTS plays inside speak() (QUEUE_FLUSH). A second speak() cuts off
-            // the utterance, so this path never prefetches the next sentence.
-            val toEnqueue = when {
-                !engine.producesPcm -> pending.take(1)
-                prefetchEnabled() -> pending
-                else -> pending.take(1)
-            }
-            if (toEnqueue.isEmpty()) return@launch
-            try {
-                queue.enqueue(toEnqueue).collect { event ->
-                    withContext(playbackDispatcher) {
-                        when (event) {
-                            is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
-                            is SynthesisQueueEvent.Ready -> {
-                                readAloudLog("Ready index=${event.item.sentence.index}")
-                                acceptSentenceAudio(event.item, complete = true)
-                            }
-                            is SynthesisQueueEvent.Spoken -> acceptSpoken(event)
-                            is SynthesisQueueEvent.Failed -> {
-                                sentenceFinished.add(event.index)
-                                if (event.index == _currentSentenceIndex.value && playWhenReady) {
-                                    skipToSentence(event.index + 1)
+        requestedStart = startIndex
+        collectionGeneration.incrementAndGet()
+        collectionRequests.trySend(Unit)
+    }
+
+    private fun launchCollection(startIndex: Int, token: Int): Job = scope.launch {
+        if (token != collectionGeneration.get()) return@launch
+        if (!engine.producesPcm && !playWhenReady) return@launch
+        coroutineContext.ensureActive()
+        val sentences = session?.sentences ?: return@launch
+        val pending = sentences.filter { it.index >= startIndex && !sentenceFinished.contains(it.index) }
+        // System TTS plays inside speak() (QUEUE_FLUSH). A second speak() cuts off
+        // the utterance, so this path never prefetches the next sentence.
+        val toEnqueue = when {
+            !engine.producesPcm -> pending.take(1)
+            // Only the sentence in the speakers and the ones just ahead. The rest
+            // is synthesised as the playhead moves, so a chapter is not one PCM buffer.
+            prefetchEnabled() -> pending.take(lookahead + 1)
+            else -> pending.take(1)
+        }
+        if (toEnqueue.isEmpty()) return@launch
+        try {
+            queue.enqueue(toEnqueue).collect { event ->
+                if (token != collectionGeneration.get()) return@collect
+                withContext(playbackDispatcher) {
+                    if (token != collectionGeneration.get()) return@withContext
+                    when (event) {
+                        is SynthesisQueueEvent.Chunk -> acceptSentenceAudio(event.item, complete = false)
+                        is SynthesisQueueEvent.Ready -> {
+                            readAloudLog("Ready index=${event.item.sentence.index}")
+                            acceptSentenceAudio(event.item, complete = true)
+                        }
+                        is SynthesisQueueEvent.Spoken -> acceptSpoken(event)
+                        is SynthesisQueueEvent.Failed -> {
+                            sentenceFinished.add(event.index)
+                            val existing = prepared[event.index]
+                            if (existing == null || existing.pcm.isEmpty()) {
+                                prepared.remove(event.index)
+                                if (playWhenReady && event.index >= _currentSentenceIndex.value) {
+                                    skipToSentence(event.index + 1, fromPlayheadEnd = true)
                                 }
                             }
                         }
                     }
                 }
-            } catch (_: CancellationException) {
-                // Expected on seek / close.
             }
+            withContext(playbackDispatcher) {
+                if (token == collectionGeneration.get()) scheduleAhead(finishedJob = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            recoverFromCollectorFailure(error)
         }
     }
 
+    /** Synthesise the sentence just past the playhead, and drop audio already heard. */
+    private fun scheduleAhead(finishedJob: Boolean = false) {
+        val current = _currentSentenceIndex.value
+        prepared.keys.filter { it < current - 1 }.forEach { prepared.remove(it) }
+        val sentences = session?.sentences ?: return
+        // Prefetch off keeps a single sentence in flight. The playhead end asks for the next one.
+        val horizon = if (prefetchEnabled()) current + lookahead + 1 else current
+        val missing = sentences.firstOrNull {
+            it.index in current..horizon &&
+                prepared[it.index] == null &&
+                !sentenceFinished.contains(it.index)
+        } ?: return
+        val producingThis = !finishedJob &&
+            collectJob?.isActive == true &&
+            requestedStart <= missing.index
+        if (producingThis) return
+        startCollectionFrom(missing.index, abortInFlight = false)
+    }
+
+    private fun recoverFromCollectorFailure(error: Exception) {
+        playbackLog("collector failed: ${error.message}")
+        playWhenReady = false
+        _isPlaying.value = false
+    }
+
     private fun stopCollection() {
+        collectionGeneration.incrementAndGet()
         queue.cancelFrom(Int.MIN_VALUE)
         collectJob?.cancel()
-        collectJob = null
     }
 }
 
 private data class PendingWordSeek(val sentenceIndex: Int, val charOffset: Int)
 
 internal fun readAloudLog(message: String) {
+    playbackLog(message)
+}
+
+private fun playbackLog(message: String) {
     try {
         android.util.Log.i("ReadAloud", message)
+        android.util.Log.i("EbookTts", message)
     } catch (_: Throwable) {
         // android.util.Log is a stub on the JVM unit-test classpath.
     }

@@ -11,6 +11,9 @@ interface PcmSink : AutoCloseable {
     val sampleRateHz: Int
     val isPlaying: Boolean
 
+    /** Samples still held by the sink. The fake sink keeps this at 0 so tests do not trim. */
+    fun retainedFrames(): Long = 0L
+
     fun configure(sampleRateHz: Int)
 
     /** Replaces the current buffer and sets the playhead to [startFrame]. */

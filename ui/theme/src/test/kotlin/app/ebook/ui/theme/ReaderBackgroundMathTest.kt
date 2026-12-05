@@ -36,10 +36,10 @@ class ReaderBackgroundMathTest {
         }
     }
 
-    @Test fun strengthZeroAndLargeTypeAndPageModeHideArt() {
+    @Test fun strengthZeroAndLargeTypeHideArt() {
         assertFalse(ReaderBackgroundMath.showArt(0, 1f, pageImageMode = false))
         assertFalse(ReaderBackgroundMath.showArt(70, 1.5f, pageImageMode = false))
-        assertFalse(ReaderBackgroundMath.showArt(70, 1f, pageImageMode = true))
+        assertTrue(ReaderBackgroundMath.showArt(70, 1f, pageImageMode = true))
         assertTrue(ReaderBackgroundMath.showArt(70, 1.2f, pageImageMode = false))
         assertFalse(MotionPolicy.shouldPlayReaderLoop(true, 0f, isIdle = true, speaking = false, sdkInt = 33))
         assertFalse(MotionPolicy.shouldPlayReaderLoop(true, 1f, isIdle = true, speaking = true, sdkInt = 33))

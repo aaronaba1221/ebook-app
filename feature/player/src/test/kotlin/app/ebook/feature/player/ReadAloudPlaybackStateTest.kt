@@ -35,6 +35,13 @@ class ReadAloudPlaybackStateTest {
         )
     }
 
+    @Test fun anUnchangedPlayheadIsNotPublishedAgain() {
+        val sample = PlaybackSample(playing = true, index = 4, ended = false, frame = 3310)
+        assertFalse(PlaybackSample.changed(sample, sample))
+        assertTrue(PlaybackSample.changed(sample, sample.copy(index = 5)))
+        assertTrue(PlaybackSample.changed(null, sample))
+    }
+
     @Test fun sessionEndsAfterTheLastSentence() {
         assertEquals(
             Player.STATE_ENDED,
@@ -102,5 +109,18 @@ class ReadAloudPlaybackStateTest {
         player.play()
         player.close()
         assertFalse(player.isPlaying.first())
+    }
+
+    @Test fun aDeniedNotificationPermissionStillPromotesTheService() {
+        assertTrue(ForegroundPlayback.promote(playbackActive = true, notificationsAllowed = false))
+        assertTrue(ForegroundPlayback.promote(playbackActive = true, notificationsAllowed = true))
+        assertFalse(ForegroundPlayback.promote(playbackActive = false, notificationsAllowed = true))
+    }
+
+    @Test fun aPauseDoesNotReloadTheSameChapter() {
+        val chapter = listOf("Alice was beginning.", "The rabbit was late.")
+        assertTrue(samePreparedSpeech(chapter, chapter))
+        assertFalse(samePreparedSpeech(chapter, listOf("Next chapter.")))
+        assertFalse(samePreparedSpeech(chapter, chapter + "More."))
     }
 }

@@ -37,6 +37,7 @@ object ReadAloudTextRequests {
             val trail = raw.indexOfLast { !it.isWhitespace() }
             val spokenRange = TextRange(range.start + lead, range.start + trail + 1)
             val said = spoken.spoken.substring(spokenRange.start, spokenRange.end)
+            if (!said.any { it.isLetterOrDigit() }) return@mapIndexedNotNull null
             PlannedUtterance(
                 request = SpeechRequest(utteranceId = "book-$index", text = said, locale = locale),
                 sourceRange = spoken.toDisplay(spokenRange),
@@ -46,13 +47,29 @@ object ReadAloudTextRequests {
         return ReadAloudPlan(spoken, utterances)
     }
 
-    /** (sentenceIndex, char offset in that sentence's request text) for a source offset. */
+    /**
+     * (sentenceIndex, char offset in that sentence's request text) for a source offset.
+     * A miss uses the sentence that starts at or before the offset. It does not
+     * fall back to sentence 0 when the offset is past the opening sentence.
+     */
     fun locate(textPlan: ReadAloudPlan, sourceOffset: Int): Pair<Int, Int>? {
         if (textPlan.utterances.isEmpty()) return null
-        val utterance = textPlan.utterances.indexOfFirst { sourceOffset in it.sourceRange }
-            .takeIf { it >= 0 }
-            ?: textPlan.utterances.indexOfFirst { sourceOffset < it.sourceRange.end }.takeIf { it >= 0 }
-            ?: return null
+        val exact = textPlan.utterances.indexOfFirst { sourceOffset in it.sourceRange }
+        val utterance = if (exact >= 0) {
+            exact
+        } else {
+            val floor = textPlan.utterances.indexOfLast { it.sourceRange.start <= sourceOffset }
+            when {
+                floor > 0 -> floor
+                sourceOffset > textPlan.utterances.first().sourceRange.end && textPlan.utterances.size > 1 -> {
+                    val end = textPlan.utterances.last().sourceRange.end.coerceAtLeast(1)
+                    ((sourceOffset.toDouble() / end) * textPlan.utterances.lastIndex)
+                        .toInt()
+                        .coerceIn(1, textPlan.utterances.lastIndex)
+                }
+                else -> floor.coerceAtLeast(0)
+            }
+        }
         val item = textPlan.utterances[utterance]
         val spokenAt = textPlan.spoken.toSpoken(sourceOffset)
             .coerceIn(item.normalizedRange.start, item.normalizedRange.end)

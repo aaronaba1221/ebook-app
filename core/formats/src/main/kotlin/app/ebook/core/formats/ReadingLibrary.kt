@@ -94,6 +94,23 @@ class ReadingLibrary(private val root: File) {
         })
     }
 
+    /** A non-DRM Readium failure. The next open uses the previous reader and does not try again. */
+    fun markReadiumFailed(book: Book) {
+        val dir = book.readingCopyPath?.let(::File) ?: return
+        dir.mkdirs()
+        File(dir, ".readium-failed").writeText("1")
+    }
+
+    fun readiumFailed(book: Book): Boolean {
+        val dir = book.readingCopyPath ?: return false
+        return File(dir, ".readium-failed").isFile
+    }
+
+    fun clearReadiumFailed(book: Book) {
+        val dir = book.readingCopyPath ?: return
+        File(dir, ".readium-failed").delete()
+    }
+
     fun remove(book: Book) {
         deleteReadingCopy(book.readingCopyPath)
         save(books().filterNot { it.id == book.id })
@@ -241,7 +258,8 @@ class ReadingLibrary(private val root: File) {
     }
 
     fun load(book: Book): LoadedReading? {
-        val dir = book.readingCopyPath?.let(::File) ?: return null
+        val current = migrate(book)
+        val dir = current.readingCopyPath?.let(::File) ?: return null
         if (!dir.isDirectory) return null
         val meta = readMeta(dir)
         val mode = runCatching { ReadMode.valueOf(meta["mode"].jsonString()) }.getOrDefault(ReadMode.REFLOW)
@@ -253,13 +271,13 @@ class ReadingLibrary(private val root: File) {
             val relative = map["html"].jsonString()
             val file = File(dir, relative)
             if (!file.isFile) return@mapNotNull null
-            LoadedChapter(map["title"].jsonString().ifBlank { book.title }, file.readText(), file.parentFile ?: dir)
+            LoadedChapter(map["title"].jsonString().ifBlank { current.title }, file.readText(), file.parentFile ?: dir)
         }
         val pages = meta["pages"].jsonList().map { File(dir, it.jsonString()) }.filter { it.isFile }
         val declared = (meta["pageCount"] as? Long)?.toInt() ?: (meta["pageCount"] as? Int)
         val pageCount = (declared ?: pages.size).coerceAtLeast(pages.size)
         return LoadedReading(
-            title = meta["title"].jsonString().ifBlank { book.title },
+            title = meta["title"].jsonString().ifBlank { current.title },
             authors = meta["authors"].jsonList().map { it.jsonString() },
             format = book.format,
             mode = mode,
@@ -328,6 +346,56 @@ class ReadingLibrary(private val root: File) {
         writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
     }
 
+    /**
+     * Older imports kept the temp-file title and HTML `<br>` that Readium rejects.
+     * The locator, id, and copied book stay. The repair runs once per reading copy.
+     */
+    private fun migrate(book: Book): Book {
+        val dir = book.readingCopyPath?.let(::File) ?: return book
+        if (!dir.isDirectory) return book
+        val marker = File(dir, LibraryMigration.MARKER)
+        if (marker.isFile) return book
+        LibraryMigration.repairZip(File(dir, "book.epub"))
+        LibraryMigration.repairTree(File(dir, "publication"))
+        if (book.format == app.ebook.core.model.BookFormat.XPS) {
+            val source = File(dir, "source.bin")
+            if (source.isFile) {
+                val parsed = runCatching {
+                    XpsConvert.convert(source, LibraryMigration.titleFromSource(book.sourceUri))
+                }.getOrNull()
+                if (parsed is ImportResult.Ok) writeDocument(dir, parsed.document)
+            }
+        }
+        val htmlFile = File(dir, "publication").walkTopDown()
+            .firstOrNull { it.isFile && it.extension.equals("xhtml", true) }
+        val html = htmlFile?.let { runCatching { it.readText() }.getOrNull() }.orEmpty()
+        val epubTitle = runCatching { EpubPackage.read(File(dir, "book.epub")).title }.getOrNull()
+        val meta = readMeta(dir).toMutableMap()
+        val chosen = LibraryMigration.chooseTitle(
+            book.title,
+            listOf(
+                epubTitle,
+                LibraryMigration.htmlTitle(html),
+                LibraryMigration.headingTitle(html),
+                LibraryMigration.titleFromSource(book.sourceUri),
+                meta["title"]?.let { it as? String ?: it.toString() },
+            ),
+        )
+        val updated = if (chosen == book.title) {
+            book
+        } else {
+            if (meta.isNotEmpty()) {
+                meta["title"] = chosen
+                writeAtomic(File(dir, "meta.json"), MiniJson.encode(meta))
+            }
+            // Keep the shelf row's locator. The caller may be holding an older Book.
+            save(books().map { if (it.id == book.id) it.copy(title = chosen) else it })
+            book.copy(title = chosen, lastLocator = books().find { it.id == book.id }?.lastLocator)
+        }
+        marker.writeText("1")
+        return updated
+    }
+
     private fun readMeta(dir: File): Map<String, Any?> {
         val file = File(dir, "meta.json")
         if (!file.isFile) return emptyMap()
@@ -390,9 +458,15 @@ class ReadingLibrary(private val root: File) {
     private fun writeAtomic(file: File, text: String) {
         file.parentFile?.mkdirs()
         val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(text)
+        java.io.FileOutputStream(temp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
         if (!temp.renameTo(file)) {
-            file.writeText(text)
+            java.io.FileOutputStream(file).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
             temp.delete()
         }
     }
@@ -414,6 +488,8 @@ object HtmlInliner {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 6
     }
 
+    fun clearMemory() = synchronized(cache) { cache.clear() }
+
     fun inline(
         html: String,
         baseDir: File,
@@ -422,6 +498,7 @@ object HtmlInliner {
         textColorHex: String? = null,
     ): String {
         val key = html.length.toString() + ":" + html.hashCode() + ":" + baseDir.path + ":" + sandbox.path + ":" + transparentPage + ":" + textColorHex
+        if (html.length > 200_000) return inlineUncached(html, baseDir, sandbox, transparentPage, textColorHex)
         synchronized(cache) { cache[key] }?.let { return it }
         val built = inlineUncached(html, baseDir, sandbox, transparentPage, textColorHex)
         synchronized(cache) { cache[key] = built }

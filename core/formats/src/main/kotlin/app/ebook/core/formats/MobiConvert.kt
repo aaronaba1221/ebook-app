@@ -116,8 +116,8 @@ internal object MobiConvert {
     }
 
     private fun chapterHtml(raw: String, images: List<EpubBinary>): Pair<String, String> {
-        val plain = if (raw.contains('<')) htmlToText(raw) else raw.trim()
-        var html = if (raw.contains('<')) raw else paragraphsToHtml(raw)
+        val plain = reflowWrappedLines(if (raw.contains('<')) htmlToText(raw) else raw.trim())
+        var html = paragraphsToHtml(plain)
         images.forEachIndexed { index, image ->
             val rec = (index + 1).toString()
             html = html.replace(Regex("(?i)recindex\\s*=\\s*\"0*$rec\""), "src=\"${image.href}\"")
@@ -344,7 +344,7 @@ private class ByteArrayOutput {
 }
 
 private fun markupChapter(raw: String): Pair<String, String> {
-    val text = if (raw.contains('<')) htmlToText(raw) else raw.trim()
+    val text = reflowWrappedLines(if (raw.contains('<')) htmlToText(raw) else raw.trim())
     val html = paragraphsToHtml(text)
     return html to text
 }

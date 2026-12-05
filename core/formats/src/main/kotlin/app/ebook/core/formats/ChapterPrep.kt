@@ -18,6 +18,8 @@ object ChapterPrep {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Prepared>?) = size > 32
     }
 
+    fun clearMemory() = synchronized(cache) { cache.clear() }
+
     fun prepare(
         html: String,
         baseDir: File,

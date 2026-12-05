@@ -33,6 +33,13 @@ fun gitOutput(vararg args: String): String {
     return output
 }
 
+fun gitSha(): String {
+    // Pull-request CI checks out the merge commit. The head sha is the one under test.
+    val fromEnv = System.getenv("PR_HEAD_SHA")?.trim()?.filter { it.isLetterOrDigit() }?.take(12)
+    if (!fromEnv.isNullOrBlank() && fromEnv.length >= 7) return fromEnv
+    return gitOutput("rev-parse", "--short=12", "HEAD").trim().filter { it.isLetterOrDigit() }.ifBlank { "unknown" }
+}
+
 fun gitCommitCount(): Int {
     if (gitOutput("rev-parse", "--is-shallow-repository").trim() == "true") {
         gitOutput("fetch", "--unshallow", "origin")
@@ -70,6 +77,8 @@ android {
         versionCode = appVersionCode()
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
+        buildConfigField("String", "MAPPING_ID", "\"${providers.gradleProperty("mappingId").orElse("none").get()}\"")
     }
 
     flavorDimensions += "distribution"
@@ -163,6 +172,49 @@ android {
     }
 
 }
+
+// Zipflinger holds each stored APK entry in the heap. The two release packages both
+// contain model.ort, so they must not run at the same time. Other work still uses
+// org.gradle.workers.max.
+tasks.configureEach {
+    if (name == "packageFreeRelease") {
+        mustRunAfter("packagePlayRelease")
+    }
+}
+
+// BuildConfig.GIT_SHA is fixed when Gradle configures, so an incremental assemble
+// can stamp an older commit. The asset is written at execution time from HEAD.
+val gitShaDir = file("build/generated/gitSha")
+val writeGitSha = tasks.register("writeGitSha") {
+    outputs.file(gitShaDir.resolve("git-sha.txt"))
+    outputs.upToDateWhen { false }
+    doLast {
+        val fromEnv = System.getenv("PR_HEAD_SHA")?.trim()?.filter { it.isLetterOrDigit() }?.take(12)
+        val proc = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val head = proc.inputStream.bufferedReader().readText().trim().filter { it.isLetterOrDigit() }
+        proc.waitFor()
+        val parents = ProcessBuilder("git", "rev-list", "--parents", "-n", "1", "HEAD")
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val parentLine = parents.inputStream.bufferedReader().readText().trim().split(Regex("\\s+"))
+        parents.waitFor()
+        val merge = parentLine.size > 2
+        val sha = when {
+            !fromEnv.isNullOrBlank() && fromEnv.length >= 7 -> fromEnv
+            head.length >= 7 && merge -> "merge $head"
+            head.length >= 7 -> head
+            else -> "unknown"
+        }
+        gitShaDir.mkdirs()
+        gitShaDir.resolve("git-sha.txt").writeText(sha)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(gitShaDir)
+tasks.named("preBuild").configure { dependsOn(writeGitSha) }
 
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
@@ -316,11 +368,16 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.datastore.preferences)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.leakcanary.android)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.androidx.datastore.preferences.core)
     testRuntimeOnly(libs.junit.platform.launcher)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -65,28 +65,100 @@ data class ReadiumSpan(
 )
 
 /**
- * Narration text from the publication content iterator. Offsets are indexes into the
- * concatenation of the segment texts the iterator returned, which are the display strings.
+ * Narration text from the publication content iterator, one spine item at a time.
+ * The caller keeps only the current item and one look-ahead item.
  */
 object ReadiumNarration {
-    suspend fun spans(publication: Publication): List<ReadiumSpan> {
-        val content = publication.content() ?: return emptyList()
-        val pieces = ArrayList<String>()
-        val locators = ArrayList<Locator>()
-        val iterator = content.iterator()
-        while (iterator.hasNext()) {
-            val element = iterator.next()
-            if (element !is Content.TextElement) continue
-            for (segment in element.segments) {
-                if (segment.text.isEmpty()) continue
-                pieces += segment.text
-                locators += segment.locator
+    /**
+     * The next speakable spine item after [href], read from the publication's
+     * reading order. A forward-only content iterator that has already been
+     * scanned to the end cannot do this, which is how an EPUB stopped at the
+     * front matter while an FB2 with a short spine did not.
+     */
+    suspend fun nextSpeakable(publication: Publication, href: String, limit: Int = 8): NarrationChapter? {
+        val order = publication.readingOrder
+        if (order.isEmpty()) return null
+        val nextHref = SpineOrder.next(order.map { it.href.toString() }, href) ?: return null
+        val start = order.indexOfFirst { ResourceRef.same(it.href.toString(), nextHref) }
+        if (start < 0) return null
+        var index = start
+        var left = limit
+        while (index <= order.lastIndex && left-- > 0) {
+            val chapter = chapterAt(publication, order[index].href.toString())
+            if (chapter != null && chapter.text.any { it.isLetterOrDigit() }) return chapter
+            index++
+        }
+        return null
+    }
+
+    private suspend fun chapterAt(publication: Publication, href: String): NarrationChapter? {
+        val stream = SpineNarration(source(publication), lookAhead = 0)
+        return stream.focus(href)
+    }
+
+    suspend fun source(publication: Publication): suspend () -> NarrationChapter? {
+        val content = publication.content() ?: return { null }
+        return ReadiumChapterSource(content.iterator())::nextChapter
+    }
+
+    private class ReadiumChapterSource(private val source: Content.Iterator) {
+        private val buffer = NarrationBuffer()
+        private val locators = ArrayList<Locator>()
+        private var heldText: String? = null
+        private var heldLocator: Locator? = null
+
+        suspend fun nextChapter(): NarrationChapter? {
+            val pendingText = heldText
+            val pendingLocator = heldLocator
+            heldText = null
+            heldLocator = null
+            if (pendingText != null && pendingLocator != null) {
+                feed(pendingText, pendingLocator)?.let { return it }
             }
+            while (source.hasNext()) {
+                val element = source.next()
+                if (element !is Content.TextElement) continue
+                for (segment in element.segments) {
+                    if (segment.text.isEmpty()) continue
+                    feed(segment.text, segment.locator)?.let { return it }
+                }
+            }
+            return seal()
         }
+
+        private fun feed(text: String, locator: Locator): NarrationChapter? {
+            val id = locator.href.toString().substringBefore('#')
+            var rest = text
+            while (rest.isNotEmpty()) {
+                val room = buffer.roomFor(id)
+                if (room == 0) {
+                    heldText = rest
+                    heldLocator = locator
+                    return seal()
+                }
+                val count = minOf(rest.length, room)
+                buffer.append(id, rest.substring(0, count))
+                locators += locator
+                rest = rest.substring(count)
+            }
+            return null
+        }
+
+        private fun seal(): NarrationChapter? {
+            val closed = buffer.finish() ?: return null
+            val used = locators.toList()
+            locators.clear()
+            return chapter(closed.first, closed.second, used)
+        }
+    }
+
+    private fun chapter(href: String, pieces: List<String>, locators: List<Locator>): NarrationChapter {
         val assembled = DisplayText.assemble(pieces)
-        return assembled.ranges.mapIndexed { index, range ->
-            ReadiumSpan(pieces[index], range, locators[index])
+        val spans = assembled.ranges.mapIndexed { index, range ->
+            val locator = locators.getOrNull(index) ?: locators.lastOrNull() ?: return NarrationChapter(href, assembled.text)
+            ReadiumSpan(pieces[index], range, locator)
         }
+        return NarrationChapter(href, assembled.text, spans)
     }
 
     fun text(spans: List<ReadiumSpan>): String = DisplayText.assemble(spans.map { it.text }).text

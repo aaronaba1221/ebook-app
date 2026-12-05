@@ -145,7 +145,15 @@ fun PlayerScreen(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(bookTitle?.ifBlank { "Now playing" } ?: "Now playing", style = MaterialTheme.typography.headlineMedium)
+        Text(bookTitle?.ifBlank { null } ?: "Book", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            when {
+                playing -> "Now playing"
+                ended -> "Finished"
+                else -> "Paused"
+            },
+            style = MaterialTheme.typography.titleMedium,
+        )
         if (!chapterTitle.isNullOrBlank()) {
             Text(chapterTitle, style = MaterialTheme.typography.titleMedium)
         }

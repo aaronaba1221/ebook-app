@@ -51,7 +51,7 @@ fun ReaderArtBackground(
     val image = still ?: return
     val layerAlpha = ReaderBackgroundMath.artAlpha(strength)
     val a11y = Modifier.clearAndSetSemantics { }
-    Box(modifier.fillMaxSize().graphicsLayer { alpha = layerAlpha }.then(a11y)) {
+    Box(modifier.graphicsLayer { alpha = layerAlpha }.then(a11y)) {
         Image(
             bitmap = image,
             contentDescription = null,

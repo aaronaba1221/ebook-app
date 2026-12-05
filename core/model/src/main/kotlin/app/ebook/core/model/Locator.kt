@@ -45,12 +45,48 @@ data class Locator(
 
     fun inPageOffset(): Int = extras[IN_PAGE_OFFSET]?.toIntOrNull() ?: charOffset()
 
+    fun readerLayout(): String? = extras[READER_LAYOUT]?.takeIf { it == "PAGED" || it == "SCROLL" }
+
+    fun withReaderLayout(name: String): Locator =
+        copy(extras = extras + (READER_LAYOUT to name))
+
+    /**
+     * A navigator locator often has a href and a progression but not the spoken
+     * character offset. Keep the offset, or a pause reports playhead 0.
+     */
+    fun carrySpokenPlace(previous: Locator): Locator {
+        val same = href.substringBefore('#') == previous.href.substringBefore('#')
+        if (!same) return this
+        val charOffset = if (extras.containsKey(CHAR_OFFSET)) charOffset() else previous.charOffset()
+        val sentence = if (extras.containsKey(SENTENCE_INDEX)) sentenceIndex() else previous.sentenceIndex()
+        val inPage = if (extras.containsKey(IN_PAGE_OFFSET)) inPageOffset() else previous.inPageOffset()
+        return copy(
+            progression = progression ?: previous.progression,
+            extras = previous.extras + extras + mapOf(
+                CHAR_OFFSET to charOffset.coerceAtLeast(0).toString(),
+                SENTENCE_INDEX to sentence.coerceAtLeast(0).toString(),
+                IN_PAGE_OFFSET to inPage.coerceAtLeast(0).toString(),
+            ),
+            before = before ?: previous.before,
+            highlight = highlight ?: previous.highlight,
+            after = after ?: previous.after,
+        )
+    }
+
     fun withResume(charOffset: Int, sentenceIndex: Int, text: String? = null): Locator {
         val context = text?.let { LocatorText.at(it, charOffset) }
+        val at = charOffset.coerceAtLeast(0).toString()
+        val fraction = text?.takeIf { it.length > 1 }?.let {
+            (charOffset.coerceAtLeast(0).toDouble() / it.length).coerceIn(0.0, 1.0)
+        }
         return copy(
+            progression = fraction ?: progression,
             extras = extras + mapOf(
-                CHAR_OFFSET to charOffset.coerceAtLeast(0).toString(),
+                CHAR_OFFSET to at,
                 SENTENCE_INDEX to sentenceIndex.coerceAtLeast(0).toString(),
+                // Fixed pages read [IN_PAGE_OFFSET] first. A tap must move that too,
+                // or speech and the highlight stay at the old in-page offset.
+                IN_PAGE_OFFSET to at,
             ),
             before = context?.before ?: before,
             highlight = context?.highlight ?: highlight,
@@ -85,6 +121,7 @@ data class Locator(
         const val ZOOM = "zoom"
         const val PAGE_INDEX = "pageIndex"
         const val IN_PAGE_OFFSET = "inPageOffset"
+        const val READER_LAYOUT = "readerLayout"
 
         private val spineHref = Regex("""spine/(\d+)\.xhtml""")
         private val pageHref = Regex("""page/(\d+)""")

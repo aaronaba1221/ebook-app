@@ -27,4 +27,8 @@ object FlavorPdfPages {
 
     fun renderBitmap(pdf: File, index: Int, targetWidthPx: Int): Bitmap? =
         PlatformPdfPages.renderBitmap(pdf, index, targetWidthPx)
+
+    fun closeOpenDocument() {
+        PdfSessions.closeAll()
+    }
 }

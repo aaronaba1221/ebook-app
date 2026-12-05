@@ -9,7 +9,12 @@ import app.ebook.core.formats.PageSpan
 import io.legere.pdfiumandroid.PdfiumCore
 import java.io.File
 
-/** Play flavor. Character boxes from Pdfium when the page has a text layer. */
+/**
+ * Play flavor. Each character box is [PdfTextPage.textPageGetCharBox], which is
+ * PDFium `FPDFText_GetCharBox`: left/right/bottom/top in page user space, origin
+ * at the bottom left. [PageLayout.pdfUserBox] maps that with
+ * `fy = (pageHeight - top) / pageHeight`, using the same point size the renderer uses.
+ */
 internal object PdfiumPageText {
     fun layout(pdf: File, index: Int): PageLayout? = PdfRenderGate.call(pdf) {
         if (index < 0) return@call null

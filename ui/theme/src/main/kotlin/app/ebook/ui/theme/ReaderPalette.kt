@@ -8,6 +8,38 @@ package app.ebook.ui.theme
  */
 enum class PageTheme { LIGHT, SEPIA, DARK }
 
+/** Reader page look. [ART] keeps the current art theme behind the text. */
+enum class ReaderPageChoice {
+    LIGHT,
+    SEPIA,
+    DARK,
+    ART,
+    ;
+
+    fun pageTheme(appearanceDark: Boolean): PageTheme = when (this) {
+        LIGHT -> PageTheme.LIGHT
+        SEPIA -> PageTheme.SEPIA
+        DARK -> PageTheme.DARK
+        ART -> if (appearanceDark) PageTheme.DARK else PageTheme.LIGHT
+    }
+
+    companion object {
+        fun fromStored(value: String?): ReaderPageChoice? =
+            entries.firstOrNull { it.name == value }
+    }
+}
+
+object ReaderTextSize {
+    const val MIN = 80
+    const val MAX = 200
+    const val DEFAULT = 100
+
+    fun clamp(percent: Int): Int = percent.coerceIn(MIN, MAX)
+
+    /** Readium fontSize is a factor. 100 percent is 1.0. Fixed pages do not use this. */
+    fun readiumFactor(percent: Int): Double = clamp(percent) / 100.0
+}
+
 /** ARGB ints, so the values are testable on the JVM. */
 data class ReaderColors(val page: Int, val text: Int, val readerHighlight: Int, val onReaderHighlight: Int)
 

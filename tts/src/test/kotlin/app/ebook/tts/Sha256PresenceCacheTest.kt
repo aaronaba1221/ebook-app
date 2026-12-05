@@ -37,6 +37,30 @@ class Sha256PresenceCacheTest {
         assertEquals(1, hashes.get())
     }
 
+    @Test fun sourceAssetsDoNotGetASiblingStamp() {
+        val assets = File(tmp, "src/main/assets/voice/candidate")
+        assets.mkdirs()
+        val file = File(assets, "model.ort")
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        file.writeBytes(bytes)
+        val sha = CandidateVoiceConfig.sha256(bytes)
+        val hashes = AtomicInteger(0)
+        val cache = Sha256PresenceCache { f ->
+            hashes.incrementAndGet()
+            CandidateVoiceConfig.sha256File(f)
+        }
+        assertTrue(cache.matches(file, sha))
+        assertTrue(cache.matches(file, sha))
+        assertEquals(1, hashes.get())
+        assertFalse(File(assets, "model.ort.sha256stamp").isFile)
+        val second = Sha256PresenceCache { f ->
+            hashes.incrementAndGet()
+            CandidateVoiceConfig.sha256File(f)
+        }
+        assertTrue(second.matches(file, sha))
+        assertEquals(2, hashes.get())
+    }
+
     @Test fun aNewCacheTrustsTheSizeAndMtimeStamp() {
         val (file, sha) = fileWith(byteArrayOf(1, 2, 3, 4))
         val first = Sha256PresenceCache { f -> CandidateVoiceConfig.sha256File(f) }

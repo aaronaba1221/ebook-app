@@ -37,6 +37,7 @@ object ReadAloudMarks {
         colors: ReaderColors,
         density: Float,
         motionMs: Int,
+        textPercent: Int = 100,
     ): String {
         val stroke = UNDERLINE_STROKE_DP * density
         val offset = UNDERLINE_BELOW_BASELINE_DP * density
@@ -60,6 +61,7 @@ object ReadAloudMarks {
             a.ebook-word,a.ebook-word:link,a.ebook-word:visited,a.ebook-word:hover,a.ebook-word:active{position:relative;z-index:1;color:inherit !important;text-decoration:none !important;transition:background-color $move linear,color $move linear;}
             a.ebook-word.sent{$sentence}
             a.ebook-word.mark{$word}
+            html,body{font-size:${textPercent.coerceIn(80, 200)}% !important;}
         """.trimIndent()
     }
 

@@ -22,6 +22,7 @@ import app.ebook.ui.theme.HighlightSettings
 import app.ebook.ui.theme.HighlightStyle
 import app.ebook.ui.theme.PageTheme
 import app.ebook.ui.theme.ReaderPalettes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +58,13 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onPrivacy: () -> Unit = {},
     onReportVoice: () -> Unit = {},
+    onCrashLog: () -> Unit = {},
+    onTestLog: () -> Unit = {},
+    debugOverlay: Boolean = false,
+    onDebugOverlay: (Boolean) -> Unit = {},
+    versionLabel: String = "",
+    debugBuild: Boolean = false,
+    onTestSession: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
@@ -65,6 +73,24 @@ fun SettingsScreen(
         TextButton(onClick = onReadAloud) { Text("Read aloud") }
         TextButton(onClick = onNotices) { Text("Open-source licences & credits") }
         Text("About", style = MaterialTheme.typography.titleMedium)
+        var versionTaps by remember { mutableIntStateOf(0) }
+        val showTestSession = debugBuild || versionTaps >= 7
+        Text(
+            versionLabel.ifBlank { "Version" },
+            modifier = Modifier.clickable { versionTaps += 1 },
+        )
+        TextButton(onClick = onTestLog) { Text("Test log") }
+        if (showTestSession) {
+            TextButton(onClick = onTestSession) { Text("Test session") }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Debug overlay", modifier = Modifier.weight(1f))
+                Switch(checked = debugOverlay, onCheckedChange = onDebugOverlay)
+            }
+        }
+        TextButton(onClick = onCrashLog) { Text("Crash log") }
         TextButton(onClick = onPrivacy) { Text("Privacy policy") }
         TextButton(onClick = onReportVoice) { Text("Report voice problem") }
     }

@@ -69,4 +69,14 @@ object PdfPageSpeech {
 
     /** The page narration should open after the current one finishes. */
     fun afterPage(pages: List<String>, index: Int): Cue? = nextReadable(pages, index + 1)
+
+    /**
+     * A tap in the middle of a page has not finished it. Auto-turn only when
+     * the playhead is in the last stretch of that page's own text.
+     */
+    fun reachedEnd(offset: Int, pageLength: Int): Boolean {
+        if (pageLength <= 1 || offset < 0) return false
+        val tail = (pageLength / 8).coerceAtLeast(64)
+        return offset >= pageLength - tail
+    }
 }

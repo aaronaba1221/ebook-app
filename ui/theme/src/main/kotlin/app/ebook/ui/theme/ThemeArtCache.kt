@@ -25,6 +25,15 @@ object ThemeArtCache {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>?) = size > MAX_ENTRIES
     }
 
+    fun clear() {
+        synchronized(bitmaps) {
+            bitmaps.values.forEach { runCatching { if (!it.isRecycled) it.recycle() } }
+            bitmaps.clear()
+        }
+        synchronized(loopBytes) { loopBytes.clear() }
+        synchronized(loops) { loops.clear() }
+    }
+
     fun bitmap(context: Context, slug: String, file: String): Bitmap? {
         val key = "$slug/$file"
         synchronized(bitmaps) { bitmaps[key] }?.let { return it }
@@ -35,8 +44,20 @@ object ThemeArtCache {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 var sample = 1
                 while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample.coerceAtLeast(1)
+                    inPreferredConfig = Bitmap.Config.HARDWARE
+                }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    ?: BitmapFactory.decodeByteArray(
+                        bytes,
+                        0,
+                        bytes.size,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample.coerceAtLeast(1)
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        },
+                    )
             }
         }.getOrNull() ?: return null
         synchronized(bitmaps) {
