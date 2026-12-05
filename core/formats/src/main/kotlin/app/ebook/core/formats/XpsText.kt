@@ -65,9 +65,9 @@ internal object XpsText {
         return sb.toString()
     }
 
-    /** "daisy-\nchain" and "daisy- chain" are the same line-break hyphen. */
+    /** A line-break hyphen keeps the hyphen: "daisy- chain" becomes "daisy-chain". */
     fun dehyphenate(text: String): String =
-        Regex("([A-Za-z])-[\\s]+([a-z])").replace(text) { it.groupValues[1] + it.groupValues[2] }
+        Regex("([A-Za-z])-[\\s]+([a-z])").replace(text) { it.groupValues[1] + "-" + it.groupValues[2] }
 
     private fun attr(tag: String, name: String): String? =
         Regex("(?i)\\b$name\\s*=\\s*\"([^\"]*)\"").find(tag)?.groupValues?.get(1)

@@ -470,9 +470,12 @@ class MainActivity : FragmentActivity() {
                             // so a word at 1381 started at the top of the page.
                             val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
                             val resume = if (fromStart) onThisPage ?: 0 else onThisPage?.takeIf { it > 0 }
+                            val spoken = cue.text
+                            val prefix = text.indexOf(spoken).coerceAtLeast(0)
+                            val spokenAt = resume?.minus(prefix)?.coerceAtLeast(0)
                             session.notePlace(parked(page, 0, 0f, resume ?: 0))
-                            Log.i("EbookTts", "page-play index=$page fromStart=$fromStart offset=${resume ?: -1}")
-                            readAloud(cue.text, pageTitle, resume, source)
+                            Log.i("EbookTts", "page-play index=$page fromStart=$fromStart offset=${spokenAt ?: -1}")
+                            readAloud(spoken, pageTitle, spokenAt, source)
                             val follow = page + 1
                             if (follow < count && narrationRuns.isCurrent(token)) {
                                 withContext(Dispatchers.IO) { importer.pageSpeech(book, follow) }
@@ -1017,6 +1020,16 @@ class MainActivity : FragmentActivity() {
                                                         "EbookTts",
                                                         "play visible=${captured.charOffset} playhead=$playhead restart=$restart",
                                                     )
+                                                    if (!session.pendingPageStart() &&
+                                                        kotlin.math.abs(playhead - captured.charOffset) > app.ebook.testlog.TestMatch.OFFSET_TOLERANCE
+                                                    ) {
+                                                        app.ebook.testlog.TestLog.begin(
+                                                            "visible",
+                                                            "offset $playhead",
+                                                            "offset ${captured.charOffset}",
+                                                        )
+                                                        app.ebook.testlog.TestLog.finishPending("offset ${captured.charOffset}")
+                                                    }
                                                     chapterPlain = captured.text
                                                     reportedPlain = captured.text
                                                     if (restart) {

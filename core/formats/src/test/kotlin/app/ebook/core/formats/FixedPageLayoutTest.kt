@@ -71,6 +71,34 @@ class FixedPageLayoutTest {
         assertTrue(hello.top < next.top)
     }
 
+    @Test fun glyphRunsAreReadTopToBottomAndTheTapBoxIsThatWord() {
+        val layout = PdfGlyphLayout.layout(
+            listOf(
+                PdfGlyphRun("bottom", left = 72f, baseline = 80f, fontSize = 12f),
+                PdfGlyphRun("There", left = 72f, baseline = 700f, fontSize = 12f),
+                PdfGlyphRun("was", left = 140f, baseline = 700f, fontSize = 12f),
+                PdfGlyphRun("Right", left = 360f, baseline = 700f, fontSize = 12f),
+                PdfGlyphRun("again", left = 72f, baseline = 680f, fontSize = 12f),
+                PdfGlyphRun("side", left = 360f, baseline = 680f, fontSize = 12f),
+            ),
+            pageWidth = 612f,
+            pageHeight = 792f,
+        )
+        assertTrue(layout.text.startsWith("There"), layout.text)
+        val there = layout.words.first { layout.text.substring(it.start, it.end) == "There" }
+        val was = layout.words.first { layout.text.substring(it.start, it.end) == "was" }
+        val again = layout.words.first { layout.text.substring(it.start, it.end) == "again" }
+        val right = layout.words.first { layout.text.substring(it.start, it.end) == "Right" }
+        assertEquals(0, there.start)
+        assertEquals(layout.text.indexOf("was"), was.start)
+        assertTrue(again.start < right.start, "left column before the right column: ${layout.text}")
+        assertTrue(was.left >= there.right - 0.01f)
+        assertTrue(was.left < there.right + 0.08f)
+        val midX = (there.left + there.right) / 2f
+        val midY = (there.top + there.bottom) / 2f
+        assertTrue(midX in there.left..there.right && midY in there.top..there.bottom)
+    }
+
     @Test fun aTextPageGlyphRunBecomesAWordATapCanHit() {
         val layout = PdfGlyphLayout.layout(
             listOf(

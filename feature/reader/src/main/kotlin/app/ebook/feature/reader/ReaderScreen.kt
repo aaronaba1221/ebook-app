@@ -933,6 +933,7 @@ private fun PageReader(
     var heightPx by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pageFailed by remember { mutableStateOf(false) }
+    val drawTicket = remember { mutableIntStateOf(0) }
     var pageLayout by remember { mutableStateOf<PageLayout?>(null) }
     var laidPage by remember { mutableIntStateOf(-1) }
     var pan by remember(safe) { mutableStateOf(Offset.Zero) }
@@ -943,16 +944,21 @@ private fun PageReader(
     LaunchedEffect(safe, widthPx, bucket, count) {
         val width = PageZoom.renderWidth(widthPx, bucket.toFloat())
         if (widthPx <= 0 || count <= 0) return@LaunchedEffect
+        val mine = drawTicket.intValue + 1
+        drawTicket.intValue = mine
         var loaded: Bitmap? = null
         repeat(PageDraw.ATTEMPTS) {
-            if (!isActive || loaded != null) return@repeat
+            if (drawTicket.intValue != mine || loaded != null) return@repeat
             loaded = kotlinx.coroutines.withTimeoutOrNull(PageDraw.ATTEMPT_MS) {
                 onLoadPage(safe, width)
             }
         }
-        if (!isActive) return@LaunchedEffect
-        bitmap = loaded
-        pageFailed = loaded == null
+        // A finished bitmap is applied even when this effect was cancelled by the
+        // text re-extract. Dropping it left the page on "Loading page…".
+        if (drawTicket.intValue == mine) {
+            bitmap = loaded
+            pageFailed = loaded == null
+        }
         for (neighbor in app.ebook.core.formats.cache.PageWindow.prefetch(safe, count)) {
             if (!isActive) return@LaunchedEffect
             onLoadPage(neighbor, width)
@@ -1095,10 +1101,8 @@ private fun PageReader(
             val pageText = layout?.text.orEmpty()
             val layoutOffset = if (layout == null) {
                 highlightOffset
-            } else if (spokenText.isEmpty() || layout.text == spokenText) {
-                highlightOffset
             } else {
-                (highlightOffset.toDouble() / spokenText.length.coerceAtLeast(1) * layout.text.length).toInt()
+                PageSpeechOffset.onPage(layout.text, spokenText, highlightOffset)
             }
             val sentences = DisplayText.sentences(pageText)
             val plan = if (pageText.isEmpty()) emptyList() else DecorationPlanner.plan(

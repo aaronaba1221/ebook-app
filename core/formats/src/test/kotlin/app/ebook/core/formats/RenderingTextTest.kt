@@ -48,9 +48,9 @@ class RenderingTextTest {
         """.trimIndent()
         val text = XpsText.assemble(XpsText.glyphs(xml))
         assertTrue(text.startsWith("The heading\n\n"), text)
-        assertTrue(text.contains("daisychain of events"), text)
-        assertFalse(text.contains("daisy-"), text)
-        assertTrue(text.contains("daisychain of events continues here."), text)
+        assertTrue(text.contains("daisy-chain of events"), text)
+        assertFalse(text.contains("daisychain"), text)
+        assertTrue(text.contains("daisy-chain of events continues here."), text)
         assertTrue(text.contains("\n\nThe next paragraph."), text)
     }
 
