@@ -382,8 +382,9 @@ class ReadAloudPlaybackController(
         synchronized(commandLock) { skipToSentenceNow(index, fromPlayheadEnd) }
 
     private fun skipToSentenceNow(index: Int, fromPlayheadEnd: Boolean = false) {
-        resumeCharOffset = 0
         val sentences = session?.sentences ?: return
+        val keepWord = pendingWord?.takeIf { it.sentenceIndex == index }
+        if (keepWord == null) resumeCharOffset = 0 else resumeCharOffset = keepWord.charOffset
         if (sentences.isEmpty()) {
             finishChapter()
             return

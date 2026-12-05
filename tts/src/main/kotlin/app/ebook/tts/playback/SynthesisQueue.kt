@@ -195,6 +195,8 @@ class LookaheadSynthesisQueue(
         val speed = playbackSpeed()
         val request = if (speed == sentence.request.speed) sentence.request else sentence.request.copy(speed = speed)
         if (!engine.producesPcm) return synthesizeSelf(sentence, request, emit)
+        val from = speakFromChar().coerceIn(0, request.text.length)
+        val spoken = if (from == 0 || from >= request.text.length) request else request.copy(text = request.text.substring(from))
         return try {
             val pcm = ShortArrayBuffer()
             var sampleRate = 0
@@ -202,7 +204,7 @@ class LookaheadSynthesisQueue(
             val wordRanges = ArrayList<SpeechEvent.WordRange>()
             var sentenceBase = 0L
             var lastRelative = Long.MIN_VALUE
-            engine.speak(request).collect { event ->
+            engine.speak(spoken).collect { event ->
                 if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
                 when (event) {
                     is SpeechEvent.Audio -> {
@@ -225,7 +227,11 @@ class LookaheadSynthesisQueue(
                             (relative < lastRelative || (relative == 0L && pcm.size > 0))
                         if (newSentence) sentenceBase = pcm.size.toLong()
                         lastRelative = relative
-                        wordRanges.add(event.copy(atFrame = sentenceBase + relative))
+                        val shifted = if (from == 0) event.range else app.ebook.core.model.TextRange(
+                            event.range.start + from,
+                            event.range.end + from,
+                        )
+                        wordRanges.add(event.copy(range = shifted, atFrame = sentenceBase + relative))
                     }
                     is SpeechEvent.Started, is SpeechEvent.Done -> Unit
                 }

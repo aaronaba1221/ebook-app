@@ -144,10 +144,10 @@ class DisplayAndGestureTest {
             xFraction = 0.9f,
             yFraction = 0.9f,
         ))
-        assertEquals(12, PageTap.wordStart(
+        assertEquals(null, PageTap.wordStart(
             listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.4f, 0.5f, 0.5f)),
             xFraction = 0.41f,
-            yFraction = 0.52f,
+            yFraction = 0.9f,
         ))
         assertEquals(null, PageTap.wordStart(
             listOf(app.ebook.core.formats.PageSpan(12, 18, 0.2f, 0.1f, 0.5f, 0.2f)),

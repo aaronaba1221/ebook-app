@@ -177,7 +177,7 @@ fun ReadiumEpub(
                         userMoved = true
                         if (delta < 0) {
                             nav?.goBackward(animated = false)
-                            if (scroll && nav != null) {
+                            if (nav != null) {
                                 kotlinx.coroutines.delay(350)
                                 runCatching { nav.evaluateJavascript(ViewportScroll.toEndScript()) }
                             }
@@ -456,7 +456,11 @@ fun ReadiumEpub(
                 ebookTts("href-keep held=${chapterHrefNow.value} ignored=$candidate")
                 chapterHrefNow.value
             }
-            val located = if (href.isBlank()) ours else ours.copy(href = href)
+            val located = when {
+                href.isBlank() -> ours
+                ResourceRef.same(ours.href, href) -> ours.copy(href = href)
+                else -> ours.copy(href = href, progression = null)
+            }
             latestLocator = located
             val sameHeld = href.isNotBlank() &&
                 ResourceRef.same(href, chapterHrefNow.value) &&
@@ -466,9 +470,17 @@ fun ReadiumEpub(
                 ebookTts("focus-miss href=$href raw=$rawHref visible=$visibleHref held=${chapterHrefNow.value}")
             }
             if (chapter != null) {
+                val previous = chapterHrefNow.value
+                val orderNow = current.readingOrder.map { it.href.toString() }
+                val fromIndex = orderNow.indexOfFirst { ResourceRef.same(it, previous) }
+                val toIndex = orderNow.indexOfFirst { ResourceRef.same(it, chapter.id) }
                 spans = chapter.spans
                 chapterHrefNow.value = chapter.id
                 if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
+                if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
+                    val script = if (toIndex > fromIndex) ViewportScroll.toStartScript() else ViewportScroll.toEndScript()
+                    tapScope.launch { runCatching { nav.evaluateJavascript(script) } }
+                }
                 tapScope.launch {
                     kotlinx.coroutines.delay(400)
                     installTapBridge(nav)
@@ -709,20 +721,28 @@ private suspend fun readVisibleOffset(
     }
     val raw = runCatching { nav.evaluateJavascript(WordTap.firstVisibleScript()) }.getOrNull()
     val hit = WordTap.parseTapHit(raw)
-    val progression = WordTap.progressionOf(raw) ?: located?.progression
-    val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, 0) }
     val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
+    val sameHref = chapterHref.isNullOrBlank() || visibleHref.isNullOrBlank() || ResourceRef.same(chapterHref, visibleHref)
+    val fromWord = WordTap.resolve(chapter, raw)?.second
     // A snippet that is not in this chapter belongs to the resource now on screen.
     if (fromWord == null && !snippet.isNullOrBlank() && snippet.length >= 12 && !chapter.contains(snippet)) {
         ebookTts("visible-resolve offset=none highlight=${snippet.take(40)} chars=${chapter.length}")
         return null
     }
-    val fromProgression = progression?.let { fraction ->
-        val at = (fraction.coerceIn(0.0, 1.0) * chapter.length).toInt().coerceIn(0, (chapter.length - 1).coerceAtLeast(0))
-        VisibleSpeech.wordOffset(chapter, at)
+    // A fraction belongs to the resource it was measured on. Ch I's 0.8 is not a place in Ch II.
+    val fromProgression = if (sameHref) {
+        (WordTap.progressionOf(raw) ?: located?.progression)?.let { fraction ->
+            val at = (fraction.coerceIn(0.0, 1.0) * chapter.length).toInt().coerceIn(0, (chapter.length - 1).coerceAtLeast(0))
+            VisibleSpeech.wordOffset(chapter, at)
+        }
+    } else {
+        null
     }
-    // The words around the caret identify the place. A one-word search does not.
-    val offset = fromWord ?: fromProgression
+    val offset = when {
+        fromWord != null && fromProgression != null && fromWord < 80 && fromProgression > chapter.length / 3 -> fromWord
+        fromWord != null -> fromWord
+        else -> fromProgression
+    }
     ebookTts(
         "visible-resolve offset=${offset ?: "none"} progression=${located?.progression} " +
             "highlight=${snippet?.take(40)}",
