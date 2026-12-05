@@ -312,11 +312,19 @@ fun ReadiumEpub(
     }
     DisposableEffect(fragment) {
         val nav = fragment ?: return@DisposableEffect onDispose {}
+        var lastTapMs = 0L
+        var lastTapX = Float.NaN
         val listener = object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
-                visibleJob.value?.cancel()
-                suppressTurnUntil = android.os.SystemClock.uptimeMillis() + 800L
+                val now = android.os.SystemClock.uptimeMillis()
                 val point = event.point
+                if (now - lastTapMs < 350L && !lastTapX.isNaN() && kotlin.math.abs(point.x - lastTapX) < 12f) {
+                    return true
+                }
+                lastTapMs = now
+                lastTapX = point.x
+                visibleJob.value?.cancel()
+                suppressTurnUntil = now + 800L
                 val element = event.targetElement?.content as? Content.TextElement
                 ebookTts("tap x=${point.x} y=${point.y} element=${element?.text?.take(40)}")
                 tapScope.launch {
@@ -350,6 +358,7 @@ fun ReadiumEpub(
         }
         nav.addInputListener(listener)
         putTapListenerFirst(nav, listener)
+        tapScope.launch { installTapBridge(nav) }
         nav.addDecorationListener(WORD_GROUP, decoration)
         nav.addDecorationListener(SENTENCE_GROUP, decoration)
         nav.addDecorationListener(LINE_GROUP, decoration)
@@ -401,6 +410,10 @@ fun ReadiumEpub(
                 spans = chapter.spans
                 chapterHrefNow.value = chapter.id
                 if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
+                tapScope.launch {
+                    kotlinx.coroutines.delay(400)
+                    installTapBridge(nav)
+                }
             }
             val spoken = chapter?.text?.takeIf { it.isNotBlank() } ?: chapterNow.value.ifBlank { ReadiumNarration.text(spans) }
             val now = android.os.SystemClock.uptimeMillis()
@@ -463,8 +476,14 @@ fun ReadiumEpub(
         val href = span.locator.href.toString()
         // A pause can report offset 0 on the chapter already on screen.
         // Following that jumps the viewport to the start. A new resource still moves.
-        val sameResource = href.substringBefore('#') == followedHref?.substringBefore('#')
+        val resource = href.substringBefore('#')
+        val followedResource = followedHref?.substringBefore('#')
+        val sameResource = resource == followedResource
         if (highlightOffset <= 1 && sameResource) return@LaunchedEffect
+        val progression = span.locator.locations.progression ?: 0.0
+        val quote = span.locator.text.highlight
+        // A bare resource locator has no position. Going there reopens the chapter at the top.
+        if (sameResource && progression < 0.02 && quote.isNullOrBlank() && highlightOffset > 200) return@LaunchedEffect
         if (href == followedHref) return@LaunchedEffect
         followedHref = href
         following = true
@@ -559,6 +578,11 @@ private suspend fun scrollWithinChapter(nav: EpubNavigatorFragment, forward: Boo
     return WordTap.parseScriptResult(raw) == "page"
 }
 
+private suspend fun installTapBridge(nav: EpubNavigatorFragment) {
+    val raw = runCatching { nav.evaluateJavascript(WordTap.tapBridgeScript()) }.getOrNull()
+    ebookTts("tap-bridge ${WordTap.parseScriptResult(raw) ?: "none"}")
+}
+
 private fun putTapListenerFirst(nav: EpubNavigatorFragment, listener: InputListener) {
     runCatching {
         val compositeField = nav.javaClass.getDeclaredField("inputListener")
@@ -610,15 +634,20 @@ private suspend fun readVisibleOffset(
     }
     val raw = runCatching { nav.evaluateJavascript(WordTap.firstVisibleScript()) }.getOrNull()
     val hit = WordTap.parseTapHit(raw)
-    val near = located?.progression?.let { (it.coerceIn(0.0, 1.0) * chapter.length).toInt() } ?: (chapter.length / 2)
-    val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, near) }
+    val progression = WordTap.progressionOf(raw) ?: located?.progression
+    val fromWord = hit?.let { WordTap.locate(chapter, it.context, it.indexInContext, 0) }
     val snippet = hit?.word ?: WordTap.parseScriptResult(raw)
     // A snippet that is not in this chapter belongs to the resource now on screen.
-    if (fromWord == null && !snippet.isNullOrBlank() && !chapter.contains(snippet)) {
+    if (fromWord == null && !snippet.isNullOrBlank() && snippet.length >= 12 && !chapter.contains(snippet)) {
         ebookTts("visible-resolve offset=none highlight=${snippet.take(40)} chars=${chapter.length}")
         return null
     }
-    val offset = fromWord ?: snippet?.let { VisiblePage.start(chapter, located?.progression, null, it) }
+    val fromProgression = progression?.let { fraction ->
+        val at = (fraction.coerceIn(0.0, 1.0) * chapter.length).toInt().coerceIn(0, (chapter.length - 1).coerceAtLeast(0))
+        VisibleSpeech.wordOffset(chapter, at)
+    }
+    // The words around the caret identify the place. A one-word search does not.
+    val offset = fromWord ?: fromProgression
     ebookTts(
         "visible-resolve offset=${offset ?: "none"} progression=${located?.progression} " +
             "highlight=${snippet?.take(40)}",

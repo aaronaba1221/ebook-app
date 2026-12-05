@@ -266,7 +266,13 @@ class ReaderSession(
         val parked = current.locator.withResume(char, index, text.ifBlank { null })
         val playingThrough = current.play == Play.PLAYING && current.continueWhenTurning
         if (playingThrough) {
-            if (char != current.locator.charOffset()) {
+            val held = current.locator.charOffset()
+            // A flicker back to the chapter heading must not rewind speech that is already underway.
+            if (char <= 1 && held > 80) {
+                ebookTts("page-start ignore rewind offset=$char held=$held")
+                return
+            }
+            if (char != held) {
                 speech.seekTo(app.ebook.core.model.SeekTo(index, 0, sourceChar = char))
             }
             playFromVisible = false

@@ -91,12 +91,25 @@ object VisiblePage {
  * Play resumes the cached voice only while that voice is still on the page in view.
  * A page change, including one whose first sentence starts at offset 0, starts there instead.
  */
+/** The voice offset in the string that was spoken, mapped back onto the page layout text. */
+object PageSpeechOffset {
+    fun onPage(pageText: String, spoken: String, spokenOffset: Int): Int {
+        if (pageText.isEmpty()) return spokenOffset.coerceAtLeast(0)
+        val limit = pageText.lastIndex.coerceAtLeast(0)
+        if (spoken.isEmpty() || pageText == spoken) return spokenOffset.coerceIn(0, limit)
+        val at = pageText.indexOf(spoken)
+        if (at >= 0) return (at + spokenOffset).coerceIn(0, limit)
+        return spokenOffset.coerceIn(0, limit)
+    }
+}
+
 object PageStart {
+    /**
+     * Play follows the viewport only after the reader actually turned or scrolled.
+     * A visible-word reading that disagrees with the paused playhead is not a scroll.
+     */
     fun restart(playhead: Int, visibleStart: Int, text: String, pageChanged: Boolean): Boolean {
-        if (pageChanged) return true
         if (text.isEmpty()) return false
-        // Scroll mode's first visible word is often the sentence above the paused
-        // word. That word is still on the page, so Play continues there.
-        return playhead < visibleStart
+        return pageChanged
     }
 }

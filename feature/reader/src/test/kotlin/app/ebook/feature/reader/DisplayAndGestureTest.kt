@@ -187,7 +187,7 @@ class DisplayAndGestureTest {
             VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = "Later the presentation"),
         )
         assertEquals(0, VisiblePage.start(chapter, progression = null, locatorHighlight = null, visibleSnippet = null))
-        assertTrue(PageStart.restart(playhead = 0, visibleStart = start, text = chapter, pageChanged = false))
+        assertFalse(PageStart.restart(playhead = 0, visibleStart = start, text = chapter, pageChanged = false))
         val script = WordTap.firstVisibleScript()
         assertTrue(script.contains("createTreeWalker"))
         assertTrue(script.contains("rect.left"))
@@ -209,10 +209,16 @@ class DisplayAndGestureTest {
         assertTrue(PageStart.restart(playhead = 14, visibleStart = 0, text = chapter, pageChanged = true))
         assertTrue(PageStart.restart(playhead = 0, visibleStart = 0, text = chapter, pageChanged = true))
         assertFalse(PageStart.restart(playhead = 4, visibleStart = 0, text = chapter, pageChanged = false))
-        assertTrue(PageStart.restart(playhead = 0, visibleStart = chapter.indexOf("Two"), text = chapter, pageChanged = false))
+        assertFalse(PageStart.restart(playhead = 0, visibleStart = chapter.indexOf("Two"), text = chapter, pageChanged = false))
+        assertTrue(PageStart.restart(playhead = 0, visibleStart = chapter.indexOf("Two"), text = chapter, pageChanged = true))
         val scrolled = "word ".repeat(400)
         assertFalse(PageStart.restart(playhead = 945, visibleStart = 646, text = scrolled, pageChanged = false))
-        assertTrue(PageStart.restart(playhead = 100, visibleStart = 646, text = scrolled, pageChanged = false))
+        assertFalse(PageStart.restart(playhead = 100, visibleStart = 646, text = scrolled, pageChanged = false))
+        assertTrue(PageStart.restart(playhead = 100, visibleStart = 646, text = scrolled, pageChanged = true))
+        val repeated = "how early. " + "pad ".repeat(80) + "how many miles I've fallen by this time?"
+        val place = WordTap.locate(repeated, "how many miles I've fallen", 0, near = repeated.length / 2)
+        assertEquals(repeated.indexOf("how many"), place)
+        assertEquals(null, WordTap.locate(repeated, "how", 0, near = repeated.length / 2))
         val line = app.ebook.core.formats.PageSpan(0, 11, 0.1f, 0.2f, 0.9f, 0.28f)
         val tapped = PageTap.wordOnLine("Hello there", listOf(line), 0.2f, 0.24f)
         assertEquals(0, tapped)
@@ -228,12 +234,15 @@ class DisplayAndGestureTest {
         )
         assertTrue(page.words.size >= 2)
         val hello = page.words.first { page.text.substring(it.start, it.end).startsWith("Hello") }
-        val hit = PageTap.wordStart(
-            page.words,
-            (hello.left + hello.right) / 2f,
-            (hello.top + hello.bottom) / 2f,
-        )
+        val midX = (hello.left + hello.right) / 2f
+        val midY = (hello.top + hello.bottom) / 2f
+        val hit = PageTap.wordStart(page.words, midX, midY)
         assertEquals(hello.start, hit)
+        val painted = page.words.first { it.start == hit }
+        assertEquals(hello.left, painted.left)
+        assertEquals(hello.top, painted.top)
+        assertEquals(hello.right, painted.right)
+        assertEquals(hello.bottom, painted.bottom)
     }
 
     @Test fun scrollModeFollowsTheSpokenLineAndPagedModeDoesNot() {

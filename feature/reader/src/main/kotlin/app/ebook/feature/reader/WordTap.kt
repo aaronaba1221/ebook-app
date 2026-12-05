@@ -18,7 +18,13 @@ object WordTap {
      */
     fun locate(chapter: String, context: String, indexInContext: Int, near: Int): Int? {
         if (chapter.isEmpty() || context.isBlank()) return null
-        val at = VisibleSpeech.indexNear(chapter, context, near) ?: return offsetInChapter(chapter, context, indexInContext, near)
+        // A short repeated word ("how") must not be searched. The caller uses the
+        // viewport progression instead of the copy nearest the middle of the chapter.
+        if (context.length < 12) return null
+        val first = chapter.indexOf(context)
+        if (first < 0) return null
+        val again = chapter.indexOf(context, first + context.length)
+        val at = if (again < 0) first else VisibleSpeech.indexNear(chapter, context, near) ?: return null
         val local = indexInContext.coerceIn(0, (context.length - 1).coerceAtLeast(0))
         val word = DecorationPlanner.wordRange(context, local)
         if (context.substring(word).isBlank()) return null
@@ -155,8 +161,8 @@ object WordTap {
             while (s > 0 && !/\s/.test(text.charAt(s - 1))) s--;
             while (e < text.length && !/\s/.test(text.charAt(e))) e++;
             if (e <= s) return "";
-            var from = Math.max(0, s - 24);
-            var to = Math.min(text.length, e + 24);
+            var from = Math.max(0, s - 64);
+            var to = Math.min(text.length, e + 64);
             return JSON.stringify({w: text.slice(s, e), c: text.slice(from, to), i: s - from});
           }
           var probeX = Math.min(w - 8, Math.max(28, w * 0.5));
@@ -187,9 +193,34 @@ object WordTap {
               }
             }
           }
-          return best;
+          if (!best) return "";
+          var scroller = doc.scrollingElement || doc.documentElement;
+          var y = view.scrollY || scroller.scrollTop || 0;
+          var total = Math.max(1, scroller.scrollHeight || doc.body.scrollHeight || 1);
+          var p = Math.max(0, Math.min(1, y / total));
+          return best.replace(/\}$/, ',"p":' + p.toFixed(4) + '}');
         })()
     """.trimIndent()
+
+    /** Capture-phase taps on the web view that is on screen. Readium's own click script is not on every resource. */
+    fun tapBridgeScript(): String = """
+        (function() {
+          if (window.__ebookTap) return "have";
+          window.__ebookTap = true;
+          document.addEventListener("pointerup", function(ev) {
+            if (ev.pointerType === "mouse" && ev.button !== 0) return;
+            var t = window.devicePixelRatio || 1;
+            var payload = JSON.stringify({defaultPrevented:false, x: ev.clientX * t, y: ev.clientY * t});
+            try { if (window.Android && Android.onTap) Android.onTap(payload); } catch (e) {}
+          }, true);
+          return "installed";
+        })()
+    """.trimIndent()
+
+    fun progressionOf(raw: String?): Double? {
+        val text = parseScriptResult(raw) ?: return null
+        return Regex(""""p"\s*:\s*([0-9]*\.?[0-9]+)""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+    }
 
     fun parseScriptResult(raw: String?): String? {
         if (raw.isNullOrBlank() || raw == "null" || raw == "\"\"") return null
@@ -251,10 +282,12 @@ object ViewportScroll {
 /** A tap on a fixed page. A word starts narration there. Empty page space does not. */
 object PageTap {
     fun wordStart(words: List<PageSpan>, xFraction: Float, yFraction: Float): Int? {
-        fun hit(x: Float, y: Float): PageSpan? = words.firstOrNull { span ->
+        fun hit(x: Float, y: Float): PageSpan? = words.filter { span ->
             span.end > span.start &&
                 x >= span.left && x <= span.right &&
                 y >= span.top && y <= span.bottom
+        }.minByOrNull { span ->
+            (span.right - span.left).coerceAtLeast(0f) * (span.bottom - span.top).coerceAtLeast(0f)
         }
         hit(xFraction, yFraction)?.let { return it.start }
         // Some text layers report PDF user space (origin at the bottom).
