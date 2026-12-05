@@ -1069,8 +1069,12 @@ private fun PageReader(
                                 }
                                 val pageText = layoutNow?.text.orEmpty().ifBlank { spokenText }
                                 val word = fractions?.let { (x, y) ->
-                                    PageTap.wordStart(layoutNow?.words.orEmpty(), x, y)
-                                        ?: layoutNow?.let { PageTap.wordOnLine(it.text, it.lines, x, y) }
+                                    val boxes = layoutNow?.words.orEmpty()
+                                    if (boxes.isNotEmpty()) {
+                                        PageTap.wordStart(boxes, x, y)
+                                    } else {
+                                        layoutNow?.let { PageTap.wordOnLine(it.text, it.lines, x, y) }
+                                    }
                                 }
                                 val now = android.os.SystemClock.uptimeMillis()
                                 val sample = layoutNow?.words?.firstOrNull()

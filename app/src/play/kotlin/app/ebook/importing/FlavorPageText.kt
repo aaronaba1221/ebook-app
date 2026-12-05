@@ -10,7 +10,9 @@ internal object FlavorPageText {
     fun embedded(pdf: File, index: Int): PageLayout? {
         val pdfium = runCatching { PdfiumPageText.layout(pdf, index) }.getOrNull()
         if (pdfium != null && pdfium.text.isNotBlank()) {
-            return runCatching { PlatformPageText.matchedToBitmap(pdfium, pdf, index) }.getOrDefault(pdfium)
+            // Char boxes are already in page space. Shifting them onto bitmap ink
+            // moved every word down the page.
+            return pdfium
         }
         return runCatching { PlatformPageText.layout(pdf, index) }.getOrNull()
     }

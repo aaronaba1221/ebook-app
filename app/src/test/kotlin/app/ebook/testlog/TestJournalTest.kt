@@ -23,6 +23,7 @@ class TestJournalTest {
         assertEquals(TestVerdict.OK, TestMatch.judge("offset 185", "offset=185"))
         assertEquals(TestVerdict.OK, TestMatch.judge("mark follows playhead offset 185", "offset=190 word=app"))
         assertEquals(TestVerdict.MISMATCH, TestMatch.judge("offset 185", "offset=900"))
+        assertEquals(TestVerdict.MISMATCH, TestMatch.judge("start at offset 13365", "started at offset 14391"))
     }
 
     @Test fun theRingKeepsTheNewestEntriesAndReloads() {

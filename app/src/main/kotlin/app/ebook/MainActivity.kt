@@ -1061,10 +1061,11 @@ class MainActivity : FragmentActivity() {
                                                     if (restart) {
                                                         session.armVisible(captured.text, captured.charOffset)
                                                     }
-                                                    app.ebook.testlog.TestLog.begin(
+                                                    app.ebook.testlog.TestLog.event(
                                                         "play",
-                                                        "visible=${captured.charOffset}",
-                                                        "start at offset ${if (restart) captured.charOffset else playhead}",
+                                                        "visible=${captured.charOffset} playhead=$playhead",
+                                                        "start at offset ${captured.charOffset}",
+                                                        "started at offset $playhead",
                                                     )
                                                     val title = reportedTitle.ifBlank { chapterTitle }
                                                     session.play(NarrationSource.PLAY_BUTTON, captured.text, title)

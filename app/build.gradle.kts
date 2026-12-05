@@ -33,7 +33,12 @@ fun gitOutput(vararg args: String): String {
     return output
 }
 
-fun gitSha(): String = gitOutput("rev-parse", "--short=12", "HEAD").trim().filter { it.isLetterOrDigit() }.ifBlank { "unknown" }
+fun gitSha(): String {
+    // Pull-request CI checks out the merge commit. The head sha is the one under test.
+    val fromEnv = System.getenv("PR_HEAD_SHA")?.trim()?.filter { it.isLetterOrDigit() }?.take(12)
+    if (!fromEnv.isNullOrBlank() && fromEnv.length >= 7) return fromEnv
+    return gitOutput("rev-parse", "--short=12", "HEAD").trim().filter { it.isLetterOrDigit() }.ifBlank { "unknown" }
+}
 
 fun gitCommitCount(): Int {
     if (gitOutput("rev-parse", "--is-shallow-repository").trim() == "true") {
@@ -184,14 +189,28 @@ val writeGitSha = tasks.register("writeGitSha") {
     outputs.file(gitShaDir.resolve("git-sha.txt"))
     outputs.upToDateWhen { false }
     doLast {
+        val fromEnv = System.getenv("PR_HEAD_SHA")?.trim()?.filter { it.isLetterOrDigit() }?.take(12)
         val proc = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
             .directory(rootDir)
             .redirectErrorStream(true)
             .start()
-        val sha = proc.inputStream.bufferedReader().readText().trim().filter { it.isLetterOrDigit() }
+        val head = proc.inputStream.bufferedReader().readText().trim().filter { it.isLetterOrDigit() }
         proc.waitFor()
+        val parents = ProcessBuilder("git", "rev-list", "--parents", "-n", "1", "HEAD")
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val parentLine = parents.inputStream.bufferedReader().readText().trim().split(Regex("\\s+"))
+        parents.waitFor()
+        val merge = parentLine.size > 2
+        val sha = when {
+            !fromEnv.isNullOrBlank() && fromEnv.length >= 7 -> fromEnv
+            head.length >= 7 && merge -> "merge $head"
+            head.length >= 7 -> head
+            else -> "unknown"
+        }
         gitShaDir.mkdirs()
-        gitShaDir.resolve("git-sha.txt").writeText(if (sha.length >= 7) sha else "unknown")
+        gitShaDir.resolve("git-sha.txt").writeText(sha)
     }
 }
 android.sourceSets.getByName("main").assets.srcDir(gitShaDir)

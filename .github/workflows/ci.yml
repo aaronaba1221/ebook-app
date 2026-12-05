@@ -27,6 +27,8 @@ concurrency:
 env:
   # Builds are not reused on hosted runners; no daemon (also matches F-Droid's buildserver gradle.properties).
   GRADLE_OPTS: -Dorg.gradle.daemon=false
+  # actions/checkout on pull_request leaves HEAD at the merge commit. Stamp the PR head instead.
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   JAVA_VERSION: "21"
   NDK_VERSION: "28.2.13676358"
   SDK_PACKAGES: >-

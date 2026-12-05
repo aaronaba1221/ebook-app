@@ -213,7 +213,11 @@ fun stampedCommit(context: android.content.Context, fallback: String): String {
     val fromAsset = runCatching {
         context.assets.open("git-sha.txt").bufferedReader().use { it.readText().trim() }
     }.getOrNull()
-    return fromAsset?.takeIf { it.length >= 7 && it.all { ch -> ch.isLetterOrDigit() } } ?: fallback
+    val usable = fromAsset?.takeIf { raw ->
+        val body = raw.removePrefix("merge ").trim()
+        body.length >= 7 && body.all { ch -> ch.isLetterOrDigit() }
+    }
+    return usable ?: fallback
 }
 
 object TestReport {
