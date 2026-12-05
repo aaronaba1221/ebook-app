@@ -133,8 +133,10 @@ class DeviceBookImporter(private val context: Context) {
     suspend fun pageLayout(book: Book, index: Int): PageLayout = withContext(Dispatchers.IO) {
         if (index < 0 || !book.format.isFixedPage()) return@withContext PageLayout.EMPTY
         val dir = book.readingCopyPath?.let(::File) ?: return@withContext PageLayout.EMPTY
-        val textFile = File(dir, "pages/text-%04d.txt".format(index + 1))
-        val boxFile = File(dir, "pages/boxes-%04d.txt".format(index + 1))
+        // v6: PDF y is matched to the bitmap and scan columns are split per row.
+        // Older box files stored the title at the bottom and are not reused.
+        val textFile = File(dir, "pages/text-v6-%04d.txt".format(index + 1))
+        val boxFile = File(dir, "pages/boxes-v6-%04d.txt".format(index + 1))
         if (textFile.isFile && boxFile.isFile) {
             val cached = PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
             if (cached.text.isBlank() || cached.words.isNotEmpty() || cached.lines.isNotEmpty()) {
@@ -145,8 +147,8 @@ class DeviceBookImporter(private val context: Context) {
         val source = File(dir, "source.bin")
         val hash = if (source.isFile) sourceHash(book, source) else null
         if (hash != null) {
-            val textHit = pageDisk().get(hash, "ocr-text", index.toString())
-            val boxHit = pageDisk().get(hash, "ocr-box", index.toString())
+            val textHit = pageDisk().get(hash, "ocr-text-v6", index.toString())
+            val boxHit = pageDisk().get(hash, "ocr-box-v6", index.toString())
             if (textHit != null && boxHit != null) {
                 val layout = PageLayout.fitFractions(PageLayout.decode(textHit.readText(), boxHit.readText()))
                 if (layout.text.isBlank() || layout.words.isNotEmpty() || layout.lines.isNotEmpty()) {
@@ -172,8 +174,8 @@ class DeviceBookImporter(private val context: Context) {
             if (source.isFile) {
                 val hash = sourceHash(book, source)
                 runCatching {
-                    pageDisk().put(hash, "ocr-text", index.toString(), layout.text.toByteArray(Charsets.UTF_8))
-                    pageDisk().put(hash, "ocr-box", index.toString(), layout.encodeBoxes().toByteArray(Charsets.UTF_8))
+                    pageDisk().put(hash, "ocr-text-v6", index.toString(), layout.text.toByteArray(Charsets.UTF_8))
+                    pageDisk().put(hash, "ocr-box-v6", index.toString(), layout.encodeBoxes().toByteArray(Charsets.UTF_8))
                 }
             }
         }

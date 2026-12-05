@@ -479,7 +479,14 @@ fun ReadiumEpub(
                 if (chapter.text.isNotBlank()) chapterNow.value = chapter.text
                 if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
                     val script = if (toIndex > fromIndex) ViewportScroll.toStartScript() else ViewportScroll.toEndScript()
-                    tapScope.launch { runCatching { nav.evaluateJavascript(script) } }
+                    // The new resource lays out after this locator event and can restore the
+                    // previous chapter's scroll. Put it at the edge again once it has laid out.
+                    tapScope.launch {
+                        repeat(4) { attempt ->
+                            kotlinx.coroutines.delay(if (attempt == 0) 60L else 320L)
+                            runCatching { nav.evaluateJavascript(script) }
+                        }
+                    }
                 }
                 tapScope.launch {
                     kotlinx.coroutines.delay(400)

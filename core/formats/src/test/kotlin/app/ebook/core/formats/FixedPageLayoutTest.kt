@@ -100,6 +100,30 @@ class FixedPageLayoutTest {
         assertTrue(midX in there.left..there.right && midY in there.top..there.bottom)
     }
 
+    @Test fun aMastheadDoesNotHideTheGutterInTheRowsBelowIt() {
+        val words = ArrayList<Pair<String, PageSpan>>()
+        words += "UNITY" to PageSpan(0, 0, 0.05f, 0.02f, 0.92f, 0.08f)
+        repeat(6) { row ->
+            val y = 0.16f + row * 0.08f
+            words += "L$row" to PageSpan(0, 0, 0.06f, y, 0.42f, y + 0.035f)
+            words += "R$row" to PageSpan(0, 0, 0.56f, y, 0.92f, y + 0.035f)
+        }
+        val layout = PageLayout.fromVisualWords(words)
+        assertTrue(layout.text.startsWith("UNITY"), layout.text)
+        val leftTop = layout.text.indexOf("L0")
+        val leftBottom = layout.text.indexOf("L5")
+        val rightTop = layout.text.indexOf("R0")
+        val rightBottom = layout.text.indexOf("R5")
+        assertTrue(
+            leftTop < leftBottom && leftBottom < rightTop && rightTop < rightBottom,
+            layout.text,
+        )
+        val rightTopBox = layout.words.first { layout.text.substring(it.start, it.end) == "R0" }
+        val rightBottomBox = layout.words.first { layout.text.substring(it.start, it.end) == "R5" }
+        assertTrue(rightTopBox.top < rightBottomBox.top)
+        assertTrue(rightTopBox.left > 0.5f && rightBottomBox.left > 0.5f)
+    }
+
     @Test fun aGutterSplitsColumnsBeforeLinesAreBuilt() {
         val words = ArrayList<Pair<String, PageSpan>>()
         repeat(8) { row ->
@@ -123,7 +147,7 @@ class FixedPageLayoutTest {
         val title = PageSpan(0, 5, 0.2f, 0.82f, 0.6f, 0.90f)
         val later = PageSpan(20, 28, 0.2f, 0.10f, 0.6f, 0.16f)
         val layout = PageLayout("Title later.", listOf(title, later), emptyList())
-        val fixed = PageLayout.upright(layout) { _, y -> if (y < 0.2f) 8 else 0 }
+        val fixed = PageLayout.uprightAgainstTopInk(layout, inkTop = 0.08f)
         assertTrue(fixed.words.first().top < 0.2f)
         assertTrue(fixed.words.last().top > 0.7f)
     }

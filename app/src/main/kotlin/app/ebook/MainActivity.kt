@@ -294,9 +294,11 @@ class MainActivity : FragmentActivity() {
                 app.ebook.feature.player.LivePlace.noteHref(id, place.locator.href)
             }
             LaunchedEffect(place.ready, place.locator, openBookId) {
-                if (!place.ready || pendingScroll < 0) return@LaunchedEffect
+                if (!place.ready) return@LaunchedEffect
                 val id = openBookId ?: return@LaunchedEffect
-                positions.writeLocator(id, place.locator)
+                val locator = place.locator
+                positions.writeLocator(id, locator)
+                withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
             }
             LaunchedEffect(speaking, sentenceIndex, chapterPlan) {
                 if (!speaking) return@LaunchedEffect
@@ -471,7 +473,7 @@ class MainActivity : FragmentActivity() {
                             val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
                             val resume = if (fromStart) onThisPage ?: 0 else onThisPage?.takeIf { it > 0 }
                             val spoken = cue.text
-                            val prefix = text.indexOf(spoken).coerceAtLeast(0)
+                            val prefix = text.takeWhile { it.isWhitespace() }.length
                             val spokenAt = resume?.minus(prefix)?.coerceAtLeast(0)
                             session.notePlace(parked(page, 0, 0f, resume ?: 0))
                             Log.i("EbookTts", "page-play index=$page fromStart=$fromStart offset=${spokenAt ?: -1}")

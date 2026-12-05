@@ -104,37 +104,38 @@ class TapOnWordInstrumentedTest {
         scenario.close()
     }
 
-    @Test fun theFirstPdfLineIsAtTheTopAndATapThereIsOffsetZero() {
+    @Test fun theReportLabAlicePageIsNotMirrored() {
         assumeTrue("PdfRenderer text needs API 35", Build.VERSION.SDK_INT >= 35)
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val file = File(context.cacheDir, "tap-top.pdf")
-        file.writeBytes(textPdf())
+        val context = InstrumentationRegistry.getInstrumentation().context
+        val file = File(context.cacheDir, "alice-ch1-text.pdf")
+        context.assets.open("alice-ch1-text.pdf").use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
         val bitmap = PlatformPdfPages.renderBitmap(file, 0, 600)
         val layout = PlatformPageText.layout(file, 0)
         assertNotNull(bitmap)
         assertNotNull(layout)
         val page = layout!!
-        if (page.words.isEmpty()) {
-            org.junit.Assert.fail("no words: ${page.text.replace('\n', '|')}")
-        }
-        val first = page.words.first()
-        assertTrue("first word is not the title in '${page.text.take(40)}'", page.text.startsWith("Down"))
-        assertEquals(0, first.start)
+        assertTrue("no words in '${page.text.take(80)}'", page.words.isNotEmpty())
+        assertTrue("title missing in '${page.text.take(80)}'", page.text.startsWith("Down"))
+        val title = page.words.first { page.text.substring(it.start, it.end).startsWith("Down") }
+        assertEquals(0, title.start)
         assertTrue(
-            "first line is not in the top half tops=${page.words.joinToString { "${page.text.substring(it.start, it.end)}@${it.top}" }}",
-            first.top < 0.5f,
+            "title is not at the top (top=${title.top}) ${page.words.take(6).joinToString { page.text.substring(it.start, it.end) + "@" + it.top }}",
+            title.top < 0.25f,
         )
-        val midX = (first.left + first.right) / 2f
-        val midY = (first.top + first.bottom) / 2f
-        assertEquals(0, PageTap.wordStart(page.words, midX, midY))
-        val lower = page.words.last()
-        assertTrue(lower.start > first.start)
-        assertTrue("a lower word is not lower on the page", lower.top > first.top)
+        val later = page.words.firstOrNull { page.text.substring(it.start, it.end) == "Alice" }
+        assertNotNull(later)
+        assertTrue("Alice is not below the title", later!!.top > title.top)
+        assertTrue("offsets do not increase down the page", later.start > title.start)
+        val midX = (title.left + title.right) / 2f
+        val midY = (title.top + title.bottom) / 2f
+        assertEquals(title.start, PageTap.wordStart(page.words, midX, midY))
         val image = bitmap!!
         val onWord = inkAt(image, midX, midY)
         val mirrored = inkAt(image, midX, 1f - midY)
-        assertTrue("box center has no ink ($onWord) while its mirror does ($mirrored)", onWord > mirrored)
-        assertEquals(lower.start, PageTap.wordStart(page.words, (lower.left + lower.right) / 2f, (lower.top + lower.bottom) / 2f))
+        assertTrue("title box has no ink ($onWord) but its mirror does ($mirrored)", onWord > mirrored)
+        assertEquals(null, PageTap.wordStart(page.words, 0.97f, midY))
     }
 
     private fun findWeb(root: android.view.View): WebView? {
@@ -162,25 +163,6 @@ class TapOnWordInstrumentedTest {
             }
         }
         return dark
-    }
-
-    private fun textPdf(): ByteArray {
-        // A normal page: title at the top, then paragraphs stepping down the page.
-        // PDF user space grows upward, so 740 is near the top of a 792-point page.
-        val stream = buildString {
-            append("BT /F1 18 Tf 72 740 Td (Down the Rabbit-Hole) Tj ")
-            val lines = listOf(
-                "Alice was beginning to get very tired of sitting",
-                "by her sister on the bank and of having nothing",
-                "to do. Once or twice she had peeped into the book",
-                "her sister was reading but it had no pictures",
-                "or conversations in it and what is the use of a book",
-                "without pictures or conversations thought Alice",
-            )
-            for (line in lines) append("0 -36 Td ($line) Tj ")
-            append("ET")
-        }
-        return pdf(stream)
     }
 
     private fun pdf(stream: String): ByteArray {

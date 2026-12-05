@@ -198,30 +198,47 @@ data class PageLayout(
                 if (text.isEmpty() || box.right <= box.left || box.bottom <= box.top) null else text to box
             }
             if (words.isEmpty()) return EMPTY
-            val gutter = columnGutter(words.map { it.second })
-            val (banners, columns) = if (gutter == null) {
-                words.sortedBy { it.second.top } to emptyList()
-            } else {
-                val banner = ArrayList<Pair<String, PageSpan>>()
-                val left = ArrayList<Pair<String, PageSpan>>()
-                val right = ArrayList<Pair<String, PageSpan>>()
-                for (word in words) {
-                    val box = word.second
-                    when {
-                        box.left < gutter - 0.02f && box.right > gutter + 0.02f -> banner += word
-                        (box.left + box.right) / 2f < gutter -> left += word
-                        else -> right += word
-                    }
+            val bands = horizontalBands(words)
+            val narrow = words.filter { it.second.right - it.second.left < 0.55f }
+            val bandGutters = bands.mapNotNull { columnGutter(it.map { word -> word.second }) }
+            val gutter = columnGutter(narrow.map { it.second })
+                ?: bandGutters.takeIf { it.isNotEmpty() }?.sorted()?.get(bandGutters.size / 2)
+            if (gutter == null) return fromLineRuns(words.sortedBy { it.second.top })
+            val headers = ArrayList<Pair<String, PageSpan>>()
+            val footers = ArrayList<Pair<String, PageSpan>>()
+            val left = ArrayList<Pair<String, PageSpan>>()
+            val right = ArrayList<Pair<String, PageSpan>>()
+            var bodyStarted = false
+            for (word in words.sortedBy { it.second.top }) {
+                val box = word.second
+                val spans = box.left < gutter - 0.015f && box.right > gutter + 0.015f
+                if (spans) {
+                    if (bodyStarted) footers += word else headers += word
+                } else {
+                    bodyStarted = true
+                    if ((box.left + box.right) / 2f < gutter) left += word else right += word
                 }
-                banner.sortBy { it.second.top }
-                left.sortWith(compareBy({ it.second.top }, { it.second.left }))
-                right.sortWith(compareBy({ it.second.top }, { it.second.left }))
-                val bodyTop = (left + right).minOfOrNull { it.second.top }
-                val above = if (bodyTop == null) banner else banner.filter { it.second.bottom <= bodyTop + 0.02f }
-                val below = if (bodyTop == null) emptyList() else banner.filter { it !in above }
-                above to (left + right + below)
             }
-            return fromLineRuns(banners + columns)
+            val byPosition = compareBy<Pair<String, PageSpan>>({ it.second.top }, { it.second.left })
+            left.sortWith(byPosition)
+            right.sortWith(byPosition)
+            return fromLineRuns(headers + left + right + footers)
+        }
+
+        /** One visual row. A masthead and a body row are separate bands, so each can have its own gutter. */
+        fun horizontalBands(words: List<Pair<String, PageSpan>>): List<List<Pair<String, PageSpan>>> {
+            val sorted = words.sortedBy { it.second.top }
+            val bands = ArrayList<MutableList<Pair<String, PageSpan>>>()
+            for (word in sorted) {
+                val band = bands.lastOrNull()
+                val bottom = band?.maxOf { it.second.bottom } ?: word.second.bottom
+                if (band == null || word.second.top > bottom - 0.004f) {
+                    bands += mutableListOf(word)
+                } else {
+                    band += word
+                }
+            }
+            return bands
         }
 
         /**
@@ -230,7 +247,7 @@ data class PageLayout(
          */
         fun columnGutter(boxes: List<PageSpan>): Float? {
             val narrow = boxes.filter { it.right - it.left < 0.55f }
-            if (narrow.size < 3) return null
+            if (narrow.size < 2) return null
             val bins = 48
             val hist = IntArray(bins)
             for (box in narrow) {
@@ -258,6 +275,9 @@ data class PageLayout(
                 }
             }
             if (bestLength < 2) return null
+            val inkBefore = (0 until bestStart).any { hist[it] > 0 }
+            val inkAfter = (bestStart + bestLength until bins).any { hist[it] > 0 }
+            if (!inkBefore || !inkAfter) return null
             return (bestStart + bestLength / 2f) / bins
         }
 
@@ -278,6 +298,13 @@ data class PageLayout(
             val here = sample(x, y)
             val there = sample(x, (1f - y).coerceIn(0f, 1f))
             return if (there > here) flippedVertically(layout) else layout
+        }
+
+        /** The first word of the page should sit on the first line of ink, not its mirror. */
+        fun uprightAgainstTopInk(layout: PageLayout, inkTop: Float): PageLayout {
+            val word = layout.words.minByOrNull { it.start } ?: return layout
+            val y = (word.top + word.bottom) / 2f
+            return if (y > inkTop + 0.2f) flippedVertically(layout) else layout
         }
 
         /**

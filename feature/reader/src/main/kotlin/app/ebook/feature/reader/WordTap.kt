@@ -216,8 +216,8 @@ object WordTap {
           var el = doc.elementFromPoint && doc.elementFromPoint(probeX, 8);
           var root = el && el !== doc.body && el !== doc.documentElement ? el : doc.body;
           var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-          var node, best = "", bestTop = 1e9, bestLeft = 1e9, seen = 0;
-          while ((node = walker.nextNode()) && seen < 160) {
+          var node, best = "", bestNode = null, bestIndex = 0, bestTop = 1e9, bestLeft = 1e9, seen = 0;
+          while ((node = walker.nextNode()) && seen < 400) {
             seen++;
             var text = node.textContent || "";
             var match, re = /\S+/g;
@@ -235,17 +235,27 @@ object WordTap {
                 if (top < bestTop - 1 || (top <= bestTop + 1 && rect.left < bestLeft)) {
                   bestTop = top;
                   bestLeft = rect.left;
+                  bestNode = node;
+                  bestIndex = match.index;
                   best = pack(node, match.index);
                 }
               }
             }
           }
           if (!best) return "";
+          var count = 0, docTotal = 0;
+          var counter = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT, null);
+          var cur;
+          while ((cur = counter.nextNode())) {
+            var len = (cur.textContent || "").length;
+            if (cur === bestNode) count = docTotal + bestIndex;
+            docTotal += len;
+          }
           var scroller = doc.scrollingElement || doc.documentElement;
           var y = view.scrollY || scroller.scrollTop || 0;
           var total = Math.max(1, scroller.scrollHeight || doc.body.scrollHeight || 1);
           var p = Math.max(0, Math.min(1, y / total));
-          return best.replace(/\}$/, ',"p":' + p.toFixed(4) + '}');
+          return best.replace(/\}$/, ',"n":' + count + ',"t":' + docTotal + ',"p":' + p.toFixed(4) + '}');
         })()
     """.trimIndent()
 

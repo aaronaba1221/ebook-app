@@ -132,6 +132,25 @@ internal object PlatformPageText {
         return PageLayout.fromLineRuns(placed)
     }
 
+    private fun firstInkRow(bitmap: android.graphics.Bitmap): Float? {
+        var y = 0
+        while (y < bitmap.height) {
+            var dark = 0
+            var x = 0
+            while (x < bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                val red = (pixel shr 16) and 0xFF
+                val green = (pixel shr 8) and 0xFF
+                val blue = pixel and 0xFF
+                if (red < 210 || green < 210 || blue < 210) dark++
+                x += 3
+            }
+            if (dark > 2) return y.toFloat() / bitmap.height
+            y += 2
+        }
+        return null
+    }
+
     private fun align(page: android.graphics.pdf.PdfRenderer.Page, layout: PageLayout): PageLayout {
         if (layout.words.isEmpty() || page.width <= 0 || page.height <= 0) return layout
         val widthPx = 180
@@ -145,6 +164,8 @@ internal object PlatformPageText {
             val matrix = android.graphics.Matrix()
             matrix.setScale(widthPx.toFloat() / page.width, heightPx.toFloat() / page.height)
             page.render(bitmap, null, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            val inkTop = firstInkRow(bitmap)
+            if (inkTop != null) return PageLayout.uprightAgainstTopInk(layout, inkTop)
             PageLayout.upright(layout) { x, y ->
                 val px = (x * (bitmap.width - 1)).toInt().coerceIn(0, bitmap.width - 1)
                 val py = (y * (bitmap.height - 1)).toInt().coerceIn(0, bitmap.height - 1)
