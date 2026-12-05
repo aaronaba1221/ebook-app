@@ -40,10 +40,15 @@ class SpokenDisplayMap(val spoken: String, private val displayAt: IntArray) {
     }
 
     private fun displayEnd(spokenEndExclusive: Int): Int {
-        val at = displayAt[spokenEndExclusive]
-        if (at > displayAt[spokenEndExclusive - 1]) return at
-        // An expansion stores the token start on every spoken char and the token end on the sentinel.
-        return displayAt[spoken.length]
+        val previous = displayAt[spokenEndExclusive - 1]
+        // An expansion stores the token start on each spoken char. The token's
+        // display end is the next higher offset, not the end of the page.
+        // A sentence that ended inside a word was otherwise stretched to the
+        // last character, so every later tap resolved to sentence 0.
+        for (index in spokenEndExclusive until displayAt.size) {
+            if (displayAt[index] > previous) return displayAt[index]
+        }
+        return displayAt.last()
     }
 
     companion object {
@@ -77,10 +82,18 @@ class SpokenDisplayMap(val spoken: String, private val displayAt: IntArray) {
                     i++
                     continue
                 }
+                val original = text.substring(token.start, token.end)
                 val source = normalized.toSource(TextRange(token.start, token.end))
-                val expanded = expand(text.substring(token.start, token.end))
-                repeat(expanded.length) { map += source.start }
-                spoken.append(expanded)
+                val expanded = expand(original)
+                if (expanded == original && source.length == expanded.length) {
+                    for (offset in expanded.indices) {
+                        spoken.append(expanded[offset])
+                        map += source.start + offset
+                    }
+                } else {
+                    repeat(expanded.length) { map += source.start }
+                    spoken.append(expanded)
+                }
                 i = token.end
             }
             map += display.length

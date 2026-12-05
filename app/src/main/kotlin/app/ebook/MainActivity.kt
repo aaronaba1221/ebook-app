@@ -224,9 +224,13 @@ class MainActivity : FragmentActivity() {
             var chapterTitle by remember { mutableStateOf<String?>(null) }
             var chapterPlain by remember { mutableStateOf("") }
             var chapterPlan by remember { mutableStateOf(ReadAloudTextRequests.plan("")) }
+            var planFor by remember { mutableStateOf("") }
             LaunchedEffect(chapterPlain) {
                 val text = chapterPlain
-                chapterPlan = withContext(Dispatchers.Default) { ReadAloudTextRequests.plan(text) }
+                val built = withContext(Dispatchers.Default) { ReadAloudTextRequests.plan(text) }
+                if (chapterPlain != text) return@LaunchedEffect
+                chapterPlan = built
+                planFor = text
             }
             var resumed by remember { mutableStateOf(true) }
             var transport by remember { mutableStateOf(ReadAloudHost.connected()) }
@@ -266,12 +270,11 @@ class MainActivity : FragmentActivity() {
                 } else {
                     Locator.reflowStart()
                 }
-                val live = app.ebook.feature.player.LivePlace.mark?.takeIf { it.bookId == book.id && it.charOffset > stored.charOffset() }
-                val locator = if (live == null) {
-                    stored
-                } else {
-                    stored.copy(href = live.href.ifBlank { stored.href }).withResume(live.charOffset, stored.sentenceIndex(), null)
-                }
+                val live = app.ebook.feature.player.LivePlace.mark
+                if (live != null && live.bookId != book.id) app.ebook.feature.player.LivePlace.clear()
+                // The saved locator is the last page on screen. A playback mark
+                // must not reopen the book at an older playhead.
+                val locator = stored
                 session.restore(locator, force = switching)
                 placedLocator = locator
                 placedFor = book.id
@@ -300,8 +303,8 @@ class MainActivity : FragmentActivity() {
                 val id = openBookId ?: return@LaunchedEffect
                 app.ebook.feature.player.LivePlace.noteHref(id, place.locator.href)
             }
-            LaunchedEffect(place.ready, place.locator, openBookId) {
-                if (!place.ready) return@LaunchedEffect
+            LaunchedEffect(place.ready, place.locator, openBookId, resumed) {
+                if (!place.ready || !resumed) return@LaunchedEffect
                 val id = openBookId ?: return@LaunchedEffect
                 val locator = place.locator.withReaderLayout(place.layout.name)
                 positions.writeLocator(id, locator)
@@ -400,12 +403,12 @@ class MainActivity : FragmentActivity() {
                 val bookTitle = reading?.title ?: openBook?.title ?: "Book"
                 val bookId = openBookId
                 val cachedPlan = chapterPlan
-                val cachedPlain = chapterPlain
+                val cachedFor = planFor
                 scope.launch(Dispatchers.Default) {
                     try {
                     val covered = cachedPlan.utterances.lastOrNull()?.sourceRange?.end ?: 0
                     val plan = if (
-                        text == cachedPlain &&
+                        text == cachedFor &&
                         cachedPlan.utterances.isNotEmpty() &&
                         covered >= text.length * 8 / 10
                     ) {
@@ -606,6 +609,12 @@ class MainActivity : FragmentActivity() {
                 requestedNext = next
                 val locator = parked(next, 0, 0f, 0)
                 if (pages) {
+                    val at = session.state.value.locator.inPageOffset()
+                    val pageLength = chapterPlain.length
+                    if (!app.ebook.core.formats.PdfPageSpeech.reachedEnd(at, pageLength)) {
+                        android.util.Log.i("EbookTts", "page-follow skip offset=$at chars=$pageLength")
+                        return@LaunchedEffect
+                    }
                     if (session.state.value.voiceFollow == app.ebook.feature.reader.ReaderSession.VoiceFollow.FOLLOWING) {
                         session.follow(NarrationSource.AUTO_FOLLOW, locator, "page", "Page ${next + 1}")
                     }
@@ -633,7 +642,15 @@ class MainActivity : FragmentActivity() {
                 )
             }
             fun go(r: String) { stack = stack + r }
-            fun back() { if (stack.size > 1) stack = stack.dropLast(1) }
+            fun back() {
+                if (stack.size <= 1) return
+                if (stack.last() == Routes.READER) {
+                    openBookId = null
+                    app.ebook.feature.player.LivePlace.clear()
+                    app.ebook.feature.reader.ReadiumRestore.lastRestoreKey = null
+                }
+                stack = stack.dropLast(1)
+            }
             BackHandler(enabled = stack.size > 1) { back() }
             val systemDark = isSystemInDarkTheme()
             val dark = settings.appearance.isDark(systemDark)
@@ -649,8 +666,15 @@ class MainActivity : FragmentActivity() {
                 resumed = false
                 val id = openBookId ?: return@LifecycleEventEffect
                 val state = session.state.value
-                val locator = state.locator.withReaderLayout(state.layout.name)
                 scope.launch {
+                    val visible = readiumAnchor.captureVisible?.invoke()
+                    val base = state.locator.withReaderLayout(state.layout.name)
+                    val locator = if (visible != null && visible.text.isNotBlank() && visible.charOffset > 1) {
+                        base.copy(href = visible.href.ifBlank { base.href })
+                            .withResume(visible.charOffset, base.sentenceIndex(), visible.text)
+                    } else {
+                        base
+                    }
                     positions.writeLocator(id, locator)
                     withContext(Dispatchers.IO) { importer.rememberPlace(id, locator.json()) }
                 }
@@ -989,6 +1013,11 @@ class MainActivity : FragmentActivity() {
                                 highlightOffset = pageHighlight,
                                 narrationEnded = ended && playedThisVisit && !pageModeNow,
                                 continueReading = place.continueWhenTurning,
+                                onLeftPage = {
+                                    session.pause()
+                                    transport?.pause()
+                                    pdfSpeech?.cancel()
+                                },
                                 onNarrationChapter = { text, href ->
                                     chapterPlain = text
                                     reportedPlain = text

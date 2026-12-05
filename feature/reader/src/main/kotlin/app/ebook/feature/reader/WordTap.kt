@@ -140,6 +140,34 @@ object WordTap {
         """.trimIndent()
     }
 
+    /** "on" when [quote] is inside the viewport, "off" when it is on another page, "miss" when it is not in the document. */
+    fun inViewScript(quote: String): String {
+        val needle = org.json.JSONObject.quote(quote.take(48))
+        return """
+            (function() {
+              var needle = $needle;
+              if (!needle || !document.body) return "miss";
+              var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+              var node, seen = false, on = false;
+              while ((node = walker.nextNode())) {
+                var at = node.data.indexOf(needle);
+                if (at < 0) continue;
+                var range = document.createRange();
+                range.setStart(node, at);
+                range.setEnd(node, Math.min(node.data.length, at + needle.length));
+                var rect = range.getBoundingClientRect();
+                if (!rect || (rect.width < 1 && rect.height < 1)) continue;
+                seen = true;
+                var w = window.innerWidth || 1;
+                var h = window.innerHeight || 1;
+                if (rect.right > 2 && rect.bottom > 2 && rect.left < w - 2 && rect.top < h - 2) on = true;
+              }
+              if (!seen) return "miss";
+              return on ? "on" : "off";
+            })()
+        """.trimIndent()
+    }
+
     /** Character index of the tapped word in the document, and the document's text length. */
     fun docIndex(raw: String?): Pair<Int, Int>? {
         val text = parseScriptResult(raw) ?: return null

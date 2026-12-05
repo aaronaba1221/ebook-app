@@ -76,6 +76,7 @@ fun ReadiumEpub(
     narrationEnded: Boolean = false,
     onNarrationChapter: (String, String) -> Unit = { _, _ -> },
     continueReading: Boolean = false,
+    onLeftPage: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -673,6 +674,9 @@ fun ReadiumEpub(
     val liveSpans = rememberUpdatedState(spans)
     val liveOffset = rememberUpdatedState(highlightOffset)
     val playingNow = rememberUpdatedState(speaking)
+    val continueNow = rememberUpdatedState(continueReading)
+    val leftPageNow = rememberUpdatedState(onLeftPage)
+    val offPageSentence = remember { arrayOfNulls<IntRange>(1) }
     LaunchedEffect(fragment, theme, highlight, scroll) {
         val nav = fragment ?: return@LaunchedEffect
         val gate = DecorationApplicator()
@@ -714,6 +718,21 @@ fun ReadiumEpub(
                 ) { nav.applyDecorations(it, LINE_GROUP) }
                 val spoken = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
                     ?: plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
+                if (!scroll && playingNow.value && here != null && here.range != offPageSentence[0]) {
+                    offPageSentence[0] = here.range
+                    val quote = text.substring(
+                        here.range.first.coerceIn(0, text.length),
+                        (here.range.last + 1).coerceIn(0, text.length),
+                    ).trim().take(48)
+                    if (quote.length >= 6) {
+                        val raw = runCatching { nav.evaluateJavascript(WordTap.inViewScript(quote)) }.getOrNull()
+                        val placement = WordTap.parseScriptResult(raw).orEmpty()
+                        if (OffPageSpeech.pause(continueNow.value, paged = true, placement)) {
+                            ebookTts("off-page pause quote=${quote.take(24)}")
+                            leftPageNow.value()
+                        }
+                    }
+                }
                 if (spoken != null && SpokenFollow.moveViewport(scroll, playingNow.value, scrolledLine, spoken) && here != null) {
                     scrolledLine = spoken
                     following = true
@@ -776,7 +795,33 @@ private suspend fun goToPlace(
         "paged-relayout href=${target.href} progression=${target.progression} " +
             "offset=${target.charOffset()} width=${nav.view?.width}",
     )
-    target.toReadium()?.let { runCatching { nav.go(it, false) } }
+    val locator = target.toReadium() ?: return
+    runCatching { nav.go(locator, false) }
+    revealReader(nav.view)
+    // The first go can land before the document has columns, which leaves the
+    // art showing. Wake the WebView and go to the same locator once it is up.
+    kotlinx.coroutines.delay(350)
+    revealReader(nav.view)
+    runCatching { nav.evaluateJavascript(PagedRelayout.revealScript()) }
+    kotlinx.coroutines.delay(250)
+    runCatching { nav.go(locator, false) }
+    revealReader(nav.view)
+}
+
+private fun revealReader(view: android.view.View?) {
+    if (view == null) return
+    view.visibility = android.view.View.VISIBLE
+    view.alpha = 1f
+    if (view is android.webkit.WebView) {
+        view.onResume()
+        view.resumeTimers()
+        view.invalidate()
+    }
+    if (view is android.view.ViewGroup) {
+        for (index in 0 until view.childCount) revealReader(view.getChildAt(index))
+    }
+    view.requestLayout()
+    view.invalidate()
 }
 
 /** Scroll one viewport. True when the chapter did not have to change. */

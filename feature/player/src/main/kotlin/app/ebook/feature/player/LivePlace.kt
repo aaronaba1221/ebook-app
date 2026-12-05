@@ -18,7 +18,7 @@ object LivePlace {
     fun noteHref(bookId: String, href: String) {
         if (bookId.isBlank() || href.isBlank()) return
         val current = mark
-        mark = if (current?.bookId == bookId) current.copy(href = href) else Mark(bookId, href, current?.charOffset ?: 0)
+        mark = if (current?.bookId == bookId) current.copy(href = href) else Mark(bookId, href, 0)
     }
 
     /** The service advanced. Keeps the href the reader last reported. */

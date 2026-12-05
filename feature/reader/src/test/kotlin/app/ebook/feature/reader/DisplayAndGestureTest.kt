@@ -294,6 +294,10 @@ class DisplayAndGestureTest {
         val second = 7 until 20
         assertTrue(SpokenFollow.moveViewport(scrollMode = true, playing = true, previousLine = first, spokenLine = second))
         assertFalse(SpokenFollow.moveViewport(scrollMode = false, playing = true, previousLine = first, spokenLine = second))
+        assertTrue(OffPageSpeech.pause(continueReading = false, paged = true, placement = "off"))
+        assertFalse(OffPageSpeech.pause(continueReading = true, paged = true, placement = "off"))
+        assertFalse(OffPageSpeech.pause(continueReading = false, paged = true, placement = "on"))
+        assertFalse(OffPageSpeech.pause(continueReading = false, paged = false, placement = "off"))
         assertFalse(SpokenFollow.moveViewport(scrollMode = true, playing = true, previousLine = second, spokenLine = second))
     }
 }

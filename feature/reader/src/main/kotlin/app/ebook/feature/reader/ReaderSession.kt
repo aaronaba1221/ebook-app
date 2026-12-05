@@ -143,6 +143,7 @@ class ReaderSession(
     fun noteSpoken(sentenceIndex: Int, charOffset: Int, text: String = "") {
         val current = states.value
         if (current.play != Play.PLAYING) return
+        if (current.voiceFollow != VoiceFollow.FOLLOWING) return
         val length = text.length
         val progressed = if (length > 1) {
             current.locator.copy(

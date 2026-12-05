@@ -161,6 +161,15 @@ object SpokenFollow {
 }
 
 /**
+ * Paged mode with Continue off stays on the page that is showing.
+ * Speech that has left that page stops instead of reading off the screen.
+ */
+object OffPageSpeech {
+    fun pause(continueReading: Boolean, paged: Boolean, placement: String): Boolean =
+        paged && !continueReading && placement == "off"
+}
+
+/**
  * First sentence on the page that just became visible.
  * [progression] is the position inside one resource, which is how scroll mode reports a new screen.
  */

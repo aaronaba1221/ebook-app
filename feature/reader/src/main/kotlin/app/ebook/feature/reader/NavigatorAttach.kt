@@ -144,6 +144,18 @@ internal object PagedRelayout {
           return view.innerWidth || 0;
         })()
     """.trimIndent()
+
+    /** The rotated WebView can stay transparent until something wakes it. */
+    fun revealScript(): String = """
+        (function() {
+          var root = document.documentElement;
+          if (root) root.style.visibility = "visible";
+          if (document.body) document.body.style.visibility = "visible";
+          var view = document.defaultView || window;
+          view.dispatchEvent(new Event("resize"));
+          return (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+        })()
+    """.trimIndent()
 }
 
 /** Which reading-order item comes after the one on screen. An unknown href is not item 0. */
