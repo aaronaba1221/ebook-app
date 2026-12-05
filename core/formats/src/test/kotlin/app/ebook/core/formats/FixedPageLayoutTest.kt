@@ -100,6 +100,34 @@ class FixedPageLayoutTest {
         assertTrue(midX in there.left..there.right && midY in there.top..there.bottom)
     }
 
+    @Test fun aGutterSplitsColumnsBeforeLinesAreBuilt() {
+        val words = ArrayList<Pair<String, PageSpan>>()
+        repeat(8) { row ->
+            val y = 0.2f + row * 0.08f
+            words += "L$row" to PageSpan(0, 0, 0.08f, y, 0.40f, y + 0.04f)
+            words += "R$row" to PageSpan(0, 0, 0.58f, y, 0.90f, y + 0.04f)
+        }
+        val gutter = PageLayout.columnGutter(words.map { it.second })
+        assertTrue(gutter != null && gutter > 0.4f && gutter < 0.6f, "gutter=$gutter")
+        val layout = PageLayout.fromVisualWords(words)
+        val left = layout.text.indexOf("L0")
+        val right = layout.text.indexOf("R0")
+        val leftBottom = layout.text.indexOf("L7")
+        assertTrue(left in 0 until leftBottom && leftBottom < right, layout.text)
+        val leftBox = layout.words.first { layout.text.substring(it.start, it.end) == "L7" }
+        val rightBox = layout.words.first { layout.text.substring(it.start, it.end) == "R0" }
+        assertTrue(leftBox.right < 0.5f && rightBox.left > 0.5f)
+    }
+
+    @Test fun mirroredPdfBoxesFlipBackWhenTheInkIsAtTheTop() {
+        val title = PageSpan(0, 5, 0.2f, 0.82f, 0.6f, 0.90f)
+        val later = PageSpan(20, 28, 0.2f, 0.10f, 0.6f, 0.16f)
+        val layout = PageLayout("Title later.", listOf(title, later), emptyList())
+        val fixed = PageLayout.upright(layout) { _, y -> if (y < 0.2f) 8 else 0 }
+        assertTrue(fixed.words.first().top < 0.2f)
+        assertTrue(fixed.words.last().top > 0.7f)
+    }
+
     @Test fun oneWordListPutsTheLeftColumnBeforeTheRightAndATapHitsThatWord() {
         val layout = PageLayout.fromVisualWords(
             listOf(

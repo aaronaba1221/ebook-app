@@ -44,8 +44,11 @@ internal object PlatformPageText {
             renderer.openPage(index).use { page ->
                 val fromObjects = glyphRuns(page)
                 if (fromObjects.isNotEmpty()) {
-                    val yUp = baselineGrowsUp(page, fromObjects)
-                    val laid = PdfGlyphLayout.layout(fromObjects, page.width.toFloat(), page.height.toFloat(), yUp)
+                    // Glyph matrices are PDF user space: origin at the bottom left.
+                    val laid = align(
+                        page,
+                        PdfGlyphLayout.layout(fromObjects, page.width.toFloat(), page.height.toFloat(), yUp = true),
+                    )
                     if (laid.words.isNotEmpty()) {
                         android.util.Log.i(
                             "EbookTts",
@@ -79,10 +82,13 @@ internal object PlatformPageText {
                 } else {
                     source
                 }
-                val layout = when {
-                    rects.isNotEmpty() -> PageLayout.fitFractions(PageLayout.placeLines(spoken, rects, width, height))
-                    else -> boxesFromSearch(page, spoken, width, height)
-                }
+                val layout = align(
+                    page,
+                    when {
+                        rects.isNotEmpty() -> PageLayout.fitFractions(PageLayout.placeLines(spoken, rects, width, height))
+                        else -> boxesFromSearch(page, spoken, width, height)
+                    },
+                )
                 val first = rects.firstOrNull()
                 android.util.Log.i(
                     "EbookTts",
@@ -126,19 +132,41 @@ internal object PlatformPageText {
         return PageLayout.fromLineRuns(placed)
     }
 
-    @RequiresApi(35)
-    private fun baselineGrowsUp(page: android.graphics.pdf.PdfRenderer.Page, runs: List<PdfGlyphRun>): Boolean {
-        val height = page.height.toFloat().coerceAtLeast(1f)
-        for (run in runs) {
-            val word = run.text.trim().take(24)
-            if (word.isEmpty()) continue
-            val rect = runCatching { page.searchText(word) }.getOrNull()?.firstOrNull()?.bounds?.firstOrNull()
-                ?: continue
-            val down = kotlin.math.abs(run.baseline - rect.top)
-            val up = kotlin.math.abs((height - run.baseline) - rect.top)
-            return up < down
+    private fun align(page: android.graphics.pdf.PdfRenderer.Page, layout: PageLayout): PageLayout {
+        if (layout.words.isEmpty() || page.width <= 0 || page.height <= 0) return layout
+        val widthPx = 180
+        val heightPx = (widthPx.toFloat() * page.height / page.width).toInt().coerceAtLeast(1)
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            widthPx,
+            heightPx,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        return try {
+            val matrix = android.graphics.Matrix()
+            matrix.setScale(widthPx.toFloat() / page.width, heightPx.toFloat() / page.height)
+            page.render(bitmap, null, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            PageLayout.upright(layout) { x, y ->
+                val px = (x * (bitmap.width - 1)).toInt().coerceIn(0, bitmap.width - 1)
+                val py = (y * (bitmap.height - 1)).toInt().coerceIn(0, bitmap.height - 1)
+                var dark = 0
+                for (dy in -2..2) {
+                    for (dx in -3..3) {
+                        val sx = (px + dx).coerceIn(0, bitmap.width - 1)
+                        val sy = (py + dy).coerceIn(0, bitmap.height - 1)
+                        val pixel = bitmap.getPixel(sx, sy)
+                        val red = (pixel shr 16) and 0xFF
+                        val green = (pixel shr 8) and 0xFF
+                        val blue = pixel and 0xFF
+                        if (red < 210 || green < 210 || blue < 210) dark++
+                    }
+                }
+                dark
+            }
+        } catch (_: Exception) {
+            layout
+        } finally {
+            bitmap.recycle()
         }
-        return false
     }
 
     @RequiresApi(35)
@@ -154,6 +182,22 @@ internal object PlatformPageText {
             runs += run
         }
         return runs
+    }
+
+    /** Pdfium boxes are in PDF user space. Match them to the rendered bitmap. */
+    fun matchedToBitmap(layout: PageLayout, pdf: File, index: Int): PageLayout {
+        if (layout.words.isEmpty() || Build.VERSION.SDK_INT < 21) return layout
+        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = PdfRenderer(fd)
+        return try {
+            if (index !in 0 until renderer.pageCount) return layout
+            renderer.openPage(index).use { page -> align(page, layout) }
+        } catch (_: Exception) {
+            layout
+        } finally {
+            runCatching { renderer.close() }
+            runCatching { fd.close() }
+        }
     }
 
 }

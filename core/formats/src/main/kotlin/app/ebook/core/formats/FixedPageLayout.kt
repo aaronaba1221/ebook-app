@@ -198,36 +198,86 @@ data class PageLayout(
                 if (text.isEmpty() || box.right <= box.left || box.bottom <= box.top) null else text to box
             }
             if (words.isEmpty()) return EMPTY
-            val wide = words.filter { it.second.right - it.second.left >= 0.55f }.sortedBy { it.second.top }
-            val body = words.filter { it.second.right - it.second.left < 0.55f }
-            val columns = visualColumns(body)
-            val bodyTop = columns.firstOrNull()?.second?.top
-            val above = if (bodyTop == null) wide else wide.filter { it.second.bottom <= bodyTop + 0.01f }
-            val below = if (bodyTop == null) emptyList() else wide.filter { it !in above }
-            return fromLineRuns(above + columns + below)
+            val gutter = columnGutter(words.map { it.second })
+            val (banners, columns) = if (gutter == null) {
+                words.sortedBy { it.second.top } to emptyList()
+            } else {
+                val banner = ArrayList<Pair<String, PageSpan>>()
+                val left = ArrayList<Pair<String, PageSpan>>()
+                val right = ArrayList<Pair<String, PageSpan>>()
+                for (word in words) {
+                    val box = word.second
+                    when {
+                        box.left < gutter - 0.02f && box.right > gutter + 0.02f -> banner += word
+                        (box.left + box.right) / 2f < gutter -> left += word
+                        else -> right += word
+                    }
+                }
+                banner.sortBy { it.second.top }
+                left.sortWith(compareBy({ it.second.top }, { it.second.left }))
+                right.sortWith(compareBy({ it.second.top }, { it.second.left }))
+                val bodyTop = (left + right).minOfOrNull { it.second.top }
+                val above = if (bodyTop == null) banner else banner.filter { it.second.bottom <= bodyTop + 0.02f }
+                val below = if (bodyTop == null) emptyList() else banner.filter { it !in above }
+                above to (left + right + below)
+            }
+            return fromLineRuns(banners + columns)
         }
 
-        private fun visualColumns(words: List<Pair<String, PageSpan>>): List<Pair<String, PageSpan>> {
-            if (words.isEmpty()) return emptyList()
-            val sorted = words.sortedWith(compareBy<Pair<String, PageSpan>> { it.second.top }.thenBy { it.second.left })
-            val gap = 0.12f
-            val columns = ArrayList<MutableList<Pair<String, PageSpan>>>()
-            fun columnAt(x: Float): MutableList<Pair<String, PageSpan>> {
-                val found = columns.firstOrNull { column ->
-                    val left = column.minOf { it.second.left }
-                    val right = column.maxOf { it.second.left }
-                    x in (left - gap)..(right + gap)
+        /**
+         * The quiet vertical strip between two columns, as a fraction of the page width.
+         * Word boxes are projected onto x; the gutter is the widest near-empty run in the middle.
+         */
+        fun columnGutter(boxes: List<PageSpan>): Float? {
+            val narrow = boxes.filter { it.right - it.left < 0.55f }
+            if (narrow.size < 3) return null
+            val bins = 48
+            val hist = IntArray(bins)
+            for (box in narrow) {
+                val start = (box.left.coerceIn(0f, 0.999f) * bins).toInt()
+                val end = (box.right.coerceIn(0f, 0.999f) * bins).toInt()
+                for (bin in start..end) hist[bin]++
+            }
+            val peak = hist.maxOrNull()?.coerceAtLeast(1) ?: return null
+            var bestStart = -1
+            var bestLength = 0
+            var runStart = 0
+            var run = 0
+            val from = (bins * 0.28f).toInt()
+            val to = (bins * 0.72f).toInt()
+            for (bin in from..to) {
+                if (hist[bin] * 8 < peak) {
+                    if (run == 0) runStart = bin
+                    run++
+                    if (run > bestLength) {
+                        bestLength = run
+                        bestStart = runStart
+                    }
+                } else {
+                    run = 0
                 }
-                if (found != null) return found
-                val created = mutableListOf<Pair<String, PageSpan>>()
-                columns += created
-                return created
             }
-            for (word in sorted) {
-                columnAt(word.second.left) += word
-            }
-            return columns.sortedBy { it.minOf { word -> word.second.left } }
-                .flatMap { column -> column.sortedWith(compareBy({ it.second.top }, { it.second.left })) }
+            if (bestLength < 2) return null
+            return (bestStart + bestLength / 2f) / bins
+        }
+
+        /** PDF user space puts the title at the bottom of a top-left bitmap. Flip it back. */
+        fun flippedVertically(layout: PageLayout): PageLayout = layout.copy(
+            words = layout.words.map { it.copy(top = 1f - it.bottom, bottom = 1f - it.top) },
+            lines = layout.lines.map { it.copy(top = 1f - it.bottom, bottom = 1f - it.top) },
+        )
+
+        /**
+         * [sample] is how much ink is at a page fraction. When the mirror of the
+         * first words has the ink, the boxes were stored with a bottom-left origin.
+         */
+        fun upright(layout: PageLayout, sample: (Float, Float) -> Int): PageLayout {
+            val word = layout.words.minByOrNull { it.start } ?: return layout
+            val x = ((word.left + word.right) / 2f).coerceIn(0f, 1f)
+            val y = ((word.top + word.bottom) / 2f).coerceIn(0f, 1f)
+            val here = sample(x, y)
+            val there = sample(x, (1f - y).coerceIn(0f, 1f))
+            return if (there > here) flippedVertically(layout) else layout
         }
 
         /**

@@ -319,9 +319,20 @@ object ViewportScroll {
           var view = doc.defaultView || window;
           var scroller = doc.scrollingElement || doc.documentElement;
           var h = view.innerHeight || doc.documentElement.clientHeight || 0;
-          var max = Math.max(scroller.scrollHeight || 0, doc.body ? doc.body.scrollHeight : 0) - h;
-          view.scrollTo(0, Math.max(0, max));
+          var w = view.innerWidth || doc.documentElement.clientWidth || 0;
+          var maxY = Math.max(scroller.scrollHeight || 0, doc.body ? doc.body.scrollHeight : 0) - h;
+          var maxX = Math.max(scroller.scrollWidth || 0, doc.body ? doc.body.scrollWidth : 0) - w;
+          view.scrollTo(Math.max(0, maxX), Math.max(0, maxY));
           return "end";
+        })()
+    """.trimIndent()
+
+    /** Top of a chapter that was just opened. The previous resource's scroll must not carry over. */
+    fun toStartScript(): String = """
+        (function() {
+          var view = document.defaultView || window;
+          view.scrollTo(0, 0);
+          return "start";
         })()
     """.trimIndent()
 }
@@ -339,7 +350,7 @@ object PageTap {
         hit(xFraction, yFraction)?.let { return it.start }
         // A few pixels of slop, still on the same line. Never mirror the page:
         // a lower tap must not land on an earlier word.
-        val pad = 0.03f
+        val pad = 0.008f
         words.filter { span ->
             span.end > span.start &&
                 xFraction >= span.left - pad && xFraction <= span.right + pad &&

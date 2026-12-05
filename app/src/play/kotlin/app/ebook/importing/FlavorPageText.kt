@@ -9,7 +9,9 @@ import java.io.File
 internal object FlavorPageText {
     fun embedded(pdf: File, index: Int): PageLayout? {
         val pdfium = runCatching { PdfiumPageText.layout(pdf, index) }.getOrNull()
-        if (pdfium != null && pdfium.text.isNotBlank()) return pdfium
+        if (pdfium != null && pdfium.text.isNotBlank()) {
+            return runCatching { PlatformPageText.matchedToBitmap(pdfium, pdf, index) }.getOrDefault(pdfium)
+        }
         return runCatching { PlatformPageText.layout(pdf, index) }.getOrNull()
     }
 }

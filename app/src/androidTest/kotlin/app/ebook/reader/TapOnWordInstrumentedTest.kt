@@ -118,7 +118,7 @@ class TapOnWordInstrumentedTest {
             org.junit.Assert.fail("no words: ${page.text.replace('\n', '|')}")
         }
         val first = page.words.first()
-        assertTrue("first word is not TOPWORD in '${page.text.take(40)}'", page.text.startsWith("TOPWORD"))
+        assertTrue("first word is not the title in '${page.text.take(40)}'", page.text.startsWith("Down"))
         assertEquals(0, first.start)
         assertTrue(
             "first line is not in the top half tops=${page.words.joinToString { "${page.text.substring(it.start, it.end)}@${it.top}" }}",
@@ -165,7 +165,21 @@ class TapOnWordInstrumentedTest {
     }
 
     private fun textPdf(): ByteArray {
-        val stream = "BT /F1 24 Tf 72 740 Td (TOPWORD) Tj 0 -680 Td (BOTTOMWORD) Tj ET"
+        // A normal page: title at the top, then paragraphs stepping down the page.
+        // PDF user space grows upward, so 740 is near the top of a 792-point page.
+        val stream = buildString {
+            append("BT /F1 18 Tf 72 740 Td (Down the Rabbit-Hole) Tj ")
+            val lines = listOf(
+                "Alice was beginning to get very tired of sitting",
+                "by her sister on the bank and of having nothing",
+                "to do. Once or twice she had peeped into the book",
+                "her sister was reading but it had no pictures",
+                "or conversations in it and what is the use of a book",
+                "without pictures or conversations thought Alice",
+            )
+            for (line in lines) append("0 -36 Td ($line) Tj ")
+            append("ET")
+        }
         return pdf(stream)
     }
 
