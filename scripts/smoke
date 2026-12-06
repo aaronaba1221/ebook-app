@@ -1,0 +1,30 @@
+#!/bin/sh
+# Standing-rule regression tests and the display-to-spoken mapping tests.
+# The last line on stdout is SMOKE PASS or SMOKE FAIL (<n> failed).
+# Gradle’s own output goes to build/smoke/smoke.log.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+log="build/smoke/smoke.log"
+mkdir -p build/smoke
+echo "Full Gradle output: $log"
+# The sherpa .so files are produced by CI before the unit-test job. This pipeline
+# does not build them. The tests below do not load that native code.
+./gradlew --no-daemon --no-build-cache --no-configuration-cache \
+  -x :tts:sherpa-native:syncSherpaNativeJni \
+  smoke >"$log" 2>&1
+code=$?
+failed=$(awk '
+  /completed, / && /failed/ {
+    if (match($0, /[0-9]+ failed/)) n += substr($0, RSTART, RLENGTH) + 0
+  }
+  END { print n + 0 }
+' "$log")
+if [ "$code" -ne 0 ] && [ "$failed" -eq 0 ]; then
+  failed=1
+fi
+if [ "$code" -eq 0 ]; then
+  echo "SMOKE PASS"
+else
+  echo "SMOKE FAIL ($failed failed)"
+fi
+exit "$code"

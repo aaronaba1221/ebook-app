@@ -158,6 +158,20 @@ internal object PagedRelayout {
     """.trimIndent()
 }
 
+/**
+ * The locator the navigator opens with.
+ * A href that names a real resource is the page that was on screen, and it is kept.
+ * `spine/N.xhtml` is this app's placeholder. Readium can only open a resource that
+ * exists, so that placeholder is rewritten to the publication's first resource.
+ */
+internal object OpeningLocator {
+    fun opening(saved: app.ebook.core.model.Locator, firstReadingOrderHref: String?): app.ebook.core.model.Locator {
+        val first = firstReadingOrderHref
+        if (first.isNullOrBlank() || !ResourceRef.isSynthetic(saved.href)) return saved
+        return saved.copy(href = first)
+    }
+}
+
 /** Which reading-order item comes after the one on screen. An unknown href is not item 0. */
 internal object SpineOrder {
     fun next(hrefs: List<String>, current: String): String? {

@@ -50,3 +50,19 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.datastore.preferences.core)
 }
+
+afterEvaluate {
+    val unit = tasks.getByName("testDebugUnitTest") as org.gradle.api.tasks.testing.Test
+    tasks.register<org.gradle.api.tasks.testing.Test>("smokeTest") {
+        group = "verification"
+        description = "PDF sentence-index regression tests."
+        testClassesDirs = unit.testClassesDirs
+        classpath = unit.classpath
+        dependsOn("compileDebugKotlin", "compileDebugUnitTestKotlin")
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("app.ebook.feature.player.PdfSentenceIndexRegressionTest")
+            isFailOnNoMatchingTests = true
+        }
+    }
+}

@@ -14,3 +14,23 @@ tasks.register("checkFreeClasspath") {
     description = "Fails if :app's free runtime classpaths contain com.google.android.gms, com.google.firebase, com.google.mlkit, io.legere or *pdfium*."
     dependsOn(":app:checkFreeClasspath")
 }
+
+// scripts/smoke calls this. It runs only the standing-rule and mapping tests.
+tasks.register("smoke") {
+    group = "verification"
+    description = "Standing-rule regression tests and the display-to-spoken mapping tests."
+}
+
+gradle.projectsEvaluated {
+    tasks.named("smoke").configure {
+        dependsOn(
+            ":core:text:smokeTest",
+            ":core:formats:smokeTest",
+            ":core:model:smokeTest",
+            ":feature:reader:smokeTest",
+            ":feature:player:smokeTest",
+            ":tts:smokeTest",
+            ":app:smokeTest",
+        )
+    }
+}

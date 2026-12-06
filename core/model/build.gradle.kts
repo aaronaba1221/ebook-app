@@ -19,3 +19,15 @@ dependencies {
 }
 
 tasks.test { useJUnitPlatform() }
+
+tasks.register<Test>("smokeTest") {
+    group = "verification"
+    description = "On-screen locator regression tests."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("app.ebook.core.model.OnScreenLocatorRegressionTest")
+        isFailOnNoMatchingTests = true
+    }
+}
