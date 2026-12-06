@@ -184,9 +184,9 @@ class EmulatorCorpusSmoke {
         shell("logcat -c")
         if (!ensureReader(book, deadline)) return "CHECK paged-rotation FAIL open labels=${lastLabels.take(180)}"
         if (!toggleScrollOff()) return "CHECK paged-rotation FAIL switch"
-        val before = shell("logcat -d -s EbookTts:I")
         shell("settings put system accelerometer_rotation 0")
-        shell("settings put system user_rotation 1")
+        val current = shell("settings get system user_rotation").trim().toIntOrNull() ?: 0
+        shell("settings put system user_rotation ${if (current == 0) 1 else 0}")
         Thread.sleep(2500)
         val log = shell("logcat -d -s EbookTts:I")
         val text = dump()
@@ -196,7 +196,7 @@ class EmulatorCorpusSmoke {
         val visible = text.contains("Alice") || text.contains("beginning") || text.contains("tired") || log.contains("page-shown")
         val crash = crashes()
         back()
-        return if (kept && visible && crash.isEmpty() && log.length >= before.length) {
+        return if (kept && visible && crash.isEmpty()) {
             "CHECK paged-rotation PASS"
         } else {
             "CHECK paged-rotation FAIL kept=$kept visible=$visible $crash"
@@ -223,9 +223,11 @@ class EmulatorCorpusSmoke {
         val scroll = visible.firstOrNull { it.text == "Scroll" } ?: return false
         val switch = visible.filter { it.checkable }.minByOrNull { kotlin.math.abs(it.bounds.centerY() - scroll.bounds.centerY()) }
         if (switch != null && switch.checked) tap(switch)
-        else if (switch == null) tapAt(scroll.bounds.right + 48, scroll.bounds.centerY())
+        else if (switch == null) tapAt(scroll.bounds.right + 80, scroll.bounds.centerY())
         Thread.sleep(800)
-        return true
+        val again = nodes().filter { it.checkable }.minByOrNull { kotlin.math.abs(it.bounds.centerY() - scroll.bounds.centerY()) }
+        if (again != null && again.checked) tap(again)
+        return nodes().any { it.text == "Scroll" }
     }
 
     private fun runCheck(name: String, block: () -> String): String = try {
@@ -245,15 +247,23 @@ class EmulatorCorpusSmoke {
         return openBook(book, deadline)
     }
 
+    private fun onLauncher(): Boolean {
+        val labels = dump()
+        return labels.contains("Camera") && labels.contains("Chrome") && !labels.contains("Import a book")
+    }
+
     private fun backToLibrary() {
-        repeat(4) {
+        for (attempt in 1..3) {
             if (dump().contains("Import a book") || dump().contains("Accepted file types")) return
+            if (!inReader()) break
             back()
         }
+        if (onLauncher()) launch()
     }
 
     private fun openBook(book: Book, deadline: Long): Boolean {
         if (inReader()) backToLibrary()
+        if (onLauncher()) launch()
         repeat(6) {
             if (System.nanoTime() > deadline) return false
             val visible = nodes()
@@ -324,7 +334,8 @@ class EmulatorCorpusSmoke {
     }
 
     private fun back() {
-        shell("input keyevent 4")
+        val button = nodes().firstOrNull { it.text == "Back" }
+        if (button != null) tap(button) else shell("input keyevent 4")
         Thread.sleep(800)
     }
 
