@@ -28,10 +28,9 @@ class EmulatorCorpusSmoke {
     @Test fun corpus() {
         val args = InstrumentationRegistry.getArguments()
         val profile = args.getString("profile") ?: "phone"
-        val corpus = File(args.getString("corpus") ?: "/sdcard/ebook-corpus")
+        val corpus = File(args.getString("corpus") ?: "/data/user/0/app.ebook.reader.fdroid/files/ebook-corpus")
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        val out = File("/data/local/tmp/ebook-results")
-        shell("mkdir -p ${out.absolutePath}")
+        resultsDir = File(target.filesDir, "ebook-results").apply { mkdirs() }
         runBlocking {
             target.bundledVoicePreferences().setEnabled(false)
             target.readAloudDisclosurePreferences().markExplainerGotIt()
@@ -62,7 +61,11 @@ class EmulatorCorpusSmoke {
             }
         }
         launch()
-        dismissOverlays()
+        val libraryBy = System.nanoTime() + 20_000_000_000L
+        if (!waitForLibrary(libraryBy)) {
+            rows += "CHECK library FAIL labels=${lastLabels.take(240)}"
+            resultsDir.resolve("ui.xml").writeText(lastDump)
+        }
         if (profile != "tablet") {
             val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }
             if (epub != null) rows += scrollDefault(epub.second)
@@ -85,15 +88,14 @@ class EmulatorCorpusSmoke {
         val renderGone = shell("logcat -d -s EbookTts:I").contains("webview-render-gone")
         rows += "CHECK webview-render-gone ${if (renderGone) "SEEN" else "NOT-SEEN"}"
         val report = rows.joinToString("\n") + "\n"
-        val encoded = android.util.Base64.encodeToString(report.toByteArray(), android.util.Base64.NO_WRAP)
-        shell("echo $encoded | base64 -d > ${out.absolutePath}/results.txt")
+        resultsDir.resolve("results.txt").writeText(report)
         assertTrue(report, rows.none { it.contains(" FAIL") })
     }
 
     private fun smokeBook(file: File, book: Book, profile: String): String {
         val deadline = System.nanoTime() + 90_000_000_000L
         shell("logcat -c")
-        if (!openBook(book, deadline)) return "FORMAT ${file.name} FAIL open"
+        if (!openBook(book, deadline)) return "FORMAT ${file.name} FAIL open labels=${lastLabels.take(180)}"
         shot(file.name + "-open")
         val shown = waitLog("page-shown", deadline) || waitLog("ink=", deadline)
         if (!shown && !dump().contains("Play")) {
@@ -112,7 +114,7 @@ class EmulatorCorpusSmoke {
             back()
             shell("logcat -c")
             val reopenBy = System.nanoTime() + 45_000_000_000L
-            if (!openBook(book, reopenBy)) return "FORMAT ${file.name} FAIL reopen"
+            if (!openBook(book, reopenBy)) return "FORMAT ${file.name} FAIL reopen labels=${lastLabels.take(180)}"
             val restore = waitLog("restore href=", reopenBy)
             val log = shell("logcat -d -s EbookTts:I")
             val offset = Regex("restore href=\\S* offset=(\\d+)").find(log)?.groupValues?.get(1)?.toIntOrNull() ?: -1
@@ -121,6 +123,7 @@ class EmulatorCorpusSmoke {
         }
         back()
         val crash = crashes()
+        resultsDir.resolve(file.name + ".log").writeText(shell("logcat -d -s EbookTts:I AndroidRuntime:E"))
         val status = if (highlight && crash.isEmpty() && notes.none { it.contains("FAIL") }) "PASS" else "FAIL"
         val why = buildString {
             append(if (highlight) "highlight" else "highlight-stuck")
@@ -157,7 +160,7 @@ class EmulatorCorpusSmoke {
 
     private fun scrollDefault(book: Book): String {
         val deadline = System.nanoTime() + 60_000_000_000L
-        if (!openBook(book, deadline)) return "CHECK scroll-default FAIL open"
+        if (!openBook(book, deadline)) return "CHECK scroll-default FAIL open labels=${lastLabels.take(180)}"
         val xml = dump()
         val scroll = nodes(xml).firstOrNull { it.text == "Scroll" }
         val checked = nodes(xml).any { it.checkable && it.checked }
@@ -168,7 +171,7 @@ class EmulatorCorpusSmoke {
     private fun pagedRotation(book: Book): String {
         val deadline = System.nanoTime() + 90_000_000_000L
         shell("logcat -c")
-        if (!openBook(book, deadline)) return "CHECK paged-rotation FAIL open"
+        if (!openBook(book, deadline)) return "CHECK paged-rotation FAIL open labels=${lastLabels.take(180)}"
         if (!toggleScrollOff()) return "CHECK paged-rotation FAIL switch"
         val before = shell("logcat -d -s EbookTts:I")
         shell("settings put system accelerometer_rotation 0")
@@ -192,7 +195,7 @@ class EmulatorCorpusSmoke {
     private fun continueOff(book: Book): String {
         val deadline = System.nanoTime() + 90_000_000_000L
         shell("logcat -c")
-        if (!openBook(book, deadline)) return "CHECK continue-off FAIL open"
+        if (!openBook(book, deadline)) return "CHECK continue-off FAIL open labels=${lastLabels.take(180)}"
         toggleScrollOff()
         if (!tapText("Play", deadline)) {
             back()
@@ -218,7 +221,9 @@ class EmulatorCorpusSmoke {
         if (dump().contains("Play") && !dump().contains("Import a book")) back()
         repeat(6) {
             if (System.nanoTime() > deadline) return false
-            val node = nodes(dump()).firstOrNull { it.text == book.title }
+            val visible = nodes(dump())
+            lastLabels = visible.map { it.text }.filter { it.isNotBlank() }.take(40).joinToString("|")
+            val node = visible.firstOrNull { it.text == book.title }
             if (node != null) {
                 tap(node)
                 return waitFor("Play", deadline) != null
@@ -289,9 +294,28 @@ class EmulatorCorpusSmoke {
         Thread.sleep(800)
     }
 
+    private lateinit var resultsDir: File
+    private var lastLabels: String = ""
+    private var lastDump: String = ""
+
+    private fun waitForLibrary(deadline: Long): Boolean {
+        while (System.nanoTime() < deadline) {
+            dismissOverlays()
+            val labels = nodes(dump()).map { it.text }.filter { it.isNotBlank() }
+            lastLabels = labels.take(40).joinToString("|")
+            if (labels.any { it == "Import a book" || it == "Library" || it.startsWith("Alice") || it.startsWith("alice") }) {
+                return true
+            }
+            Thread.sleep(1000)
+        }
+        return false
+    }
+
     private fun shot(name: String) {
         val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        shell("screencap -p /data/local/tmp/ebook-results/$safe.png")
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p")
+        val bytes = android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
+        if (bytes.size > 32) resultsDir.resolve("$safe.png").writeBytes(bytes)
     }
 
     private fun crashes(): String {
@@ -315,8 +339,10 @@ class EmulatorCorpusSmoke {
     }
 
     private fun dump(): String {
-        shell("uiautomator dump /data/local/tmp/ebook-results/ui.xml")
-        return shell("cat /data/local/tmp/ebook-results/ui.xml")
+        val wrote = shell("uiautomator dump /sdcard/window_dump.xml")
+        val xml = shell("cat /sdcard/window_dump.xml")
+        lastDump = if (xml.contains("<node")) xml else wrote + "\n" + xml.take(400)
+        return lastDump
     }
 
     private fun tap(node: Node) {
@@ -329,10 +355,11 @@ class EmulatorCorpusSmoke {
         for (match in Regex("<node [^>]*>").findAll(xml)) {
             val tag = match.value
             fun attr(name: String) = Regex("$name=\"([^\"]*)\"").find(tag)?.groupValues?.get(1).orEmpty()
+            val label = attr("text").ifBlank { attr("content-desc") }
             val bounds = attr("bounds")
             val box = Regex("\\[(\\d+),(\\d+)]\\[(\\d+),(\\d+)]").find(bounds) ?: continue
             out += Node(
-                text = attr("text"),
+                text = label,
                 bounds = Rect(
                     box.groupValues[1].toInt(),
                     box.groupValues[2].toInt(),

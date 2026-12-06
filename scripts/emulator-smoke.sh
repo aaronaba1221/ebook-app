@@ -49,7 +49,12 @@ INSTRUMENT=${PIPESTATUS[0]}
 set -e
 
 adb logcat -d > "$OUT/logcat.txt" || true
-adb pull /data/local/tmp/ebook-results "$OUT/device" || true
+mkdir -p "$OUT/device"
+adb exec-out run-as app.ebook.reader.fdroid tar -C files/ebook-results -cf - . > "$OUT/device.tar" || true
+if [ -s "$OUT/device.tar" ]; then
+  tar -C "$OUT/device" -xf "$OUT/device.tar" || true
+fi
+adb pull /sdcard/window_dump.xml "$OUT/device/window_dump.xml" || true
 # Per-book logcat is the slice the test left, plus the full buffer above.
 if [ -f "$OUT/device/results.txt" ]; then
   cp "$OUT/device/results.txt" "$OUT/results.txt"
