@@ -94,7 +94,7 @@ class EmulatorCorpusSmoke {
             }
             val crashes = crashes()
             if (crashes.isNotEmpty()) rows += "CHECK process FAIL $crashes"
-            val renderGone = shell("logcat -d -s EbookTts:I").contains("webview-render-gone")
+            val renderGone = appLog().contains("webview-render-gone")
             rows += "CHECK webview-render-gone ${if (renderGone) "SEEN" else "NOT-SEEN"}"
         } finally {
             val report = rows.joinToString("\n") + "\n"
@@ -106,10 +106,10 @@ class EmulatorCorpusSmoke {
 
     private fun smokeBook(file: File, book: Book, profile: String): String {
         val deadline = System.nanoTime() + 90_000_000_000L
-        shell("logcat -c")
+        val marked = markBook(file.name)
         if (!openBook(book, deadline)) return "FORMAT ${file.name} FAIL open labels=${lastLabels.take(180)}"
         shot(file.name + "-open")
-        val shown = waitLog("page-shown", deadline) || waitLog("ink=", deadline)
+        val shown = waitLog("page-shown", deadline, marked) || waitLog("ink=", deadline, marked)
         if (!shown && !dump().contains("Play")) {
             back()
             return "FORMAT ${file.name} FAIL render"
@@ -120,22 +120,22 @@ class EmulatorCorpusSmoke {
             back()
             return "FORMAT ${file.name} FAIL play ${notes.joinToString(" ")}"
         }
-        val highlight = waitHighlight(minOf(deadline, System.nanoTime() + 40_000_000_000L))
+        val highlight = waitHighlight(minOf(deadline, System.nanoTime() + 40_000_000_000L), marked)
         shot(file.name + "-play")
         if (file.name == "alice-fb2.fb2" || file.name == "alice-xps.xps") {
             back()
-            shell("logcat -c")
+            val reopenMark = markBook(file.name + "-reopen")
             val reopenBy = System.nanoTime() + 45_000_000_000L
             if (!openBook(book, reopenBy)) return "FORMAT ${file.name} FAIL reopen labels=${lastLabels.take(180)}"
-            val restore = waitLog("restore href=", reopenBy)
-            val log = shell("logcat -d -s EbookTts:I")
+            val restore = waitLog("restore href=", reopenBy, reopenMark)
+            val log = logSince(reopenMark)
             val offset = Regex("restore href=\\S* offset=(\\d+)").find(log)?.groupValues?.get(1)?.toIntOrNull() ?: -1
             val synthetic = Regex("restore href=\\S*(spine|page)/\\d+\\.xhtml").containsMatchIn(log)
             notes += if (restore && offset > 0 && !synthetic) "reopen PASS offset=$offset" else "reopen FAIL offset=$offset synthetic=$synthetic"
         }
         back()
         val crash = crashes()
-        resultsDir.resolve(file.name + ".log").writeText(shell("logcat -d -s EbookTts:I AndroidRuntime:E"))
+        resultsDir.resolve(file.name + ".log").writeText(logSince(marked))
         val status = if (highlight && crash.isEmpty() && notes.none { it.contains("FAIL") }) "PASS" else "FAIL"
         val why = buildString {
             append(if (highlight) "highlight" else "highlight-stuck")
@@ -147,20 +147,20 @@ class EmulatorCorpusSmoke {
 
     private fun pdfTap(deadline: Long): String {
         val size = screen()
-        val logBefore = shell("logcat -d -s EbookTts:I")
+        val logBefore = appLog()
         val points = listOf(0.55f to 0.42f, 0.50f to 0.55f, 0.62f to 0.68f)
         var index = 0
         for ((xf, yf) in points) {
             if (System.nanoTime() > deadline) break
             tapAt((size.first * xf).toInt(), (size.second * yf).toInt())
             Thread.sleep(1500)
-            val fresh = shell("logcat -d -s EbookTts:I").removePrefix(logBefore)
+            val fresh = appLog().removePrefix(logBefore)
             val hit = Regex("offset→index offset=(\\d+) index=(\\d+)").findAll(fresh).lastOrNull()
             index = hit?.groupValues?.get(2)?.toIntOrNull() ?: 0
             if (index > 0) break
         }
         Thread.sleep(2000)
-        val after = shell("logcat -d -s EbookTts:I")
+        val after = appLog()
         val turned = after.contains("page-turn") || after.contains("page-follow skip").not() && after.contains("AUTO_FOLLOW")
         val follow = after.contains("page-follow skip")
         return if (index > 0 && !after.contains("page-turn")) {
@@ -181,14 +181,14 @@ class EmulatorCorpusSmoke {
 
     private fun pagedRotation(book: Book): String {
         val deadline = System.nanoTime() + 90_000_000_000L
-        shell("logcat -c")
+        val marked = markBook("rotation")
         if (!ensureReader(book, deadline)) return "CHECK paged-rotation FAIL open labels=${lastLabels.take(180)}"
         if (!toggleScrollOff()) return "CHECK paged-rotation FAIL switch"
         shell("settings put system accelerometer_rotation 0")
         val current = shell("settings get system user_rotation").trim().toIntOrNull() ?: 0
         shell("settings put system user_rotation ${if (current == 0) 1 else 0}")
         Thread.sleep(2500)
-        val log = shell("logcat -d -s EbookTts:I")
+        val log = logSince(marked)
         val text = dump()
         shell("settings put system user_rotation 0")
         Thread.sleep(1500)
@@ -205,14 +205,14 @@ class EmulatorCorpusSmoke {
 
     private fun continueOff(book: Book): String {
         val deadline = System.nanoTime() + 90_000_000_000L
-        shell("logcat -c")
+        val marked = markBook("continue")
         if (!ensureReader(book, deadline)) return "CHECK continue-off FAIL open labels=${lastLabels.take(180)}"
         toggleScrollOff()
         if (!tapText("Play", deadline)) {
             back()
             return "CHECK continue-off FAIL play"
         }
-        val paused = waitLog("off-page pause", deadline)
+        val paused = waitLog("off-page pause", deadline, marked)
         val crash = crashes()
         back()
         return if (paused && crash.isEmpty()) "CHECK continue-off PASS" else "CHECK continue-off FAIL paused=$paused $crash"
@@ -279,11 +279,11 @@ class EmulatorCorpusSmoke {
         return false
     }
 
-    private fun waitHighlight(deadline: Long): Boolean {
+    private fun waitHighlight(deadline: Long, since: String): Boolean {
         val words = mutableSetOf<Int>()
         val sentences = mutableSetOf<Int>()
         while (System.nanoTime() < deadline) {
-            val log = shell("logcat -d -s EbookTts:I")
+            val log = logSince(since)
             Regex("highlight word=(-?\\d+) sentence=(-?\\d+)").findAll(log).forEach { match ->
                 val word = match.groupValues[1].toInt()
                 val sentence = match.groupValues[2].toInt()
@@ -297,12 +297,27 @@ class EmulatorCorpusSmoke {
         return false
     }
 
-    private fun waitLog(needle: String, deadline: Long): Boolean {
+    private fun waitLog(needle: String, deadline: Long, since: String = ""): Boolean {
         while (System.nanoTime() < deadline) {
-            if (shell("logcat -d -s EbookTts:I").contains(needle)) return true
+            val log = if (since.isEmpty()) appLog() else logSince(since)
+            if (log.contains(needle)) return true
             Thread.sleep(500)
         }
         return false
+    }
+
+    private fun markBook(name: String): String {
+        val token = "book-mark $name ${System.nanoTime()}"
+        shell("log -t EbookTts -p i $token")
+        return token
+    }
+
+    private fun appLog(): String = shell("logcat -d -t 400 -s EbookTts:I AndroidRuntime:E ActivityManager:E")
+
+    private fun logSince(token: String): String {
+        val log = appLog()
+        val at = log.lastIndexOf(token)
+        return if (at < 0) log else log.substring(at)
     }
 
     private fun waitFor(text: String, deadline: Long): Node? {
@@ -364,7 +379,7 @@ class EmulatorCorpusSmoke {
     }
 
     private fun crashes(): String {
-        val log = shell("logcat -d")
+        val log = appLog()
         val fatal = log.contains("FATAL EXCEPTION") && log.contains("app.ebook.reader.fdroid")
         val anr = log.contains("ANR in app.ebook.reader.fdroid")
         return when {
