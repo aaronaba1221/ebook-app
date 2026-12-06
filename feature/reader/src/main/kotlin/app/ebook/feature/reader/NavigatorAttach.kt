@@ -80,6 +80,22 @@ internal object ResourceRef {
     fun isSynthetic(href: String): Boolean =
         normalize(href).matches(Regex("(spine|page)/\\d+\\.(xhtml|html)"))
 
+    /** Index encoded in `spine/N.xhtml` or `page/N.xhtml`. */
+    fun spineIndex(href: String): Int? =
+        Regex("""(?:spine|page)/(\d+)\.(?:xhtml|html)""").find(normalize(href))
+            ?.groupValues?.get(1)?.toIntOrNull()
+
+    /**
+     * FB2 and XPS saves sometimes keep the placeholder href. Reopening that
+     * href misses the real resource and lands at the start. The reading-order
+     * item at the same index is the file to open, with the saved offset kept.
+     */
+    fun resolvedOpening(href: String, order: List<String>): String {
+        if (!isSynthetic(href) || order.isEmpty()) return href
+        val index = spineIndex(href) ?: return order.first()
+        return order.getOrNull(index) ?: order.last()
+    }
+
     /**
      * The resource actually on screen. A visible element beats the locator the
      * navigator echoed back, and a synthetic spine href never replaces a real one.

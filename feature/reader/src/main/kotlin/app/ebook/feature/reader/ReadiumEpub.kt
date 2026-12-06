@@ -268,7 +268,9 @@ fun ReadiumEpub(
         if (artBehind) nav.view?.let { clearReaderBackground(it) }
         if (!appliedResume) {
             val stream = narration ?: return@LaunchedEffect
-            val chapter = stream.focus(opening.href) ?: stream.start()
+            val order = current.readingOrder.map { it.href.toString() }
+            val openHref = ResourceRef.resolvedOpening(opening.href, order)
+            val chapter = stream.focus(openHref) ?: stream.start()
             val text = chapter?.text.orEmpty()
             val fraction = PlaceHold.progression(opening.charOffset(), text.length, opening.progression)
             val away = ResumePlace.awayFromStart(opening.charOffset(), fraction)
