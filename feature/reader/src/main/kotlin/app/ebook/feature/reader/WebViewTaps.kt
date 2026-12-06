@@ -18,6 +18,9 @@ object WebViewTaps {
     fun attach(root: View, onTap: (WebView, Float, Float) -> Unit): List<WebView> {
         val fresh = ArrayList<WebView>()
         fun walk(view: View) {
+            if (view is WebView) {
+                WebViewRenderGuard.install(view)
+            }
             if (view is WebView && view.getTag(TAG_KEY) != true) {
                 view.setTag(TAG_KEY, true)
                 fresh += view

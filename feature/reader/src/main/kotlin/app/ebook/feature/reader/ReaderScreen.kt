@@ -1301,6 +1301,16 @@ private class LocalChapterClient(var onWord: (Int) -> Unit) : WebViewClient() {
         pendingJs?.let { script -> view?.evaluateJavascript(script, null) }
     }
 
+    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+        android.util.Log.e(
+            "EbookTts",
+            "webview-render-gone didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}",
+        )
+        ready = false
+        view.post { runCatching { view.reload() } }
+        return true
+    }
+
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
         val scheme = request.url.scheme?.lowercase()
         if (scheme == null || scheme == "data" || scheme == "about") {
