@@ -6,9 +6,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
-import android.os.SystemClock
-import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -67,35 +64,43 @@ class EmulatorCorpusSmoke {
                 shelf += file to book
             }
         }
-        launch()
-        val libraryBy = System.nanoTime() + 20_000_000_000L
-        if (!waitForLibrary(libraryBy)) {
-            rows += "CHECK library FAIL labels=${lastLabels.take(240)}"
-            resultsDir.resolve("ui.xml").writeText(lastDump)
-        }
-        if (profile != "tablet") {
-            val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }
-            if (epub != null) rows += scrollDefault(epub.second)
-        }
-        for ((file, book) in shelf) {
-            rows += smokeBook(file, book, profile)
-        }
-        if (profile == "tablet") {
-            val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }?.second
-            if (epub == null) {
-                rows += "CHECK paged-rotation FAIL no epub"
-                rows += "CHECK continue-off FAIL no epub"
-            } else {
-                rows += pagedRotation(epub)
-                rows += continueOff(epub)
+        try {
+            launch()
+            val libraryBy = System.nanoTime() + 20_000_000_000L
+            if (!waitForLibrary(libraryBy)) {
+                rows += "CHECK library FAIL labels=${lastLabels.take(240)}"
+                resultsDir.resolve("ui.xml").writeText(lastDump)
             }
+            if (profile != "tablet") {
+                val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }
+                if (epub != null) rows += scrollDefault(epub.second)
+            }
+            for ((file, book) in shelf) {
+                rows += try {
+                    smokeBook(file, book, profile)
+                } catch (error: Throwable) {
+                    "FORMAT ${file.name} FAIL ${error.javaClass.simpleName} ${error.message?.take(140)?.replace('\n', ' ')}"
+                }
+            }
+            if (profile == "tablet") {
+                val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }?.second
+                if (epub == null) {
+                    rows += "CHECK paged-rotation FAIL no epub"
+                    rows += "CHECK continue-off FAIL no epub"
+                } else {
+                    rows += runCheck("paged-rotation") { pagedRotation(epub) }
+                    rows += runCheck("continue-off") { continueOff(epub) }
+                }
+            }
+            val crashes = crashes()
+            if (crashes.isNotEmpty()) rows += "CHECK process FAIL $crashes"
+            val renderGone = shell("logcat -d -s EbookTts:I").contains("webview-render-gone")
+            rows += "CHECK webview-render-gone ${if (renderGone) "SEEN" else "NOT-SEEN"}"
+        } finally {
+            val report = rows.joinToString("\n") + "\n"
+            resultsDir.resolve("results.txt").writeText(report)
         }
-        val crashes = crashes()
-        if (crashes.isNotEmpty()) rows += "CHECK process FAIL $crashes"
-        val renderGone = shell("logcat -d -s EbookTts:I").contains("webview-render-gone")
-        rows += "CHECK webview-render-gone ${if (renderGone) "SEEN" else "NOT-SEEN"}"
-        val report = rows.joinToString("\n") + "\n"
-        resultsDir.resolve("results.txt").writeText(report)
+        val report = rows.joinToString("\n")
         assertTrue(report, rows.none { it.contains(" FAIL") })
     }
 
@@ -177,7 +182,7 @@ class EmulatorCorpusSmoke {
     private fun pagedRotation(book: Book): String {
         val deadline = System.nanoTime() + 90_000_000_000L
         shell("logcat -c")
-        if (!openBook(book, deadline)) return "CHECK paged-rotation FAIL open labels=${lastLabels.take(180)}"
+        if (!ensureReader(book, deadline)) return "CHECK paged-rotation FAIL open labels=${lastLabels.take(180)}"
         if (!toggleScrollOff()) return "CHECK paged-rotation FAIL switch"
         val before = shell("logcat -d -s EbookTts:I")
         shell("settings put system accelerometer_rotation 0")
@@ -201,7 +206,7 @@ class EmulatorCorpusSmoke {
     private fun continueOff(book: Book): String {
         val deadline = System.nanoTime() + 90_000_000_000L
         shell("logcat -c")
-        if (!openBook(book, deadline)) return "CHECK continue-off FAIL open labels=${lastLabels.take(180)}"
+        if (!ensureReader(book, deadline)) return "CHECK continue-off FAIL open labels=${lastLabels.take(180)}"
         toggleScrollOff()
         if (!tapText("Play", deadline)) {
             back()
@@ -223,8 +228,32 @@ class EmulatorCorpusSmoke {
         return true
     }
 
+    private fun runCheck(name: String, block: () -> String): String = try {
+        block()
+    } catch (error: Throwable) {
+        "CHECK $name FAIL ${error.javaClass.simpleName} ${error.message?.take(140)?.replace('\n', ' ')}"
+    }
+
+    private fun inReader(): Boolean {
+        val labels = dump()
+        return !labels.contains("Import a book") &&
+            (labels.contains("Scroll") || labels.contains("Play") || labels.contains("Pause"))
+    }
+
+    private fun ensureReader(book: Book, deadline: Long): Boolean {
+        if (inReader()) return true
+        return openBook(book, deadline)
+    }
+
+    private fun backToLibrary() {
+        repeat(4) {
+            if (dump().contains("Import a book") || dump().contains("Accepted file types")) return
+            back()
+        }
+    }
+
     private fun openBook(book: Book, deadline: Long): Boolean {
-        if (dump().contains("Play") && !dump().contains("Import a book")) back()
+        if (inReader()) backToLibrary()
         repeat(6) {
             if (System.nanoTime() > deadline) return false
             val visible = nodes()
@@ -295,7 +324,7 @@ class EmulatorCorpusSmoke {
     }
 
     private fun back() {
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        shell("input keyevent 4")
         Thread.sleep(800)
     }
 
@@ -358,35 +387,14 @@ class EmulatorCorpusSmoke {
         val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
         val bounds = Rect(0, 0, 1080, 2400)
         root?.getBoundsInScreen(bounds)
-        val x = bounds.centerX().toFloat()
-        val start = bounds.top + bounds.height() * 0.75f
-        val end = bounds.top + bounds.height() * 0.30f
-        val now = SystemClock.uptimeMillis()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, start, 0)
-        instrumentation.sendPointerSync(down)
-        down.recycle()
-        val steps = 8
-        for (step in 1..steps) {
-            val y = start + (end - start) * step / steps
-            val move = MotionEvent.obtain(now, now + step * 16L, MotionEvent.ACTION_MOVE, x, y, 0)
-            instrumentation.sendPointerSync(move)
-            move.recycle()
-        }
-        val up = MotionEvent.obtain(now, now + 200, MotionEvent.ACTION_UP, x, end, 0)
-        instrumentation.sendPointerSync(up)
-        up.recycle()
+        val x = bounds.centerX()
+        val start = bounds.top + (bounds.height() * 0.72f).toInt()
+        val end = bounds.top + (bounds.height() * 0.32f).toInt()
+        shell("input swipe $x $start $x $end 250")
     }
 
     private fun tapAt(x: Int, y: Int) {
-        val now = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat(), 0)
-        val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, x.toFloat(), y.toFloat(), 0)
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.sendPointerSync(down)
-        instrumentation.sendPointerSync(up)
-        down.recycle()
-        up.recycle()
+        shell("input tap $x $y")
         Thread.sleep(600)
     }
 
