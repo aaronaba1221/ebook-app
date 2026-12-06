@@ -223,6 +223,14 @@ class MainActivity : FragmentActivity() {
             var stack by rememberSaveable { mutableStateOf(listOf(Routes.LIBRARY)) }
             var chapterTitle by remember { mutableStateOf<String?>(null) }
             var chapterPlain by remember { mutableStateOf("") }
+            LaunchedEffect(openBookId, chapterPlain) {
+                val shown = chapterPlain
+                if (openBookId == null || shown.isBlank()) return@LaunchedEffect
+                Log.i(
+                    "EbookTts",
+                    "page-shown chars=${shown.length} head=${shown.take(32).replace('\n', ' ')}",
+                )
+            }
             var chapterPlan by remember { mutableStateOf(ReadAloudTextRequests.plan("")) }
             var planFor by remember { mutableStateOf("") }
             LaunchedEffect(chapterPlain) {
@@ -335,6 +343,14 @@ class MainActivity : FragmentActivity() {
                         sentence = spoken?.let { chapterPlan.utterances.getOrNull(it.sentenceIndex)?.sourceRange },
                     )
                 }.distinctUntilChanged()
+            }
+            val spokenMark by marks.collectAsState(initial = ReaderMark())
+            LaunchedEffect(spokenMark.wordStart, spokenMark.sentence?.start) {
+                if (spokenMark.wordStart == null && spokenMark.sentence == null) return@LaunchedEffect
+                Log.i(
+                    "EbookTts",
+                    "highlight word=${spokenMark.wordStart ?: -1} sentence=${spokenMark.sentence?.start ?: -1}",
+                )
             }
             val idleEnded = remember { MutableStateFlow(false) }
             val ended by (transport?.ended ?: idleEnded).collectAsState()

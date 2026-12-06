@@ -430,5 +430,44 @@ class EbookImporterTest {
         assertFalse(inlined.contains("&lt;"))
     }
 
+    @Test fun emulatorCorpusImportsOnTheJvm() {
+        val dir = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "emulator-corpus/books") }
+            .firstOrNull { it.isDirectory }
+            ?: error("emulator-corpus/books not found from ${File("").absolutePath}")
+        val expect = mapOf(
+            "alice-epub2.epub" to BookFormat.EPUB,
+            "alice-epub3.epub" to BookFormat.EPUB,
+            "alice-html.html" to BookFormat.HTML,
+            "alice-txt.txt" to BookFormat.TXT,
+            "alice-md.md" to BookFormat.MARKDOWN,
+            "alice-rtf.rtf" to BookFormat.RTF,
+            "alice-fb2.fb2" to BookFormat.FB2,
+            "alice-docx.docx" to BookFormat.DOCX,
+            "alice-xps.xps" to BookFormat.XPS,
+            "alice-text.pdf" to BookFormat.PDF,
+            "alice-scan-text.pdf" to BookFormat.PDF,
+            "alice-image-only.pdf" to BookFormat.PDF,
+            "alice-scan.jpg" to BookFormat.SCANNED_IMAGES,
+            "alice-cbz.cbz" to BookFormat.CBZ,
+            "alice-cbr.cbr" to BookFormat.CBR,
+            "alice-mobi.mobi" to BookFormat.MOBI,
+            "alice-azw3.azw3" to BookFormat.MOBI,
+        )
+        for ((name, format) in expect) {
+            val result = try {
+                EbookImporter.read(File(dir, name), name)
+            } catch (error: Throwable) {
+                throw AssertionError(name, error)
+            }
+            assertTrue(result is ImportResult.Ok, "$name -> $result")
+            val document = (result as ImportResult.Ok).document
+            assertEquals(format, document.format, name)
+            if (format == BookFormat.EPUB || format == BookFormat.TXT || format == BookFormat.FB2 || format == BookFormat.MOBI) {
+                assertTrue(document.speakableText.contains("Alice"), name)
+            }
+        }
+    }
+
     private fun file(name: String, bytes: ByteArray): File = File(temp.toFile(), name).apply { writeBytes(bytes) }
 }

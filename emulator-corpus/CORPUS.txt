@@ -1,0 +1,4 @@
+Public-domain emulator fixtures.
+The prose is from Alice's Adventures in Wonderland by Lewis Carroll (1865),
+which is in the public domain. These files were generated for this repository.
+There is no DRM. checksums.txt is the sha256 of each file.

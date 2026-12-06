@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# KVM emulator smoke for the fdroid debug APK. ubuntu-latest runners expose /dev/kvm.
+# The phone profile walks one public-domain book per format. The tablet profile
+# checks paged rotation and playback that stops at the page end.
+# reactivecircus/android-emulator-runner v2.34.0 is 324029e2f414c084d8b15ba075288885e74aef9c.
+name: emulator
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  JAVA_VERSION: "21"
+  NDK_VERSION: "28.2.13676358"
+  SDK_PACKAGES: >-
+    platform-tools
+    platforms;android-36
+    platforms;android-37.0
+    platforms;android-37.2
+    build-tools;36.0.0
+    ndk;28.2.13676358
+    cmake;3.31.6
+    system-images;android-35;google_apis;x86_64
+    emulator
+
+jobs:
+  smoke:
+    name: emulator (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [pixel_6, pixel_tablet]
+    steps:
+      - name: Require OCR_READ_TOKEN for the private ocr submodule
+        env:
+          OCR_READ_TOKEN: ${{ secrets.OCR_READ_TOKEN }}
+        run: |
+          if [ -z "${OCR_READ_TOKEN}" ]; then
+            echo "::error::OCR_READ_TOKEN is not set. Fork pull requests do not receive this secret."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+          token: ${{ secrets.OCR_READ_TOKEN }}
+
+      - name: Check the public-domain corpus checksums
+        run: cd emulator-corpus/books && sha256sum -c ../checksums.txt
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ${{ env.SDK_PACKAGES }}
+          log-accepted-android-sdk-licenses: false
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          validate-wrappers: false
+
+      - name: Cache sherpa-onnx and ONNX Runtime native build
+        id: sherpa-native
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: third_party/sherpa-android-build/artifacts/minimal
+          key: sherpa-native-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ hashFiles('third_party/sherpa-android-build/build.sh', 'third_party/sherpa-android-build/scripts/**', 'third_party/sherpa-android-build/config/**', 'third_party/sherpa-android-build/patches/**', 'scripts/ci-build-sherpa-native.sh', 'scripts/sync-sherpa-native.sh', 'tts/sherpa-native/expected-shas.txt') }}
+
+      - name: Host tools for the from-source ORT/sherpa build
+        if: steps.sherpa-native.outputs.cache-hit != 'true'
+        run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y g++ ninja-build python3-flatbuffers
+
+      - name: Enable a network-less namespace for the native compile
+        if: steps.sherpa-native.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; then
+            echo "disabled AppArmor unprivileged-userns restriction"
+          fi
+          if unshare -rn true || sudo unshare -n true; then
+            exit 0
+          fi
+          echo "::error::no network-less namespace; refusing to compile with networking on"
+          exit 1
+
+      - name: Build sherpa-onnx and ONNX Runtime from source
+        if: steps.sherpa-native.outputs.cache-hit != 'true'
+        env:
+          ANDROID_SDK: ${{ env.ANDROID_HOME }}
+          JOBS: "2"
+          UNSHARE_NET: "1"
+        run: bash third_party/sherpa-android-build/build.sh --abi arm64-v8a --abi x86_64
+
+      - name: Verify sherpa native artifacts against expected-shas.txt
+        run: scripts/sync-sherpa-native.sh third_party/sherpa-android-build/artifacts/minimal
+
+      - name: Cache the API 35 system image and AVD
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.android/avd
+            ${{ env.ANDROID_HOME }}/system-images/android-35
+          key: emulator-avd-35-${{ matrix.profile }}-${{ runner.os }}
+
+      - name: Assemble the fdroid debug and test APKs with x86_64 native libs
+        run: >
+          ./gradlew --stacktrace
+          :app:assembleFreeDebug :app:assembleFreeDebugAndroidTest
+          -Pocr.abis=x86_64
+          -Pocr.ndk.version=${{ env.NDK_VERSION }}
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot the emulator and smoke the corpus
+        uses: reactivecircus/android-emulator-runner@324029e2f414c084d8b15ba075288885e74aef9c # v2.34.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          cores: 2
+          force-avd-creation: false
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 4096
+          script: bash scripts/emulator-smoke.sh ${{ matrix.profile }}
+
+      - name: Upload logs, screenshots, the report and the APK
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-${{ matrix.profile }}
+          path: |
+            emulator-results/${{ matrix.profile }}/
+            app/build/outputs/apk/free/debug/app-free-debug.apk
+            app/build/outputs/apk/androidTest/free/debug/app-free-debug-androidTest.apk
+          if-no-files-found: warn

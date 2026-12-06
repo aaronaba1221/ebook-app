@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-EbookReader-MLKit-exception
+// Copyright (C) 2026 the Ebook Reader contributors. See LICENSE for the additional permission for Google ML Kit.
+package app.ebook.reader
+
+import android.content.Intent
+import android.graphics.Rect
+import android.net.Uri
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.ebook.MainActivity
+import app.ebook.core.model.Book
+import app.ebook.importing.DeviceBookImporter
+import app.ebook.tts.bundledVoicePreferences
+import app.ebook.feature.player.readAloudDisclosurePreferences
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * One public-domain book per format on a KVM emulator.
+ * The phone profile walks every file. The tablet profile opens the EPUB3
+ * and checks paged rotation plus playback that stops at the page end.
+ */
+@RunWith(AndroidJUnit4::class)
+class EmulatorCorpusSmoke {
+    @Test fun corpus() {
+        val args = InstrumentationRegistry.getArguments()
+        val profile = args.getString("profile") ?: "phone"
+        val corpus = File(args.getString("corpus") ?: "/sdcard/ebook-corpus")
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val out = File("/sdcard/ebook-results")
+        shell("mkdir -p ${out.absolutePath}")
+        runBlocking {
+            target.bundledVoicePreferences().setEnabled(false)
+            target.readAloudDisclosurePreferences().markExplainerGotIt()
+            target.readAloudDisclosurePreferences().setContinueWhileTurning(false)
+        }
+        val files = corpus.listFiles { file -> file.isFile && !file.name.endsWith(".txt") || file.name.endsWith("-txt.txt") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+            .filter { it.isFile && it.name != "checksums.txt" }
+        val wanted = if (profile == "tablet") {
+            files.filter { it.name == "alice-epub3.epub" }
+        } else {
+            files
+        }
+        check(wanted.isNotEmpty()) { "no books in ${corpus.absolutePath}" }
+        val importer = DeviceBookImporter(target)
+        val shelf = mutableListOf<Pair<File, Book>>()
+        val rows = mutableListOf<String>()
+        for (file in wanted) {
+            val dest = File(target.cacheDir, file.name)
+            dest.writeBytes(file.readBytes())
+            val message = runBlocking { importer.importAll(listOf(Uri.fromFile(dest))) }
+            val book = importer.books().maxByOrNull { it.addedAtEpochMs }
+            if (message != null || book == null || shelf.any { it.second.id == book.id }) {
+                rows += "FORMAT ${file.name} FAIL import ${message ?: "no shelf row"}"
+            } else {
+                shelf += file to book
+            }
+        }
+        launch()
+        dismissOverlays()
+        if (profile != "tablet") {
+            val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }
+            if (epub != null) rows += scrollDefault(epub.second)
+        }
+        for ((file, book) in shelf) {
+            rows += smokeBook(file, book, profile)
+        }
+        if (profile == "tablet") {
+            val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }?.second
+            if (epub == null) {
+                rows += "CHECK paged-rotation FAIL no epub"
+                rows += "CHECK continue-off FAIL no epub"
+            } else {
+                rows += pagedRotation(epub)
+                rows += continueOff(epub)
+            }
+        }
+        val crashes = crashes()
+        if (crashes.isNotEmpty()) rows += "CHECK process FAIL $crashes"
+        val renderGone = shell("logcat -d -s EbookTts:I").contains("webview-render-gone")
+        rows += "CHECK webview-render-gone ${if (renderGone) "SEEN" else "NOT-SEEN"}"
+        val report = rows.joinToString("\n") + "\n"
+        val encoded = android.util.Base64.encodeToString(report.toByteArray(), android.util.Base64.NO_WRAP)
+        shell("echo $encoded | base64 -d > ${out.absolutePath}/results.txt")
+        assertTrue(report, rows.none { it.contains(" FAIL") })
+    }
+
+    private fun smokeBook(file: File, book: Book, profile: String): String {
+        val deadline = System.nanoTime() + 90_000_000_000L
+        shell("logcat -c")
+        if (!openBook(book, deadline)) return "FORMAT ${file.name} FAIL open"
+        shot(file.name + "-open")
+        val shown = waitLog("page-shown", deadline) || waitLog("ink=", deadline)
+        if (!shown && !dump().contains("Play")) {
+            back()
+            return "FORMAT ${file.name} FAIL render"
+        }
+        val notes = mutableListOf<String>()
+        if (file.name == "alice-text.pdf" && profile != "tablet") notes += pdfTap(deadline)
+        if (!tapText("Play", deadline)) {
+            back()
+            return "FORMAT ${file.name} FAIL play ${notes.joinToString(" ")}"
+        }
+        val highlight = waitHighlight(minOf(deadline, System.nanoTime() + 40_000_000_000L))
+        shot(file.name + "-play")
+        if (file.name == "alice-fb2.fb2" || file.name == "alice-xps.xps") {
+            back()
+            shell("logcat -c")
+            val reopenBy = System.nanoTime() + 45_000_000_000L
+            if (!openBook(book, reopenBy)) return "FORMAT ${file.name} FAIL reopen"
+            val restore = waitLog("restore href=", reopenBy)
+            val log = shell("logcat -d -s EbookTts:I")
+            val offset = Regex("restore href=\\S* offset=(\\d+)").find(log)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val synthetic = Regex("restore href=\\S*(spine|page)/\\d+\\.xhtml").containsMatchIn(log)
+            notes += if (restore && offset > 0 && !synthetic) "reopen PASS offset=$offset" else "reopen FAIL offset=$offset synthetic=$synthetic"
+        }
+        back()
+        val crash = crashes()
+        val status = if (highlight && crash.isEmpty() && notes.none { it.contains("FAIL") }) "PASS" else "FAIL"
+        val why = buildString {
+            append(if (highlight) "highlight" else "highlight-stuck")
+            if (crash.isNotEmpty()) append(" ").append(crash)
+            if (notes.isNotEmpty()) append(" ").append(notes.joinToString(" "))
+        }
+        return "FORMAT ${file.name} $status $why"
+    }
+
+    private fun pdfTap(deadline: Long): String {
+        val size = screen()
+        val logBefore = shell("logcat -d -s EbookTts:I")
+        val points = listOf(0.55f to 0.42f, 0.50f to 0.55f, 0.62f to 0.68f)
+        var index = 0
+        for ((xf, yf) in points) {
+            if (System.nanoTime() > deadline) break
+            shell("input tap ${(size.first * xf).toInt()} ${(size.second * yf).toInt()}")
+            Thread.sleep(1500)
+            val fresh = shell("logcat -d -s EbookTts:I").removePrefix(logBefore)
+            val hit = Regex("offset→index offset=(\\d+) index=(\\d+)").findAll(fresh).lastOrNull()
+            index = hit?.groupValues?.get(2)?.toIntOrNull() ?: 0
+            if (index > 0) break
+        }
+        Thread.sleep(2000)
+        val after = shell("logcat -d -s EbookTts:I")
+        val turned = after.contains("page-turn") || after.contains("page-follow skip").not() && after.contains("AUTO_FOLLOW")
+        val follow = after.contains("page-follow skip")
+        return if (index > 0 && !after.contains("page-turn")) {
+            "pdf-tap PASS index=$index followSkip=$follow"
+        } else {
+            "pdf-tap FAIL index=$index turned=$turned"
+        }
+    }
+
+    private fun scrollDefault(book: Book): String {
+        val deadline = System.nanoTime() + 60_000_000_000L
+        if (!openBook(book, deadline)) return "CHECK scroll-default FAIL open"
+        val xml = dump()
+        val scroll = nodes(xml).firstOrNull { it.text == "Scroll" }
+        val checked = nodes(xml).any { it.checkable && it.checked }
+        back()
+        return if (scroll != null && checked) "CHECK scroll-default PASS" else "CHECK scroll-default FAIL scroll=${scroll != null} checked=$checked"
+    }
+
+    private fun pagedRotation(book: Book): String {
+        val deadline = System.nanoTime() + 90_000_000_000L
+        shell("logcat -c")
+        if (!openBook(book, deadline)) return "CHECK paged-rotation FAIL open"
+        if (!toggleScrollOff()) return "CHECK paged-rotation FAIL switch"
+        val before = shell("logcat -d -s EbookTts:I")
+        shell("settings put system accelerometer_rotation 0")
+        shell("settings put system user_rotation 1")
+        Thread.sleep(2500)
+        val log = shell("logcat -d -s EbookTts:I")
+        val text = dump()
+        shell("settings put system user_rotation 0")
+        Thread.sleep(1500)
+        val kept = log.contains("paged-relayout") || log.contains("page-shown")
+        val visible = text.contains("Alice") || text.contains("beginning") || text.contains("tired") || log.contains("page-shown")
+        val crash = crashes()
+        back()
+        return if (kept && visible && crash.isEmpty() && log.length >= before.length) {
+            "CHECK paged-rotation PASS"
+        } else {
+            "CHECK paged-rotation FAIL kept=$kept visible=$visible $crash"
+        }
+    }
+
+    private fun continueOff(book: Book): String {
+        val deadline = System.nanoTime() + 90_000_000_000L
+        shell("logcat -c")
+        if (!openBook(book, deadline)) return "CHECK continue-off FAIL open"
+        toggleScrollOff()
+        if (!tapText("Play", deadline)) {
+            back()
+            return "CHECK continue-off FAIL play"
+        }
+        val paused = waitLog("off-page pause", deadline)
+        val crash = crashes()
+        back()
+        return if (paused && crash.isEmpty()) "CHECK continue-off PASS" else "CHECK continue-off FAIL paused=$paused $crash"
+    }
+
+    private fun toggleScrollOff(): Boolean {
+        val xml = dump()
+        val scroll = nodes(xml).firstOrNull { it.text == "Scroll" } ?: return false
+        val switch = nodes(xml).filter { it.checkable }.minByOrNull { kotlin.math.abs(it.bounds.centerY() - scroll.bounds.centerY()) }
+        if (switch != null && switch.checked) tap(switch)
+        else if (switch == null) shell("input tap ${scroll.bounds.right + 48} ${scroll.bounds.centerY()}")
+        Thread.sleep(800)
+        return true
+    }
+
+    private fun openBook(book: Book, deadline: Long): Boolean {
+        if (dump().contains("Play") && !dump().contains("Import a book")) back()
+        repeat(6) {
+            if (System.nanoTime() > deadline) return false
+            val node = nodes(dump()).firstOrNull { it.text == book.title }
+            if (node != null) {
+                tap(node)
+                return waitFor("Play", deadline) != null
+            }
+            val size = screen()
+            shell("input swipe ${size.first / 2} ${(size.second * 0.75f).toInt()} ${size.first / 2} ${(size.second * 0.30f).toInt()} 250")
+            Thread.sleep(400)
+        }
+        return false
+    }
+
+    private fun waitHighlight(deadline: Long): Boolean {
+        val words = mutableSetOf<Int>()
+        val sentences = mutableSetOf<Int>()
+        while (System.nanoTime() < deadline) {
+            val log = shell("logcat -d -s EbookTts:I")
+            Regex("highlight word=(-?\\d+) sentence=(-?\\d+)").findAll(log).forEach { match ->
+                val word = match.groupValues[1].toInt()
+                val sentence = match.groupValues[2].toInt()
+                if (word >= 0) words += word
+                if (sentence >= 0) sentences += sentence
+            }
+            if (words.size >= 2 || sentences.size >= 2) return true
+            if (log.contains("System TextToSpeech unavailable") || log.contains("TTS error")) return false
+            Thread.sleep(1000)
+        }
+        return false
+    }
+
+    private fun waitLog(needle: String, deadline: Long): Boolean {
+        while (System.nanoTime() < deadline) {
+            if (shell("logcat -d -s EbookTts:I").contains(needle)) return true
+            Thread.sleep(500)
+        }
+        return false
+    }
+
+    private fun waitFor(text: String, deadline: Long): Node? {
+        while (System.nanoTime() < deadline) {
+            val node = nodes(dump()).firstOrNull { it.text == text }
+            if (node != null) return node
+            Thread.sleep(500)
+        }
+        return null
+    }
+
+    private fun tapText(text: String, deadline: Long): Boolean {
+        val node = waitFor(text, deadline) ?: return false
+        tap(node)
+        return true
+    }
+
+    private fun launch() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(target, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        target.startActivity(intent)
+        Thread.sleep(2000)
+    }
+
+    private fun dismissOverlays() {
+        listOf("Got it", "Allow", "While using the app").forEach { label ->
+            nodes(dump()).firstOrNull { it.text == label }?.let { tap(it) }
+        }
+    }
+
+    private fun back() {
+        shell("input keyevent 4")
+        Thread.sleep(800)
+    }
+
+    private fun shot(name: String) {
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        shell("screencap -p /sdcard/ebook-results/$safe.png")
+    }
+
+    private fun crashes(): String {
+        val log = shell("logcat -d")
+        val fatal = log.contains("FATAL EXCEPTION") && log.contains("app.ebook.reader.fdroid")
+        val anr = log.contains("ANR in app.ebook.reader.fdroid")
+        return when {
+            fatal && anr -> "FATAL ANR"
+            fatal -> "FATAL"
+            anr -> "ANR"
+            else -> ""
+        }
+    }
+
+    private fun screen(): Pair<Int, Int> {
+        val line = shell("wm size")
+        val match = Regex("(\\d+)x(\\d+)").find(line)
+        val width = match?.groupValues?.get(1)?.toIntOrNull() ?: 1080
+        val height = match?.groupValues?.get(2)?.toIntOrNull() ?: 2400
+        return width to height
+    }
+
+    private fun dump(): String {
+        shell("uiautomator dump /sdcard/ebook-results/ui.xml")
+        return shell("cat /sdcard/ebook-results/ui.xml")
+    }
+
+    private fun tap(node: Node) {
+        shell("input tap ${node.bounds.centerX()} ${node.bounds.centerY()}")
+        Thread.sleep(600)
+    }
+
+    private fun nodes(xml: String): List<Node> {
+        val out = mutableListOf<Node>()
+        for (match in Regex("<node [^>]*>").findAll(xml)) {
+            val tag = match.value
+            fun attr(name: String) = Regex("$name=\"([^\"]*)\"").find(tag)?.groupValues?.get(1).orEmpty()
+            val bounds = attr("bounds")
+            val box = Regex("\\[(\\d+),(\\d+)]\\[(\\d+),(\\d+)]").find(bounds) ?: continue
+            out += Node(
+                text = attr("text"),
+                bounds = Rect(
+                    box.groupValues[1].toInt(),
+                    box.groupValues[2].toInt(),
+                    box.groupValues[3].toInt(),
+                    box.groupValues[4].toInt(),
+                ),
+                checkable = attr("checkable") == "true",
+                checked = attr("checked") == "true",
+            )
+        }
+        return out
+    }
+
+    private fun shell(command: String): String {
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return fd.use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText() }
+    }
+
+    private data class Node(val text: String, val bounds: Rect, val checkable: Boolean, val checked: Boolean)
+}
