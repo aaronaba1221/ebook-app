@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the fdroid debug APK and run EmulatorCorpusSmoke on the booted emulator.
 # Always leaves logcat, screenshots, a JUnit report and the APK under emulator-results/.
-set -u
+set -euo pipefail
 PROFILE="${1:-phone}"
 case "$PROFILE" in
   *tablet*) MODE=tablet ;;
@@ -25,14 +25,22 @@ elif adb shell pm path com.android.tts 2>/dev/null | grep -q package; then
 fi
 adb shell settings get secure tts_default_synth | tee "$OUT/tts-engine.txt"
 
-adb shell mkdir -p /sdcard/ebook-corpus /sdcard/ebook-results
-adb push "$ROOT/emulator-corpus/books/." /sdcard/ebook-corpus/
 adb install -r -t "$APK"
 adb install -r -t "$TEST_APK"
+# API 35 blocks adb push onto /sdcard. The debug app can read its own files dir,
+# and shell can write /data/local/tmp for screenshots and the report.
+adb shell run-as app.ebook.reader.fdroid mkdir -p files/ebook-corpus
+adb shell mkdir -p /data/local/tmp/ebook-results
+for book in "$ROOT/emulator-corpus/books/"*; do
+  name="$(basename "$book")"
+  adb push "$book" "/data/local/tmp/$name"
+  adb shell run-as app.ebook.reader.fdroid cp "/data/local/tmp/$name" "files/ebook-corpus/$name"
+done
+adb shell run-as app.ebook.reader.fdroid ls files/ebook-corpus
 
 set +e
 adb shell am instrument -w \
-  -e corpus /sdcard/ebook-corpus \
+  -e corpus /data/user/0/app.ebook.reader.fdroid/files/ebook-corpus \
   -e profile "$MODE" \
   -e class app.ebook.reader.EmulatorCorpusSmoke \
   app.ebook.reader.fdroid.test/androidx.test.runner.AndroidJUnitRunner \
@@ -41,7 +49,7 @@ INSTRUMENT=${PIPESTATUS[0]}
 set -e
 
 adb logcat -d > "$OUT/logcat.txt" || true
-adb pull /sdcard/ebook-results "$OUT/device" || true
+adb pull /data/local/tmp/ebook-results "$OUT/device" || true
 # Per-book logcat is the slice the test left, plus the full buffer above.
 if [ -f "$OUT/device/results.txt" ]; then
   cp "$OUT/device/results.txt" "$OUT/results.txt"
@@ -50,7 +58,8 @@ else
 fi
 
 python3 - "$OUT" << 'PY'
-import pathlib, sys, xml.sax.saxutils
+import pathlib, sys
+from xml.sax.saxutils import escape
 out = pathlib.Path(sys.argv[1])
 text = (out / "results.txt").read_text(encoding="utf-8", errors="replace")
 rows = [line for line in text.splitlines() if line.strip()]
@@ -58,19 +67,19 @@ failures = [line for line in rows if " FAIL" in line]
 cases = []
 for line in rows:
     name = line.split()[1] if len(line.split()) > 1 else "row"
-    safe = xml.sax.saxutils.escape(line)
+    safe = escape(line)
     if " FAIL" in line:
-        cases.append(f'<testcase name="{xml.sax.saxutils.escape(name)}"><failure message="{safe}"/></testcase>')
+        cases.append(f'<testcase name="{escape(name)}"><failure message="{safe}"/></testcase>')
     else:
-        cases.append(f'<testcase name="{xml.sax.saxutils.escape(name)}"/>')
+        cases.append(f'<testcase name="{escape(name)}"/>')
 body = "\n".join(cases) or '<testcase name="missing"><failure message="no rows"/></testcase>'
-xml = (
+report_xml = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     f'<testsuite name="EmulatorCorpusSmoke" tests="{max(len(rows), 1)}" failures="{len(failures) or (0 if rows else 1)}">\n'
     f'{body}\n</testsuite>\n'
 )
-(out / "junit.xml").write_text(xml, encoding="utf-8")
-html = "<html><body><h1>Emulator corpus</h1><pre>\n" + xml.sax.saxutils.escape(text) + "\n</pre></body></html>\n"
+(out / "junit.xml").write_text(report_xml, encoding="utf-8")
+html = "<html><body><h1>Emulator corpus</h1><pre>\n" + escape(text) + "\n</pre></body></html>\n"
 (out / "report.html").write_text(html, encoding="utf-8")
 PY
 

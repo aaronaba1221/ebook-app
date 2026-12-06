@@ -30,7 +30,7 @@ class EmulatorCorpusSmoke {
         val profile = args.getString("profile") ?: "phone"
         val corpus = File(args.getString("corpus") ?: "/sdcard/ebook-corpus")
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        val out = File("/sdcard/ebook-results")
+        val out = File("/data/local/tmp/ebook-results")
         shell("mkdir -p ${out.absolutePath}")
         runBlocking {
             target.bundledVoicePreferences().setEnabled(false)
@@ -291,7 +291,7 @@ class EmulatorCorpusSmoke {
 
     private fun shot(name: String) {
         val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        shell("screencap -p /sdcard/ebook-results/$safe.png")
+        shell("screencap -p /data/local/tmp/ebook-results/$safe.png")
     }
 
     private fun crashes(): String {
@@ -315,8 +315,8 @@ class EmulatorCorpusSmoke {
     }
 
     private fun dump(): String {
-        shell("uiautomator dump /sdcard/ebook-results/ui.xml")
-        return shell("cat /sdcard/ebook-results/ui.xml")
+        shell("uiautomator dump /data/local/tmp/ebook-results/ui.xml")
+        return shell("cat /data/local/tmp/ebook-results/ui.xml")
     }
 
     private fun tap(node: Node) {
