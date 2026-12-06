@@ -374,8 +374,10 @@ class EmulatorCorpusSmoke {
     }
 
     private fun shell(command: String): String {
+        // Closing the ParcelFileDescriptor before the stream hits EOF kills the
+        // command and returns an empty dump, so every title lookup misses.
         val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        return fd.use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText() }
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
     }
 
     private data class Node(val text: String, val bounds: Rect, val checkable: Boolean, val checked: Boolean)
