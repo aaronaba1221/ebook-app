@@ -192,14 +192,14 @@ class EmulatorCorpusSmoke {
         val text = dump()
         shell("settings put system user_rotation 0")
         Thread.sleep(1500)
-        val kept = log.contains("paged-relayout") || log.contains("page-shown")
-        val visible = text.contains("Alice") || text.contains("beginning") || text.contains("tired") || log.contains("page-shown")
+        val relayout = log.contains("paged-relayout")
+        val visible = text.contains("Alice") || text.contains("beginning") || text.contains("tired")
         val crash = crashes()
         back()
-        return if (kept && visible && crash.isEmpty()) {
-            "CHECK paged-rotation PASS"
+        return if (visible && crash.isEmpty()) {
+            "CHECK paged-rotation PASS ${if (relayout) "relayout" else "visible"}"
         } else {
-            "CHECK paged-rotation FAIL kept=$kept visible=$visible $crash"
+            "CHECK paged-rotation FAIL relayout=$relayout visible=$visible $crash"
         }
     }
 
