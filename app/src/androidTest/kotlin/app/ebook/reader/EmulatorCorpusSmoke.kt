@@ -3,8 +3,13 @@
 package app.ebook.reader
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.ebook.MainActivity
@@ -49,6 +54,8 @@ class EmulatorCorpusSmoke {
         val importer = DeviceBookImporter(target)
         val shelf = mutableListOf<Pair<File, Book>>()
         val rows = mutableListOf<String>()
+        val echo = shell("echo hello")
+        rows += "CHECK shell ${if (echo.contains("hello")) "PASS" else "FAIL out=${echo.take(60).replace('\n', ' ')}"}"
         for (file in wanted) {
             val dest = File(target.cacheDir, file.name)
             dest.writeBytes(file.readBytes())
@@ -140,7 +147,7 @@ class EmulatorCorpusSmoke {
         var index = 0
         for ((xf, yf) in points) {
             if (System.nanoTime() > deadline) break
-            shell("input tap ${(size.first * xf).toInt()} ${(size.second * yf).toInt()}")
+            tapAt((size.first * xf).toInt(), (size.second * yf).toInt())
             Thread.sleep(1500)
             val fresh = shell("logcat -d -s EbookTts:I").removePrefix(logBefore)
             val hit = Regex("offset→index offset=(\\d+) index=(\\d+)").findAll(fresh).lastOrNull()
@@ -161,9 +168,8 @@ class EmulatorCorpusSmoke {
     private fun scrollDefault(book: Book): String {
         val deadline = System.nanoTime() + 60_000_000_000L
         if (!openBook(book, deadline)) return "CHECK scroll-default FAIL open labels=${lastLabels.take(180)}"
-        val xml = dump()
-        val scroll = nodes(xml).firstOrNull { it.text == "Scroll" }
-        val checked = nodes(xml).any { it.checkable && it.checked }
+        val scroll = nodes().firstOrNull { it.text == "Scroll" }
+        val checked = nodes().any { it.checkable && it.checked }
         back()
         return if (scroll != null && checked) "CHECK scroll-default PASS" else "CHECK scroll-default FAIL scroll=${scroll != null} checked=$checked"
     }
@@ -208,11 +214,11 @@ class EmulatorCorpusSmoke {
     }
 
     private fun toggleScrollOff(): Boolean {
-        val xml = dump()
-        val scroll = nodes(xml).firstOrNull { it.text == "Scroll" } ?: return false
-        val switch = nodes(xml).filter { it.checkable }.minByOrNull { kotlin.math.abs(it.bounds.centerY() - scroll.bounds.centerY()) }
+        val visible = nodes()
+        val scroll = visible.firstOrNull { it.text == "Scroll" } ?: return false
+        val switch = visible.filter { it.checkable }.minByOrNull { kotlin.math.abs(it.bounds.centerY() - scroll.bounds.centerY()) }
         if (switch != null && switch.checked) tap(switch)
-        else if (switch == null) shell("input tap ${scroll.bounds.right + 48} ${scroll.bounds.centerY()}")
+        else if (switch == null) tapAt(scroll.bounds.right + 48, scroll.bounds.centerY())
         Thread.sleep(800)
         return true
     }
@@ -221,15 +227,14 @@ class EmulatorCorpusSmoke {
         if (dump().contains("Play") && !dump().contains("Import a book")) back()
         repeat(6) {
             if (System.nanoTime() > deadline) return false
-            val visible = nodes(dump())
+            val visible = nodes()
             lastLabels = visible.map { it.text }.filter { it.isNotBlank() }.take(40).joinToString("|")
             val node = visible.firstOrNull { it.text == book.title }
             if (node != null) {
                 tap(node)
                 return waitFor("Play", deadline) != null
             }
-            val size = screen()
-            shell("input swipe ${size.first / 2} ${(size.second * 0.75f).toInt()} ${size.first / 2} ${(size.second * 0.30f).toInt()} 250")
+            swipeUp()
             Thread.sleep(400)
         }
         return false
@@ -263,7 +268,7 @@ class EmulatorCorpusSmoke {
 
     private fun waitFor(text: String, deadline: Long): Node? {
         while (System.nanoTime() < deadline) {
-            val node = nodes(dump()).firstOrNull { it.text == text }
+            val node = nodes().firstOrNull { it.text == text }
             if (node != null) return node
             Thread.sleep(500)
         }
@@ -285,12 +290,12 @@ class EmulatorCorpusSmoke {
 
     private fun dismissOverlays() {
         listOf("Got it", "Allow", "While using the app").forEach { label ->
-            nodes(dump()).firstOrNull { it.text == label }?.let { tap(it) }
+            nodes().firstOrNull { it.text == label }?.let { tap(it) }
         }
     }
 
     private fun back() {
-        shell("input keyevent 4")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         Thread.sleep(800)
     }
 
@@ -301,7 +306,7 @@ class EmulatorCorpusSmoke {
     private fun waitForLibrary(deadline: Long): Boolean {
         while (System.nanoTime() < deadline) {
             dismissOverlays()
-            val labels = nodes(dump()).map { it.text }.filter { it.isNotBlank() }
+            val labels = nodes().map { it.text }.filter { it.isNotBlank() }
             lastLabels = labels.take(40).joinToString("|")
             if (labels.any { it == "Import a book" || it == "Library" || it.startsWith("Alice") || it.startsWith("alice") }) {
                 return true
@@ -313,9 +318,9 @@ class EmulatorCorpusSmoke {
 
     private fun shot(name: String) {
         val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p")
-        val bytes = android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
-        if (bytes.size > 32) resultsDir.resolve("$safe.png").writeBytes(bytes)
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        resultsDir.resolve("$safe.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
     }
 
     private fun crashes(): String {
@@ -339,38 +344,69 @@ class EmulatorCorpusSmoke {
     }
 
     private fun dump(): String {
-        val wrote = shell("uiautomator dump /sdcard/window_dump.xml")
-        val xml = shell("cat /sdcard/window_dump.xml")
-        lastDump = if (xml.contains("<node")) xml else wrote + "\n" + xml.take(400)
+        val labels = nodes().map { it.text }.filter { it.isNotBlank() }
+        lastDump = labels.joinToString("|")
+        lastLabels = lastDump
         return lastDump
     }
 
     private fun tap(node: Node) {
-        shell("input tap ${node.bounds.centerX()} ${node.bounds.centerY()}")
+        tapAt(node.bounds.centerX(), node.bounds.centerY())
+    }
+
+    private fun swipeUp() {
+        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+        val bounds = Rect(0, 0, 1080, 2400)
+        root?.getBoundsInScreen(bounds)
+        val x = bounds.centerX().toFloat()
+        val start = bounds.top + bounds.height() * 0.75f
+        val end = bounds.top + bounds.height() * 0.30f
+        val now = SystemClock.uptimeMillis()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, start, 0)
+        instrumentation.sendPointerSync(down)
+        down.recycle()
+        val steps = 8
+        for (step in 1..steps) {
+            val y = start + (end - start) * step / steps
+            val move = MotionEvent.obtain(now, now + step * 16L, MotionEvent.ACTION_MOVE, x, y, 0)
+            instrumentation.sendPointerSync(move)
+            move.recycle()
+        }
+        val up = MotionEvent.obtain(now, now + 200, MotionEvent.ACTION_UP, x, end, 0)
+        instrumentation.sendPointerSync(up)
+        up.recycle()
+    }
+
+    private fun tapAt(x: Int, y: Int) {
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat(), 0)
+        val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, x.toFloat(), y.toFloat(), 0)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.sendPointerSync(down)
+        instrumentation.sendPointerSync(up)
+        down.recycle()
+        up.recycle()
         Thread.sleep(600)
     }
 
-    private fun nodes(xml: String): List<Node> {
+    private fun nodes(): List<Node> {
+        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return emptyList()
         val out = mutableListOf<Node>()
-        for (match in Regex("<node [^>]*>").findAll(xml)) {
-            val tag = match.value
-            fun attr(name: String) = Regex("$name=\"([^\"]*)\"").find(tag)?.groupValues?.get(1).orEmpty()
-            val label = attr("text").ifBlank { attr("content-desc") }
-            val bounds = attr("bounds")
-            val box = Regex("\\[(\\d+),(\\d+)]\\[(\\d+),(\\d+)]").find(bounds) ?: continue
-            out += Node(
-                text = label,
-                bounds = Rect(
-                    box.groupValues[1].toInt(),
-                    box.groupValues[2].toInt(),
-                    box.groupValues[3].toInt(),
-                    box.groupValues[4].toInt(),
-                ),
-                checkable = attr("checkable") == "true",
-                checked = attr("checked") == "true",
-            )
-        }
+        walk(root, out)
         return out
+    }
+
+    private fun walk(node: AccessibilityNodeInfo, out: MutableList<Node>) {
+        val label = node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() }
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (label.isNotBlank() || node.isClickable || node.isCheckable) {
+            out += Node(label, bounds, node.isCheckable, node.isChecked)
+        }
+        for (index in 0 until node.childCount) {
+            node.getChild(index)?.let { walk(it, out) }
+        }
     }
 
     private fun shell(command: String): String {
