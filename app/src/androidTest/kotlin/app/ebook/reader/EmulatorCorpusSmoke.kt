@@ -14,7 +14,9 @@ import app.ebook.core.model.Book
 import app.ebook.importing.DeviceBookImporter
 import app.ebook.tts.bundledVoicePreferences
 import app.ebook.feature.player.readAloudDisclosurePreferences
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,25 +40,27 @@ class EmulatorCorpusSmoke {
             target.readAloudDisclosurePreferences().markExplainerGotIt()
             target.readAloudDisclosurePreferences().setContinueWhileTurning(false)
         }
-        val files = corpus.listFiles { file -> file.isFile && !file.name.endsWith(".txt") || file.name.endsWith("-txt.txt") }
+        val names = args.getString("books").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val checks = args.getString("checks").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val files = corpus.listFiles { file -> file.isFile }
             ?.sortedBy { it.name }
             .orEmpty()
             .filter { it.isFile && it.name != "checksums.txt" }
-        val wanted = if (profile == "tablet") {
-            files.filter { it.name == "alice-epub3.epub" }
-        } else {
-            files
-        }
+        val wanted = files.filter { names.isEmpty() || it.name in names }
         check(wanted.isNotEmpty()) { "no books in ${corpus.absolutePath}" }
         val importer = DeviceBookImporter(target)
         val shelf = mutableListOf<Pair<File, Book>>()
         val rows = mutableListOf<String>()
         val echo = shell("echo hello")
-        rows += "CHECK shell ${if (echo.contains("hello")) "PASS" else "FAIL out=${echo.take(60).replace('\n', ' ')}"}"
+        rows += "CHECK shell-$profile ${if (echo.contains("hello")) "PASS" else "FAIL out=${echo.take(60).replace('\n', ' ')}"}"
         for (file in wanted) {
             val dest = File(target.cacheDir, file.name)
             dest.writeBytes(file.readBytes())
-            val message = runBlocking { importer.importAll(listOf(Uri.fromFile(dest))) }
+            val message = try {
+                runBlocking { withTimeout(40_000) { importer.importAll(listOf(Uri.fromFile(dest))) } }
+            } catch (_: TimeoutCancellationException) {
+                "timed out"
+            }
             val book = importer.books().maxByOrNull { it.addedAtEpochMs }
             if (message != null || book == null || shelf.any { it.second.id == book.id }) {
                 rows += "FORMAT ${file.name} FAIL import ${message ?: "no shelf row"}"
@@ -71,26 +75,23 @@ class EmulatorCorpusSmoke {
                 rows += "CHECK library FAIL labels=${lastLabels.take(240)}"
                 resultsDir.resolve("ui.xml").writeText(lastDump)
             }
-            if (profile != "tablet") {
+            if ("scroll" in checks) {
                 val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }
                 if (epub != null) rows += scrollDefault(epub.second)
             }
             for ((file, book) in shelf) {
                 rows += try {
-                    smokeBook(file, book, profile)
+                    smokeBook(file, book, checks)
                 } catch (error: Throwable) {
                     "FORMAT ${file.name} FAIL ${error.javaClass.simpleName} ${error.message?.take(140)?.replace('\n', ' ')}"
                 }
             }
-            if (profile == "tablet") {
-                val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }?.second
-                if (epub == null) {
-                    rows += "CHECK paged-rotation FAIL no epub"
-                    rows += "CHECK continue-off FAIL no epub"
-                } else {
-                    rows += runCheck("paged-rotation") { pagedRotation(epub) }
-                    rows += runCheck("continue-off") { continueOff(epub) }
-                }
+            val epub = shelf.firstOrNull { it.first.name == "alice-epub3.epub" }?.second
+            if ("rotation" in checks) {
+                rows += if (epub == null) "CHECK paged-rotation FAIL no epub" else runCheck("paged-rotation") { pagedRotation(epub) }
+            }
+            if ("continue" in checks) {
+                rows += if (epub == null) "CHECK continue-off FAIL no epub" else runCheck("continue-off") { continueOff(epub) }
             }
             val crashes = crashes()
             if (crashes.isNotEmpty()) rows += "CHECK process FAIL $crashes"
@@ -104,25 +105,21 @@ class EmulatorCorpusSmoke {
         assertTrue(report, rows.none { it.contains(" FAIL") })
     }
 
-    private fun smokeBook(file: File, book: Book, profile: String): String {
-        val deadline = System.nanoTime() + 90_000_000_000L
+    private fun smokeBook(file: File, book: Book, checks: Set<String>): String {
+        val deadline = System.nanoTime() + 22_000_000_000L
         val marked = markBook(file.name)
         if (!openBook(book, deadline)) return "FORMAT ${file.name} FAIL open labels=${lastLabels.take(180)}"
         shot(file.name + "-open")
-        val shown = waitLog("page-shown", deadline, marked) || waitLog("ink=", deadline, marked)
-        if (!shown && !dump().contains("Play")) {
-            back()
-            return "FORMAT ${file.name} FAIL render"
-        }
         val notes = mutableListOf<String>()
-        if (file.name == "alice-text.pdf" && profile != "tablet") notes += pdfTap(deadline)
-        if (!tapText("Play", deadline)) {
+        if ("tap" in checks && file.name == "alice-text.pdf") notes += pdfTap(deadline)
+        val playBy = minOf(deadline, System.nanoTime() + 12_000_000_000L)
+        if (!tapText("Play", playBy)) {
             back()
-            return "FORMAT ${file.name} FAIL play ${notes.joinToString(" ")}"
+            return "FORMAT ${file.name} FAIL play labels=${lastLabels.take(120)} ${notes.joinToString(" ")}"
         }
-        val highlight = waitHighlight(minOf(deadline, System.nanoTime() + 40_000_000_000L), marked)
+        val highlight = waitHighlight(minOf(deadline, System.nanoTime() + 12_000_000_000L), marked)
         shot(file.name + "-play")
-        if (file.name == "alice-fb2.fb2" || file.name == "alice-xps.xps") {
+        if ("reopen" in checks && (file.name == "alice-fb2.fb2" || file.name == "alice-xps.xps")) {
             back()
             val reopenMark = markBook(file.name + "-reopen")
             val reopenBy = System.nanoTime() + 45_000_000_000L
@@ -179,43 +176,68 @@ class EmulatorCorpusSmoke {
         return if (scroll != null && checked) "CHECK scroll-default PASS" else "CHECK scroll-default FAIL scroll=${scroll != null} checked=$checked"
     }
 
+    private fun relayoutOffsets(log: String): List<Int> =
+        Regex("paged-relayout href=\\S+ progression=\\S+ offset=(\\d+)")
+            .findAll(log)
+            .map { it.groupValues[1].toInt() }
+            .toList()
+
     private fun pagedRotation(book: Book): String {
-        val deadline = System.nanoTime() + 90_000_000_000L
+        val deadline = System.nanoTime() + 25_000_000_000L
         val marked = markBook("rotation")
         if (!ensureReader(book, deadline)) return "CHECK paged-rotation FAIL open labels=${lastLabels.take(180)}"
-        if (!toggleScrollOff()) return "CHECK paged-rotation FAIL switch"
+        if (!waitForPaged(marked, deadline)) return "CHECK paged-rotation FAIL not-paged labels=${lastLabels.take(120)}"
+        Thread.sleep(800)
+        val before = relayoutOffsets(logSince(marked)).lastOrNull()
         shell("settings put system accelerometer_rotation 0")
         val current = shell("settings get system user_rotation").trim().toIntOrNull() ?: 0
         shell("settings put system user_rotation ${if (current == 0) 1 else 0}")
         Thread.sleep(2500)
-        val log = logSince(marked)
+        val afterLog = logSince(marked)
+        val after = relayoutOffsets(afterLog).lastOrNull()
         val text = dump()
-        shell("settings put system user_rotation 0")
-        Thread.sleep(1500)
-        val relayout = log.contains("paged-relayout")
+        shell("settings put system user_rotation $current")
         val visible = text.contains("Alice") || text.contains("beginning") || text.contains("tired")
+        val kept = before != null && after != null && after == before
         val crash = crashes()
         back()
-        return if (visible && crash.isEmpty()) {
-            "CHECK paged-rotation PASS ${if (relayout) "relayout" else "visible"}"
+        return if (kept && visible && crash.isEmpty()) {
+            "CHECK paged-rotation PASS offset=$after"
         } else {
-            "CHECK paged-rotation FAIL relayout=$relayout visible=$visible $crash"
+            "CHECK paged-rotation FAIL before=$before after=$after visible=$visible $crash"
         }
     }
 
     private fun continueOff(book: Book): String {
-        val deadline = System.nanoTime() + 90_000_000_000L
+        val deadline = System.nanoTime() + 30_000_000_000L
         val marked = markBook("continue")
         if (!ensureReader(book, deadline)) return "CHECK continue-off FAIL open labels=${lastLabels.take(180)}"
-        toggleScrollOff()
-        if (!tapText("Play", deadline)) {
+        if (!waitForPaged(marked, deadline)) return "CHECK continue-off FAIL not-paged labels=${lastLabels.take(120)}"
+        val playBy = minOf(deadline, System.nanoTime() + 8_000_000_000L)
+        if (!tapText("Play", playBy)) {
             back()
-            return "CHECK continue-off FAIL play"
+            return "CHECK continue-off FAIL play labels=${lastLabels.take(120)}"
         }
-        val paused = waitLog("off-page pause", deadline, marked)
+        val waitUntil = minOf(deadline, System.nanoTime() + 20_000_000_000L)
+        val paused = waitLog("off-page pause", waitUntil, marked)
         val crash = crashes()
+        val placement = Regex("off-page check placement=(\\w+)").findAll(logSince(marked)).lastOrNull()?.groupValues?.get(1)
         back()
-        return if (paused && crash.isEmpty()) "CHECK continue-off PASS" else "CHECK continue-off FAIL paused=$paused $crash"
+        return if (paused && crash.isEmpty()) {
+            "CHECK continue-off PASS"
+        } else {
+            "CHECK continue-off FAIL paused=$paused placement=$placement $crash"
+        }
+    }
+
+    private fun waitForPaged(token: String, deadline: Long): Boolean {
+        repeat(3) {
+            if (logSince(token).contains("reader-layout PAGED")) return true
+            toggleScrollOff()
+            val until = minOf(deadline, System.nanoTime() + 4_000_000_000L)
+            if (waitLog("reader-layout PAGED", until, token)) return true
+        }
+        return logSince(token).contains("reader-layout PAGED")
     }
 
     private fun toggleScrollOff(): Boolean {

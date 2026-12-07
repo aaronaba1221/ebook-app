@@ -3,12 +3,31 @@
 # Always leaves logcat, screenshots, a JUnit report and the APK under emulator-results/.
 set -euo pipefail
 PROFILE="${1:-phone}"
+SHARD="${2:-all}"
 case "$PROFILE" in
   *tablet*) MODE=tablet ;;
   *) MODE=phone ;;
 esac
+case "$SHARD" in
+  reflow)
+    BOOKS="alice-epub2.epub,alice-epub3.epub,alice-html.html,alice-txt.txt,alice-md.md,alice-rtf.rtf"
+    CHECKS="scroll,rotation,continue"
+    ;;
+  structured)
+    BOOKS="alice-fb2.fb2,alice-docx.docx,alice-mobi.mobi,alice-azw3.azw3,alice-xps.xps"
+    CHECKS="reopen"
+    ;;
+  pages)
+    BOOKS="alice-text.pdf,alice-scan-text.pdf,alice-image-only.pdf,alice-scan.jpg,alice-djvu.djvu,alice-cbz.cbz,alice-cbr.cbr"
+    CHECKS="tap"
+    ;;
+  *)
+    BOOKS=""
+    CHECKS="scroll,rotation,continue,reopen,tap"
+    ;;
+esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/emulator-results/$PROFILE"
+OUT="$ROOT/emulator-results/${PROFILE}-${SHARD}"
 mkdir -p "$OUT"
 APK="$ROOT/app/build/outputs/apk/free/debug/app-free-debug.apk"
 TEST_APK="$ROOT/app/build/outputs/apk/androidTest/free/debug/app-free-debug-androidTest.apk"
@@ -42,6 +61,8 @@ set +e
 adb shell am instrument -w \
   -e corpus /data/user/0/app.ebook.reader.fdroid/files/ebook-corpus \
   -e profile "$MODE" \
+  -e books "$BOOKS" \
+  -e checks "$CHECKS" \
   -e class app.ebook.reader.EmulatorCorpusSmoke \
   app.ebook.reader.fdroid.test/androidx.test.runner.AndroidJUnitRunner \
   | tee "$OUT/instrument.txt"
