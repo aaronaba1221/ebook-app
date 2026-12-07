@@ -162,7 +162,7 @@ jobs:
           path: |
             ~/.android/avd
             ${{ env.ANDROID_HOME }}/system-images/android-35
-          key: emulator-avd-35-${{ matrix.profile }}-${{ runner.os }}
+          key: emulator-avd-35-6g-${{ matrix.profile }}-${{ runner.os }}
 
       - name: Enable KVM
         run: |
@@ -177,12 +177,13 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: ${{ matrix.profile }}
-          ram-size: 4096M
+          ram-size: 6144M
+          heap-size: 512M
           cores: 2
           force-avd-creation: false
           emulator-boot-timeout: 600
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 4096
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 6144
           script: bash scripts/emulator-smoke.sh ${{ matrix.profile }} ${{ matrix.shard }}
 
       - name: Upload logs, screenshots, the report and the APK
