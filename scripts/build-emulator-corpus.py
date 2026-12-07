@@ -166,18 +166,24 @@ def pdf_text(path: Path) -> None:
     write_pdf(path, objects)
 
 
-def pdf_image(path: Path, text_layer: bool) -> None:
+def readable_bitmap(text: str):
     from PIL import Image, ImageDraw, ImageFont
 
-    image = Image.new("L", (320, 80), 255)
-    draw = ImageDraw.Draw(image)
-    draw.text((8, 24), "Alice tunnel", fill=0)
+    # tessdata_fast misses the old 10px bitmap. A 96px face is large enough to decode.
+    image = Image.new("L", (1600, 400), 255)
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 96)
+    ImageDraw.Draw(image).text((48, 140), text, fill=0, font=font)
+    return image
+
+
+def pdf_image(path: Path, text_layer: bool) -> None:
+    image = readable_bitmap("Alice tunnel")
     raw = image.tobytes()
     compressed = zlib.compress(raw)
     stream_img = compressed
     objects = []
     # built after we know ids
-    content = "q 320 0 0 80 72 650 cm /Im1 Do Q\n"
+    content = "q 500 0 0 125 56 520 cm /Im1 Do Q\n"
     if text_layer:
         content += "BT /F1 12 Tf 72 620 Td (Alice tunnel) Tj ET\n"
     objects_spec = {
@@ -237,11 +243,7 @@ def write_pdf_mixed(path: Path, objects: list[bytes]) -> None:
 
 
 def jpeg(path: Path) -> None:
-    from PIL import Image, ImageDraw
-
-    image = Image.new("L", (320, 80), 255)
-    ImageDraw.Draw(image).text((8, 24), "Alice scan", fill=0)
-    image.save(path, format="JPEG", quality=90)
+    readable_bitmap("Alice scan").save(path, format="JPEG", quality=90)
 
 
 def djvu(path: Path, jpeg_path: Path) -> None:

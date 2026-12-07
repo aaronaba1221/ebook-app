@@ -951,7 +951,11 @@ class DeviceBookImporter(private val context: Context) {
                                 recognize(image, index)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
-                            } catch (_: Exception) {
+                            } catch (error: Exception) {
+                                android.util.Log.w(
+                                    "EbookTts",
+                                    "ocr-fail page=$index ${error.javaClass.simpleName} ${error.message}",
+                                )
                                 null
                             } finally {
                                 image.delete()
@@ -965,8 +969,12 @@ class DeviceBookImporter(private val context: Context) {
             }
             val ocr = linkedMapOf<Int, String>()
             for ((index, text) in recognized) {
-                if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
-                else ocr[index] = text
+                if (text.isNullOrBlank()) {
+                    android.util.Log.w("EbookTts", "ocr-empty page=$index")
+                    problems += "Couldn't read the text on page ${index + 1}."
+                } else {
+                    ocr[index] = text
+                }
             }
             val spoken = PdfTextPlanBuilder.speakable(plan, ocr).ifBlank { document.speakableText }
             val current = library.load(book)
@@ -988,7 +996,11 @@ class DeviceBookImporter(private val context: Context) {
                                 recognize(page, index)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
-                            } catch (_: Exception) {
+                            } catch (error: Exception) {
+                                android.util.Log.w(
+                                    "EbookTts",
+                                    "ocr-fail page=$index ${error.javaClass.simpleName} ${error.message}",
+                                )
                                 null
                             }
                             index to text
@@ -1000,8 +1012,12 @@ class DeviceBookImporter(private val context: Context) {
             }
             val parts = mutableListOf<String>()
             for ((index, text) in recognized.sortedBy { it.first }) {
-                if (text.isNullOrBlank()) problems += "Couldn't read the text on page ${index + 1}."
-                else parts += text
+                if (text.isNullOrBlank()) {
+                    android.util.Log.w("EbookTts", "ocr-empty page=$index")
+                    problems += "Couldn't read the text on page ${index + 1}."
+                } else {
+                    parts += text
+                }
             }
             if (parts.isNotEmpty()) library.updateText(book, parts.joinToString("\n\n"), null)
             return problems.distinct().joinToString("\n").ifBlank { null }
