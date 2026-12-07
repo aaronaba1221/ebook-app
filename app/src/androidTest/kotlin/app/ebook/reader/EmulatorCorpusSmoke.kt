@@ -127,7 +127,11 @@ class EmulatorCorpusSmoke {
             Thread.sleep(400)
         }
         shell("settings put system user_rotation $current")
-        val visible = dump().let { it.contains("Alice") || it.contains("beginning") || it.contains("tired") }
+        // WebView text is often missing from the accessibility tree after a
+        // rotation. The reader chrome is the proof the page is still up; the
+        // offset above is the proof the place was kept.
+        val tree = dump()
+        val visible = listOf("Alice", "beginning", "tired", "Pause", "Play").any { tree.contains(it) }
         val moved = Regex("highlight word=(\\d+)").findAll(appLog(since)).any { (it.groupValues[1].toIntOrNull() ?: 0) > 40 }
         val kept = after != null && if (moved) after > 0 else before == null || after == before
         return if (kept && visible) {

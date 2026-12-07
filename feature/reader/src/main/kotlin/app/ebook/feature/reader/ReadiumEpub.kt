@@ -731,18 +731,21 @@ fun ReadiumEpub(
                 ) { nav.applyDecorations(it, LINE_GROUP) }
                 val spoken = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
                     ?: plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
-                if (!scroll && playingNow.value && here != null && here.range != offPageSentence[0]) {
-                    offPageSentence[0] = here.range
+                // `here` is the whole block the playhead sits in. A chapter that is
+                // one span would check the opening sentence once (placement=on) and
+                // then keep speaking after that sentence had left the page.
+                if (!scroll && playingNow.value && spoken != null && spoken != offPageSentence[0]) {
+                    offPageSentence[0] = spoken
                     val quote = text.substring(
-                        here.range.first.coerceIn(0, text.length),
-                        (here.range.last + 1).coerceIn(0, text.length),
+                        spoken.first.coerceIn(0, text.length),
+                        (spoken.last + 1).coerceIn(0, text.length),
                     ).trim().take(48)
                     if (quote.length >= 6) {
                         val raw = runCatching {
-                            nav.evaluateJavascript(WordTap.inViewScript(quote, here.range.first))
+                            nav.evaluateJavascript(WordTap.inViewScript(quote, spoken.first))
                         }.getOrNull()
                         val placement = WordTap.parseScriptResult(raw).orEmpty()
-                        ebookTts("off-page check placement=$placement at=${here.range.first}")
+                        ebookTts("off-page check placement=$placement at=${spoken.first}")
                         if (OffPageSpeech.pause(continueNow.value, paged = true, placement)) {
                             ebookTts("off-page pause quote=${quote.take(24)}")
                             leftPageNow.value()

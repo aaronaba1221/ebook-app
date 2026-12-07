@@ -200,8 +200,13 @@ object WordTap {
           if (!rect || (rect.width < 1 && rect.height < 1)) return "off";
           var w = window.innerWidth || 1;
           var h = window.innerHeight || 1;
-          var col = parseFloat(getComputedStyle(document.body).columnWidth);
-          if (!(col > 40)) col = parseFloat(getComputedStyle(document.documentElement).columnWidth);
+          var col = 0;
+          var el = best.node.parentElement;
+          while (el) {
+            var c = parseFloat(getComputedStyle(el).columnWidth);
+            if (c > 40) { col = c; break; }
+            el = el.parentElement;
+          }
           var limit = (col > 40) ? Math.min(w, col) : w;
           var on = rect.right > 2 && rect.bottom > 2 && rect.left < limit - 2 && rect.top < h - 2;
           return on ? "on" : "off";
