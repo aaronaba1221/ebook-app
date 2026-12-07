@@ -88,7 +88,8 @@ PY
 
 run_book() {
   local book="$1"
-  local checks="$2"
+  local checks="${2:-none}"
+  if [ -z "$checks" ]; then checks=none; fi
   echo "=== $book checks=$checks ===" | tee -a "$OUT/instrument.txt"
   adb shell am force-stop app.ebook.reader.fdroid || true
   idle_launcher

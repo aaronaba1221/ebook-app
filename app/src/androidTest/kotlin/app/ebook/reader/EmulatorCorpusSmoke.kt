@@ -23,9 +23,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * One book per process. The shell script force-stops the app and returns to
@@ -50,7 +47,7 @@ class EmulatorCorpusSmoke {
         }
         val source = File(corpus, name)
         val rows = mutableListOf<String>()
-        val since = stamp()
+        val since = mark()
         try {
             if (!source.isFile) {
                 rows += "FORMAT $name FAIL missing"
@@ -83,7 +80,7 @@ class EmulatorCorpusSmoke {
                 rows += "CHECK paged FAIL no reader-layout PAGED labels=${dump().take(120)}"
             }
             val notes = mutableListOf<String>()
-            if ("tap" in checks) notes += pdfTap()
+            if ("tap" in checks) notes += pdfTap(since)
             if ("rotation" in checks) notes += rotate(since)
             if (!tapPlay()) {
                 rows += "FORMAT $name FAIL play labels=${dump().take(180)} ${notes.joinToString(" ")}"
@@ -116,7 +113,7 @@ class EmulatorCorpusSmoke {
 
     private fun rotate(since: String): String {
         val before = relayoutOffsets(appLog(since)).lastOrNull()
-        val marked = stamp()
+        val marked = mark()
         val current = shell("settings get system user_rotation").trim().toIntOrNull() ?: 0
         shell("settings put system accelerometer_rotation 0")
         shell("settings put system user_rotation ${if (current == 0) 1 else 0}")
@@ -149,7 +146,7 @@ class EmulatorCorpusSmoke {
         // then start a fresh activity on the same book id.
         finishResumed()
         Thread.sleep(600)
-        val marked = stamp()
+        val marked = mark()
         start(id)
         if (!waitForReader(System.nanoTime() + 12_000_000_000L)) return "reopen FAIL open"
         val log = appLog(marked)
@@ -161,7 +158,7 @@ class EmulatorCorpusSmoke {
         return if (offset > 0 && !synthetic) "reopen PASS offset=$offset" else "reopen FAIL offset=$offset synthetic=$synthetic"
     }
 
-    private fun pdfTap(): String {
+    private fun pdfTap(since: String): String {
         val page = nodes().firstOrNull { it.text.startsWith("Page ") }
         val points = if (page != null) {
             listOf(0.45f, 0.58f, 0.72f).map { fraction ->
@@ -176,10 +173,10 @@ class EmulatorCorpusSmoke {
         var index = 0
         var chars = -1
         for ((x, y) in points) {
-            val before = appLog(stamp())
+            val before = appLog(since)
             tapAt(x, y)
             Thread.sleep(1200)
-            val fresh = appLog(stamp())
+            val fresh = appLog(since)
             val hit = Regex("offset→index offset=(-?\\d+) index=(\\d+|none) .* chars=(\\d+)")
                 .findAll(fresh).lastOrNull()
             index = hit?.groupValues?.get(2)?.toIntOrNull() ?: index
@@ -187,7 +184,7 @@ class EmulatorCorpusSmoke {
             if (index > 0) break
             if (before == fresh) continue
         }
-        val turned = appLog(stamp()).contains("page-turn")
+        val turned = appLog(since).contains("page-turn")
         return if (index > 0 && !turned) {
             "pdf-tap PASS index=$index chars=$chars"
         } else {
@@ -276,13 +273,17 @@ class EmulatorCorpusSmoke {
         Thread.sleep(400)
     }
 
-    private fun stamp(): String {
-        val format = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
-        return format.format(Date(System.currentTimeMillis() - 500))
+    private fun mark(): String {
+        val token = "mark-${System.nanoTime()}"
+        shell("log -t EbookTts -p i $token")
+        return token
     }
 
-    private fun appLog(since: String): String =
-        shell("logcat -d -T '$since' -s EbookTts:I AndroidRuntime:E ActivityManager:E")
+    private fun appLog(token: String): String {
+        val log = shell("logcat -d -t 4000 -s EbookTts:I AndroidRuntime:E ActivityManager:E")
+        val at = log.lastIndexOf(token)
+        return if (at < 0) log else log.substring(at)
+    }
 
     private fun crashes(): String {
         val log = shell("logcat -d -t 80 -s AndroidRuntime:E ActivityManager:E")
