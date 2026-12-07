@@ -48,9 +48,10 @@ cp "$APK" "$TEST_APK" "$OUT/" || true
 adb wait-for-device
 adb shell getprop sys.boot_completed | grep -q 1
 
-# The cached AVD still has this package from an older debug key. install -r
+# The cached AVD still has these packages from an older debug key. install -r
 # then dies with INSTALL_FAILED_UPDATE_INCOMPATIBLE and the shard writes no log.
 adb uninstall app.ebook.reader.fdroid >/dev/null 2>&1 || true
+adb uninstall app.ebook.reader.fdroid.test >/dev/null 2>&1 || true
 
 # google_apis images ship one of these engines. Highlight sync is the target, not a cloned voice.
 if adb shell pm path com.google.android.tts 2>/dev/null | grep -q package; then
