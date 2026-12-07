@@ -106,13 +106,14 @@ PY
 ensure_adb() {
   # A wedged transport makes the next shell call sit until the job cap.
   # SIGKILL follows SIGTERM: adb ignores the first signal and the pipe stays open.
+  # After a rotation the emulator can take a minute to accept shell again.
   timeout -k 5 20 adb reconnect offline >/dev/null 2>&1 || true
-  timeout -k 5 30 adb wait-for-device || true
+  timeout -k 5 60 adb wait-for-device || true
   if ! timeout -k 5 15 adb shell echo adb-ok >/dev/null 2>&1; then
     timeout -k 5 15 adb kill-server >/dev/null 2>&1 || true
     timeout -k 5 20 adb start-server >/dev/null 2>&1 || true
     timeout -k 5 20 adb reconnect offline >/dev/null 2>&1 || true
-    timeout -k 5 40 adb wait-for-device || true
+    timeout -k 5 90 adb wait-for-device || true
   fi
 }
 
@@ -142,13 +143,18 @@ run_book() {
   if [ -f "$OUT/results.txt" ]; then before=$(wc -l < "$OUT/results.txt"); fi
   # The device file is only this book. A missing file prints "cat:" on the
   # same stream, and a stale file is the previous book. Keep neither.
+  # CHECK lines do not repeat the book name, so keep them when the FORMAT line matches.
+  pull_book() {
+    timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt 2>/dev/null \
+      | grep -E '^(FORMAT|CHECK) ' || true
+  }
   local pulled
-  pulled=$(timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt 2>/dev/null | grep -E '^(FORMAT|CHECK) ' | grep -F "$book" || true)
-  if [ -z "$pulled" ]; then
+  pulled=$(pull_book)
+  if ! grep -q "^FORMAT $book " <<< "$pulled"; then
     sleep 2
-    pulled=$(timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt 2>/dev/null | grep -E '^(FORMAT|CHECK) ' | grep -F "$book" || true)
+    pulled=$(pull_book)
   fi
-  if [ -n "$pulled" ]; then
+  if grep -q "^FORMAT $book " <<< "$pulled"; then
     printf '%s\n' "$pulled" >> "$OUT/results.txt"
   fi
   local fresh=""
