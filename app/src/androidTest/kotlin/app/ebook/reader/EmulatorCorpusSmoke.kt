@@ -106,18 +106,18 @@ class EmulatorCorpusSmoke {
     }
 
     private fun smokeBook(file: File, book: Book, checks: Set<String>): String {
-        val deadline = System.nanoTime() + 22_000_000_000L
         val marked = markBook(file.name)
-        if (!openBook(book, deadline)) return "FORMAT ${file.name} FAIL open labels=${lastLabels.take(180)}"
+        if (!openBook(book, System.nanoTime() + 12_000_000_000L)) {
+            return "FORMAT ${file.name} FAIL open labels=${lastLabels.take(180)}"
+        }
         shot(file.name + "-open")
         val notes = mutableListOf<String>()
-        if ("tap" in checks && file.name == "alice-text.pdf") notes += pdfTap(deadline)
-        val playBy = minOf(deadline, System.nanoTime() + 12_000_000_000L)
-        if (!tapText("Play", playBy)) {
+        if ("tap" in checks && file.name == "alice-text.pdf") notes += pdfTap(System.nanoTime() + 8_000_000_000L)
+        if (!tapText("Play", System.nanoTime() + 8_000_000_000L)) {
             back()
-            return "FORMAT ${file.name} FAIL play labels=${lastLabels.take(120)} ${notes.joinToString(" ")}"
+            return "FORMAT ${file.name} FAIL play labels=${lastLabels.take(160)} ${notes.joinToString(" ")}"
         }
-        val highlight = waitHighlight(minOf(deadline, System.nanoTime() + 12_000_000_000L), marked)
+        val highlight = waitHighlight(System.nanoTime() + 10_000_000_000L, marked)
         shot(file.name + "-play")
         if ("reopen" in checks && (file.name == "alice-fb2.fb2" || file.name == "alice-xps.xps")) {
             back()
