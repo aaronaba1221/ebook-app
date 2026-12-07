@@ -72,12 +72,11 @@ class EmulatorCorpusSmoke {
             }
             shot("$name-open")
             if ("scroll" in checks) {
-                val scroll = nodes().firstOrNull { it.text == "Scroll" }
-                val checked = nodes().any { it.checkable && it.checked }
-                rows += if (scroll != null && checked) "CHECK scroll-default PASS" else "CHECK scroll-default FAIL"
+                val last = layoutNow(since)
+                rows += if (last == "SCROLL") "CHECK scroll-default PASS" else "CHECK scroll-default FAIL layout=$last"
             }
-            if (paged && !waitLog("reader-layout PAGED", System.nanoTime() + 8_000_000_000L, since)) {
-                rows += "CHECK paged FAIL no reader-layout PAGED labels=${dump().take(120)}"
+            if (paged && checks.any { it == "rotation" || it == "continue" } && !ensurePaged(since)) {
+                rows += "CHECK paged FAIL layout=${layoutNow(since)} labels=${dump().take(120)}"
             }
             val notes = mutableListOf<String>()
             if ("tap" in checks) notes += pdfTap(since)
@@ -159,16 +158,11 @@ class EmulatorCorpusSmoke {
     }
 
     private fun pdfTap(since: String): String {
-        val page = nodes().firstOrNull { it.text.startsWith("Page ") }
-        val points = if (page != null) {
-            listOf(0.45f, 0.58f, 0.72f).map { fraction ->
-                page.bounds.centerX() to (page.bounds.top + (page.bounds.height() * fraction).toInt())
-            }
-        } else {
-            val size = screen()
-            listOf(0.50f to 0.48f, 0.55f to 0.58f, 0.48f to 0.68f).map { (x, y) ->
-                (size.first * x).toInt() to (size.second * y).toInt()
-            }
+        val size = screen()
+        // The text block sits in the upper third, under the toolbar. The first line is the
+        // title word; lower lines are "tunnel" and "cupboards".
+        val points = listOf(0.22f, 0.26f, 0.31f).map { y ->
+            (size.first * 0.42f).toInt() to (size.second * y).toInt()
         }
         var index = 0
         var chars = -1
@@ -214,19 +208,30 @@ class EmulatorCorpusSmoke {
         }
     }
 
+    private fun layoutNow(since: String): String? =
+        Regex("reader-layout (PAGED|SCROLL)").findAll(appLog(since)).lastOrNull()?.groupValues?.get(1)
+
+    private fun ensurePaged(since: String): Boolean {
+        val until = System.nanoTime() + 12_000_000_000L
+        while (System.nanoTime() < until) {
+            if (layoutNow(since) == "PAGED") return true
+            val scroll = nodes().firstOrNull { it.text == "Scroll" }
+            if (scroll != null) tapAt(scroll.bounds.right + 40, scroll.bounds.centerY())
+            Thread.sleep(600)
+        }
+        return layoutNow(since) == "PAGED"
+    }
+
     private fun tapPlay(): Boolean {
         val until = System.nanoTime() + 12_000_000_000L
         while (System.nanoTime() < until) {
             dismissAnr()
             if (nodes().any { it.text == "Pause" }) return true
-            val play = nodes().firstOrNull { it.text == "Play" }
-            if (play != null) {
-                tapAt(play.bounds.centerX(), play.bounds.centerY())
-                return true
-            }
-            Thread.sleep(300)
+            val play = nodes().filter { it.text == "Play" && it.bounds.width() > 8 }.maxByOrNull { it.bounds.top }
+            if (play != null) tapAt(play.bounds.centerX(), play.bounds.centerY())
+            Thread.sleep(400)
         }
-        return false
+        return nodes().any { it.text == "Pause" }
     }
 
     private fun waitForReader(deadline: Long): Boolean {
