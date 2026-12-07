@@ -103,15 +103,25 @@ for label in ("Wait", "Close app"):
 PY
 }
 
+ensure_adb() {
+  # A wedged transport makes the next shell call sit until the job cap.
+  timeout 20 adb reconnect offline >/dev/null 2>&1 || true
+  timeout 30 adb wait-for-device || true
+  timeout 20 adb shell echo adb-ok >/dev/null 2>&1 || true
+}
+
 run_book() {
   local book="$1"
   local checks="${2:-none}"
   if [ -z "$checks" ]; then checks=none; fi
+  local limit=90
+  if [ "$checks" = "continue" ]; then limit=150; fi
+  if [ "$checks" = "rotation" ]; then limit=120; fi
   echo "=== $book checks=$checks ===" | tee -a "$OUT/instrument.txt"
-  adb shell am force-stop app.ebook.reader.fdroid || true
+  timeout 20 adb shell am force-stop app.ebook.reader.fdroid >/dev/null 2>&1 || true
   idle_launcher
   set +e
-  timeout 90 adb shell am instrument -w \
+  timeout "$limit" adb shell am instrument -w \
     -e corpus /data/user/0/app.ebook.reader.fdroid/files/ebook-corpus \
     -e profile "$MODE" \
     -e book "$book" \
@@ -122,9 +132,14 @@ run_book() {
   local code=${PIPESTATUS[0]}
   set -e
   mkdir -p "$OUT/device"
-  adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt >> "$OUT/results.txt" 2>/dev/null || true
-  if ! tail -n 5 "$OUT/results.txt" | grep -q "$book"; then
-    echo "FORMAT $book FAIL instrument code=$code" >> "$OUT/results.txt"
+  timeout 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt >> "$OUT/results.txt" 2>/dev/null || true
+  if ! tail -n 8 "$OUT/results.txt" | grep -q "$book"; then
+    echo "FORMAT $book FAIL instrument code=$code checks=$checks" >> "$OUT/results.txt"
+  fi
+  # 124 is timeout, 255 and 137 are a dead adb. Reconnect before the next book.
+  if [ "$code" = "124" ] || [ "$code" = "255" ] || [ "$code" = "137" ]; then
+    echo "adb reconnect after $book code=$code" | tee -a "$OUT/instrument.txt"
+    ensure_adb
   fi
 }
 
@@ -142,6 +157,21 @@ done
 if [ "$SHARD" = "reflow-a" ]; then
   run_book alice-epub3.epub rotation
   run_book alice-epub3.epub continue
+fi
+
+# One retry for books whose instrument never returned. Assertion failures stay.
+if grep -q "FAIL instrument" "$OUT/results.txt"; then
+  echo "=== retry shard once after adb reconnect ===" | tee -a "$OUT/instrument.txt"
+  ensure_adb
+  mapfile -t RETRY < <(grep "FAIL instrument" "$OUT/results.txt" || true)
+  grep -v "FAIL instrument" "$OUT/results.txt" > "$OUT/results.keep" || true
+  mv "$OUT/results.keep" "$OUT/results.txt"
+  for line in "${RETRY[@]}"; do
+    book=$(awk '{print $2}' <<< "$line")
+    checks=$(sed -n 's/.* checks=\([^ ]*\).*/\1/p' <<< "$line")
+    if [ -z "$checks" ]; then checks=none; fi
+    run_book "$book" "$checks"
+  done
 fi
 
 adb logcat -d > "$OUT/logcat.txt" || true

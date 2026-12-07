@@ -689,7 +689,7 @@ fun ReadiumEpub(
     val playingNow = rememberUpdatedState(speaking)
     val continueNow = rememberUpdatedState(continueReading)
     val leftPageNow = rememberUpdatedState(onLeftPage)
-    val offPageSentence = remember { arrayOfNulls<IntRange>(1) }
+    val offPageWord = remember { arrayOfNulls<IntRange>(1) }
     LaunchedEffect(fragment, theme, highlight, scroll) {
         val nav = fragment ?: return@LaunchedEffect
         val gate = DecorationApplicator()
@@ -731,23 +731,22 @@ fun ReadiumEpub(
                 ) { nav.applyDecorations(it, LINE_GROUP) }
                 val spoken = plan.firstOrNull { it.kind == DecorationKind.SENTENCE }?.range
                     ?: plan.firstOrNull { it.kind == DecorationKind.WORD }?.range
-                // `here` is the whole block the playhead sits in. A chapter that is
-                // one span would check the opening sentence once (placement=on) and
-                // then keep speaking after that sentence had left the page.
-                if (!scroll && playingNow.value && spoken != null && spoken != offPageSentence[0]) {
-                    offPageSentence[0] = spoken
-                    val quote = text.substring(
-                        spoken.first.coerceIn(0, text.length),
-                        (spoken.last + 1).coerceIn(0, text.length),
-                    ).trim().take(48)
-                    if (quote.length >= 6) {
+                // The sentence start stays on screen when the sentence runs off the
+                // bottom of the page. The word under the playhead is what has to be
+                // on this page. A later word in the same sentence can be off.
+                val word = if (text.isEmpty()) null else DecorationPlanner.wordRange(text, offset)
+                if (!scroll && playingNow.value && word != null && !word.isEmpty() && word != offPageWord[0]) {
+                    offPageWord[0] = word
+                    val quote = text.substring(word.first, word.last + 1).trim()
+                    val sentenceStart = DisplayText.sentences(text).firstOrNull { offset in it }?.first ?: spoken?.first ?: -1
+                    if (quote.length >= 2) {
                         val raw = runCatching {
-                            nav.evaluateJavascript(WordTap.inViewScript(quote, spoken.first))
+                            nav.evaluateJavascript(WordTap.inViewScript(quote, word.first))
                         }.getOrNull()
                         val placement = WordTap.parseScriptResult(raw).orEmpty()
-                        ebookTts("off-page check placement=$placement at=${spoken.first}")
+                        ebookTts("off-page check placement=$placement at=${word.first} sentence=$sentenceStart")
                         if (OffPageSpeech.pause(continueNow.value, paged = true, placement)) {
-                            ebookTts("off-page pause quote=${quote.take(24)}")
+                            ebookTts("off-page pause at=${word.first} sentence=$sentenceStart quote=${quote.take(24)}")
                             leftPageNow.value()
                         }
                     }

@@ -197,7 +197,7 @@ object WordTap {
           range.setStart(best.node, best.hit);
           range.setEnd(best.node, Math.min(best.node.data.length, best.hit + needle.length));
           var rect = range.getBoundingClientRect();
-          if (!rect || (rect.width < 1 && rect.height < 1)) return "off";
+          if (!rect || (rect.width < 1 && rect.height < 1)) return "miss";
           var w = window.innerWidth || 1;
           var h = window.innerHeight || 1;
           var col = 0;

@@ -47,6 +47,9 @@ class EmulatorCorpusSmoke {
             if (checks.any { it == "continue" || it == "rotation" }) {
                 target.themePreferences().setReaderTextPercent(200)
             }
+            if ("continue" in checks) {
+                target.readAloudDisclosurePreferences().setPlaybackSpeed(2f)
+            }
         }
         val source = File(corpus, name)
         val rows = mutableListOf<String>()
@@ -142,9 +145,60 @@ class EmulatorCorpusSmoke {
 
     private fun continueOff(since: String): String {
         if (!appLog(since).contains("reader-layout PAGED")) return "continue FAIL not-paged"
-        val paused = waitLog("off-page pause", System.nanoTime() + 22_000_000_000L, since)
-        val placement = Regex("off-page check placement=(\\w+)").findAll(appLog(since)).lastOrNull()?.groupValues?.get(1)
-        return if (paused) "continue PASS" else "continue FAIL placement=$placement"
+        // The opening of the page still fits for the whole wait. Start on a word
+        // near the bottom of this page so the next words are the page boundary.
+        val pause = nodes().firstOrNull { it.text == "Pause" }
+        if (pause != null) tapAt(pause.bounds.centerX(), pause.bounds.centerY())
+        Thread.sleep(300)
+        val marked = mark()
+        val size = screen()
+        val chrome = nodes().filter { it.text == "Play" || it.text == "Pause" }.maxByOrNull { it.bounds.top }
+        val baseY = chrome?.bounds?.top ?: (size.second * 0.72f).toInt()
+        var best = -1
+        var bestX = (size.first * 0.4f).toInt()
+        var bestY = (baseY - 80).coerceAtLeast((size.second * 0.4f).toInt())
+        for (dy in listOf(36, 90, 160, 240)) {
+            val y = (baseY - dy).coerceIn((size.second * 0.32f).toInt(), size.second - 8)
+            val x = (size.first * 0.38f).toInt()
+            tapAt(x, y)
+            val until = System.nanoTime() + 1_600_000_000L
+            var offset = -1
+            while (System.nanoTime() < until) {
+                offset = Regex("tap-word (?:word=\\S+ )?offset=(\\d+)")
+                    .findAll(appLog(marked)).lastOrNull()?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                if (offset >= 0) break
+                Thread.sleep(200)
+            }
+            if (offset > best) {
+                best = offset
+                bestX = x
+                bestY = y
+            }
+        }
+        val last = Regex("tap-word (?:word=\\S+ )?offset=(\\d+)")
+            .findAll(appLog(marked)).lastOrNull()?.groupValues?.get(1)?.toIntOrNull() ?: -1
+        if (best > last) tapAt(bestX, bestY)
+        val paused = waitLog("off-page pause", System.nanoTime() + 16_000_000_000L, marked)
+        val log = appLog(marked)
+        val turned = log.contains("page-turn") || log.contains("readium-turn") || log.contains("chapter-advance")
+        val pauseAt = Regex("off-page pause at=(\\d+) sentence=(\\d+)").find(log)
+        val rows = Regex("off-page check placement=(\\w+) at=(\\d+) sentence=(-?\\d+)").findAll(log).toList()
+        val split = rows.groupBy { it.groupValues[3] }.any { (_, hits) ->
+            val on = hits.filter { it.groupValues[1] == "on" }.mapNotNull { it.groupValues[2].toIntOrNull() }
+            val off = hits.filter { it.groupValues[1] == "off" }.mapNotNull { it.groupValues[2].toIntOrNull() }
+            on.isNotEmpty() && off.any { end -> on.any { start -> start < end } }
+        }
+        val at = pauseAt?.groupValues?.get(1)?.toIntOrNull() ?: -1
+        val sentence = pauseAt?.groupValues?.get(2)?.toIntOrNull() ?: -1
+        // A sentence that began on this page and later left it pauses at the
+        // first off-page word. split records that case. next is a sentence that
+        // was already off the page. Either way the page stays put.
+        return if (paused && !turned && at >= 0) {
+            "continue PASS pauseAt=$at sentence=$sentence tap=$best span=${if (split) "split" else "next"}"
+        } else {
+            val placement = Regex("off-page check placement=(\\w+)").findAll(log).lastOrNull()?.groupValues?.get(1)
+            "continue FAIL paused=$paused turned=$turned tap=$best placement=$placement"
+        }
     }
 
     private fun reopen(id: String, since: String): String {
@@ -312,7 +366,8 @@ class EmulatorCorpusSmoke {
     }
 
     private fun appLog(token: String): String {
-        val log = shell("logcat -d -t 4000 -s EbookTts:I AndroidRuntime:E ActivityManager:E")
+        // ActivityManager fills a short buffer and drops the highlight lines.
+        val log = shell("logcat -d -t 16000 -s EbookTts:I AndroidRuntime:E")
         val at = log.lastIndexOf(token)
         return if (at < 0) log else log.substring(at)
     }
