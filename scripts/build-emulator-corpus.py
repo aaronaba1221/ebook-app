@@ -301,7 +301,7 @@ def write_head_crc(header: bytearray) -> None:
     header[1] = (crc >> 8) & 0xFF
 
 
-def palm_mobi(text: str, mobi_type: int) -> bytes:
+def palm_mobi(text: str, mobi_type: int, title: bytes = b"Alice") -> bytes:
     body = text.encode("utf-8")
     header = bytearray(32)
     header[0] = 0
@@ -313,7 +313,7 @@ def palm_mobi(text: str, mobi_type: int) -> bytes:
     struct.pack_into(">I", header, 20, 16)
     struct.pack_into(">I", header, 24, mobi_type)
     struct.pack_into(">I", header, 28, 65001)
-    name = b"Alice"
+    name = title[:31]
     db = bytearray(32)
     db[: len(name)] = name
     db += b"\0" * (32 - len(db))
@@ -362,8 +362,8 @@ def main() -> None:
     pdf_image(OUT / "alice-image-only.pdf", text_layer=False)
     jpeg(OUT / "alice-scan.jpg")
     djvu(OUT / "alice-djvu.djvu", OUT / "alice-scan.jpg")
-    (OUT / "alice-mobi.mobi").write_bytes(palm_mobi(TEXT, 2))
-    (OUT / "alice-azw3.azw3").write_bytes(palm_mobi(TEXT, 2))
+    (OUT / "alice-mobi.mobi").write_bytes(palm_mobi(TEXT, 2, b"Alice MOBI"))
+    (OUT / "alice-azw3.azw3").write_bytes(palm_mobi(TEXT, 2, b"Alice AZW3"))
     with zipfile.ZipFile(OUT / "alice-cbz.cbz", "w") as z:
         z.write(OUT / "alice-scan.jpg", "page.jpg")
     (OUT / "alice-cbr.cbr").write_bytes(stored_rar("page.jpg", (OUT / "alice-scan.jpg").read_bytes()))

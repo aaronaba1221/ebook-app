@@ -275,25 +275,36 @@ class EmulatorCorpusSmoke {
     }
 
     private fun backToLibrary() {
-        for (attempt in 1..3) {
-            if (dump().contains("Import a book") || dump().contains("Accepted file types")) return
-            if (!inReader()) break
-            back()
+        for (attempt in 1..4) {
+            val labels = dump()
+            if (labels.contains("Import a book") || labels.contains("Accepted file types")) return
+            if (onLauncher()) {
+                shell("am start -n app.ebook.reader.fdroid/app.ebook.MainActivity")
+                Thread.sleep(1200)
+                return
+            }
+            val button = nodes().firstOrNull { it.text == "Back" }
+            if (button != null) tapAt(button.bounds.left + 16, button.bounds.centerY())
+            else return
+            Thread.sleep(500)
         }
-        if (onLauncher()) launch()
     }
 
     private fun openBook(book: Book, deadline: Long): Boolean {
-        if (inReader()) backToLibrary()
-        if (onLauncher()) launch()
+        backToLibrary()
+        if (onLauncher()) {
+            shell("am start -n app.ebook.reader.fdroid/app.ebook.MainActivity")
+            Thread.sleep(1200)
+        }
         repeat(6) {
             if (System.nanoTime() > deadline) return false
             val visible = nodes()
             lastLabels = visible.map { it.text }.filter { it.isNotBlank() }.take(40).joinToString("|")
-            val node = visible.firstOrNull { it.text == book.title }
+            val node = visible.firstOrNull { it.text == book.title && it.bounds.width() > 8 }
             if (node != null) {
-                tap(node)
-                return waitFor("Play", deadline) != null
+                tapAt(node.bounds.left + 24, node.bounds.centerY())
+                val until = minOf(deadline, System.nanoTime() + 10_000_000_000L)
+                if (waitForReader(until)) return true
             }
             swipeUp()
             Thread.sleep(400)
@@ -371,9 +382,16 @@ class EmulatorCorpusSmoke {
     }
 
     private fun back() {
-        val button = nodes().firstOrNull { it.text == "Back" }
-        if (button != null) tap(button) else shell("input keyevent 4")
-        Thread.sleep(800)
+        backToLibrary()
+    }
+
+    private fun waitForReader(deadline: Long): Boolean {
+        while (System.nanoTime() < deadline) {
+            val labels = dump()
+            if (!labels.contains("Import a book") && (labels.contains("Play") || labels.contains("Pause"))) return true
+            Thread.sleep(300)
+        }
+        return false
     }
 
     private lateinit var resultsDir: File
