@@ -113,11 +113,14 @@ internal object LibraryMigration {
             temp.delete()
             return false
         }
-        if (!temp.renameTo(epub)) {
-            temp.copyTo(epub, overwrite = true)
+        // Two repairs of the same book share this temp name. The loser of that
+        // race must not crash the process when the winner already moved it.
+        if (!temp.isFile) return epub.isFile
+        if (!temp.renameTo(epub) && temp.isFile) {
+            runCatching { temp.copyTo(epub, overwrite = true) }
             temp.delete()
         }
-        return true
+        return epub.isFile
     }
 
     fun repairTree(root: File) {

@@ -140,9 +140,17 @@ run_book() {
   mkdir -p "$OUT/device"
   local before=0
   if [ -f "$OUT/results.txt" ]; then before=$(wc -l < "$OUT/results.txt"); fi
-  timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt >> "$OUT/results.txt" 2>/dev/null || true
-  # A later check of the same book (rotation, continue) must not be hidden
-  # by the highlight line already in the file.
+  # The device file is only this book. A missing file prints "cat:" on the
+  # same stream, and a stale file is the previous book. Keep neither.
+  local pulled
+  pulled=$(timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt 2>/dev/null | grep -E '^(FORMAT|CHECK) ' | grep -F "$book" || true)
+  if [ -z "$pulled" ]; then
+    sleep 2
+    pulled=$(timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt 2>/dev/null | grep -E '^(FORMAT|CHECK) ' | grep -F "$book" || true)
+  fi
+  if [ -n "$pulled" ]; then
+    printf '%s\n' "$pulled" >> "$OUT/results.txt"
+  fi
   local fresh=""
   if [ -f "$OUT/results.txt" ]; then fresh=$(tail -n +"$((before + 1))" "$OUT/results.txt"); fi
   if ! grep -q "$book" <<< "$fresh"; then
