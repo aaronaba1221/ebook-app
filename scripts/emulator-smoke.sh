@@ -9,13 +9,20 @@ case "$PROFILE" in
   *) MODE=phone ;;
 esac
 case "$SHARD" in
-  reflow)
-    BOOKS="alice-epub2.epub,alice-epub3.epub,alice-html.html,alice-txt.txt,alice-md.md,alice-rtf.rtf"
-    CHECKS="scroll,rotation,continue"
+  reflow-a)
+    BOOKS="alice-epub2.epub,alice-epub3.epub"
     ;;
-  structured)
-    BOOKS="alice-fb2.fb2,alice-docx.docx,alice-mobi.mobi,alice-azw3.azw3,alice-xps.xps"
-    CHECKS="reopen"
+  reflow-b)
+    BOOKS="alice-html.html,alice-txt.txt"
+    ;;
+  reflow-c)
+    BOOKS="alice-md.md,alice-rtf.rtf"
+    ;;
+  books-a)
+    BOOKS="alice-fb2.fb2,alice-docx.docx"
+    ;;
+  books-b)
+    BOOKS="alice-mobi.mobi,alice-azw3.azw3,alice-xps.xps"
     ;;
   pages)
     BOOKS="alice-text.pdf,alice-scan-text.pdf,alice-image-only.pdf,alice-scan.jpg,alice-djvu.djvu,alice-cbz.cbz,alice-cbr.cbr"
@@ -122,7 +129,7 @@ for book in "${BOOK_LIST[@]}"; do
   esac
   run_book "$book" "$checks"
 done
-if [ "$SHARD" = "reflow" ]; then
+if [ "$SHARD" = "reflow-a" ]; then
   run_book alice-epub3.epub rotation
   run_book alice-epub3.epub continue
 fi

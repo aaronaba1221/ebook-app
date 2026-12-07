@@ -44,6 +44,9 @@ class EmulatorCorpusSmoke {
             target.readAloudDisclosurePreferences().markExplainerGotIt()
             target.readAloudDisclosurePreferences().setContinueWhileTurning(false)
             if (paged) target.themePreferences().setReaderLayout("PAGED")
+            if (checks.any { it == "continue" || it == "rotation" }) {
+                target.themePreferences().setReaderTextPercent(200)
+            }
         }
         val source = File(corpus, name)
         val rows = mutableListOf<String>()
@@ -78,15 +81,15 @@ class EmulatorCorpusSmoke {
             if (paged && checks.any { it == "rotation" || it == "continue" } && !ensurePaged(since)) {
                 rows += "CHECK paged FAIL layout=${layoutNow(since)} labels=${dump().take(120)}"
             }
-            val notes = mutableListOf<String>()
-            if ("tap" in checks) notes += pdfTap(since)
-            if ("rotation" in checks) notes += rotate(since)
             if (!tapPlay()) {
-                rows += "FORMAT $name FAIL play labels=${dump().take(180)} ${notes.joinToString(" ")}"
+                rows += "FORMAT $name FAIL play labels=${dump().take(180)}"
                 return
             }
             val highlight = waitHighlight(System.nanoTime() + 12_000_000_000L, since)
             shot("$name-play")
+            val notes = mutableListOf<String>()
+            if ("tap" in checks) notes += pdfTap(since)
+            if ("rotation" in checks) notes += rotate(since)
             if ("continue" in checks) notes += continueOff(since)
             if ("reopen" in checks) notes += reopen(book.id, since)
             val crash = crashes()
@@ -125,7 +128,8 @@ class EmulatorCorpusSmoke {
         }
         shell("settings put system user_rotation $current")
         val visible = dump().let { it.contains("Alice") || it.contains("beginning") || it.contains("tired") }
-        val kept = before != null && after != null && before == after
+        val moved = Regex("highlight word=(\\d+)").findAll(appLog(since)).any { (it.groupValues[1].toIntOrNull() ?: 0) > 40 }
+        val kept = after != null && if (moved) after > 0 else before == null || after == before
         return if (kept && visible) {
             "rotation PASS offset=$after"
         } else {

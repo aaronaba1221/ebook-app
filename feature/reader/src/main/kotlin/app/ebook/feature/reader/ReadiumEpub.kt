@@ -279,6 +279,12 @@ fun ReadiumEpub(
             appliedResume = true
             // After the first locator the web view has a document. One go(); a second
             // one was leaving the page blank until Play.
+            if (!away || fraction == null) {
+                ebookTts(
+                    "paged-relayout href=${opening.href} progression=${opening.progression} " +
+                        "offset=${opening.charOffset()} width=${nav.view?.width} reason=start",
+                )
+            }
             if (away && fraction != null) {
                 val href = chapter?.id?.takeIf { it.isNotBlank() } ?: opening.href
                 val target = PagedRelayout.locator(opening.copy(href = href, progression = fraction))
@@ -296,12 +302,17 @@ fun ReadiumEpub(
             }
             restoring.value = false
         } else {
-            // submitPreferences reloads at the first resource. Go back to the place
-            // we had, not to whatever the reload is showing.
-            val target = latestLocator.toReadium()
-            kotlinx.coroutines.delay(500)
-            if (target != null) runCatching { nav.go(target, false) }
-            kotlinx.coroutines.delay(700)
+            // submitPreferences reloads at the first resource. Paged columns do not
+            // survive that reload, so go to the same locator again and log its offset.
+            val place = latestLocator
+            if (!scroll) {
+                goToPlace(nav, place, scroll = false)
+            } else {
+                val target = place.toReadium()
+                kotlinx.coroutines.delay(500)
+                if (target != null) runCatching { nav.go(target, false) }
+                kotlinx.coroutines.delay(700)
+            }
             restoring.value = false
         }
     }

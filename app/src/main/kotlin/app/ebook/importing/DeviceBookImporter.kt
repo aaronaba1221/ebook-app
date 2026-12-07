@@ -140,11 +140,13 @@ class DeviceBookImporter(private val context: Context) {
             app.ebook.core.formats.PageExtractLog.cache = "file"
             app.ebook.core.formats.PageExtractLog.source = "cache"
             val cached = PageLayout.fitFractions(PageLayout.decode(textFile.readText(), boxFile.readText()))
-            if (cached.text.isBlank() || cached.words.isNotEmpty() || cached.lines.isNotEmpty()) {
+            // A blank file is a failed OCR, not a finished page. Reading it back
+            // made Play say the page had no text before a retry could run.
+            if (cached.text.isNotBlank() && (cached.words.isNotEmpty() || cached.lines.isNotEmpty())) {
                 notePageGeometry(book, index, cached)
                 return@withContext cached
             }
-            android.util.Log.i("EbookTts", "pdf-layout reextract page=$index chars=${cached.text.length} boxes=0")
+            android.util.Log.i("EbookTts", "pdf-layout reextract page=$index chars=${cached.text.length} boxes=${cached.words.size}")
         }
         val source = File(dir, "source.bin")
         val hash = if (source.isFile) sourceHash(book, source) else null
@@ -155,7 +157,7 @@ class DeviceBookImporter(private val context: Context) {
                 app.ebook.core.formats.PageExtractLog.cache = "disk"
                 app.ebook.core.formats.PageExtractLog.source = "cache"
                 val layout = PageLayout.fitFractions(PageLayout.decode(textHit.readText(), boxHit.readText()))
-                if (layout.text.isBlank() || layout.words.isNotEmpty() || layout.lines.isNotEmpty()) {
+                if (layout.text.isNotBlank() && (layout.words.isNotEmpty() || layout.lines.isNotEmpty())) {
                     textFile.parentFile?.mkdirs()
                     textFile.writeText(layout.text)
                     boxFile.writeText(layout.encodeBoxes())
@@ -172,7 +174,7 @@ class DeviceBookImporter(private val context: Context) {
             BookFormat.CBZ, BookFormat.CBR, BookFormat.SCANNED_IMAGES -> ocrLayout(book, index)
             else -> PageLayout.EMPTY
         }
-        if (isActive) {
+        if (isActive && layout.text.isNotBlank()) {
             textFile.parentFile?.mkdirs()
             textFile.writeText(layout.text)
             boxFile.writeText(layout.encodeBoxes())
@@ -787,10 +789,25 @@ class DeviceBookImporter(private val context: Context) {
         if (!source.isFile) return PageLayout.EMPTY
         val embedded = runCatching { FlavorPageText.embedded(source, index) }.getOrNull()
         if (embedded != null && embedded.text.isNotBlank()) {
-            val sample = app.ebook.ocr.pdf.PdfPageTextMapper.sample(index, 1f, 1f, listOf(embedded.text))
-            if (TextLayerAssessor.assessPage(sample).verdict == TextLayerVerdict.GOOD) return embedded
+            val sample = app.ebook.ocr.pdf.PdfPageTextMapper.sample(index, 612f, 792f, listOf(embedded.text))
+            val verdict = TextLayerAssessor.assessPage(sample).verdict
+            val letters = embedded.text.count { it.isLetter() }
+            // A short real layer ("Alice tunnel") is under the 25-character
+            // watermark cutoff, but it is still the page. OCR only replaces junk.
+            val keep = verdict == TextLayerVerdict.GOOD ||
+                (verdict == TextLayerVerdict.NONE && letters >= 8)
+            android.util.Log.i(
+                "EbookTts",
+                "pdf-text decision=${if (keep) "layer" else "ocr"} page=$index chars=${embedded.text.length} verdict=$verdict",
+            )
+            if (keep) return embedded
         }
-        return ocrLayout(book, index)
+        val recognized = ocrLayout(book, index)
+        if (recognized.text.isBlank()) {
+            android.util.Log.i("EbookTts", "pdf-text decision=retry-ocr page=$index")
+            return ocrLayout(book, index)
+        }
+        return recognized
     }
 
     private suspend fun djvuLayout(book: Book, index: Int): PageLayout {
@@ -798,7 +815,11 @@ class DeviceBookImporter(private val context: Context) {
         if (!source.isFile) return PageLayout.EMPTY
         val sexpr = runCatching { DjvuNative.nativePageText(source.absolutePath, index) }.getOrDefault("")
         val hidden = DjvuHiddenText.parse(sexpr)
-        return if (hidden.text.isNotBlank()) hidden else ocrLayout(book, index)
+        if (hidden.text.isNotBlank()) return hidden
+        val recognized = ocrLayout(book, index)
+        if (recognized.text.isNotBlank()) return recognized
+        android.util.Log.i("EbookTts", "djvu-text retry-ocr page=$index")
+        return ocrLayout(book, index)
     }
 
     private suspend fun ocrLayout(book: Book, index: Int): PageLayout {

@@ -200,7 +200,10 @@ object WordTap {
           if (!rect || (rect.width < 1 && rect.height < 1)) return "off";
           var w = window.innerWidth || 1;
           var h = window.innerHeight || 1;
-          var on = rect.right > 2 && rect.bottom > 2 && rect.left < w - 2 && rect.top < h - 2;
+          var col = parseFloat(getComputedStyle(document.body).columnWidth);
+          if (!(col > 40)) col = parseFloat(getComputedStyle(document.documentElement).columnWidth);
+          var limit = (col > 40) ? Math.min(w, col) : w;
+          var on = rect.right > 2 && rect.bottom > 2 && rect.left < limit - 2 && rect.top < h - 2;
           return on ? "on" : "off";
         })()
     """.trimIndent()
