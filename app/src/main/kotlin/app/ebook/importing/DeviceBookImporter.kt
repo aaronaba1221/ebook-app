@@ -847,16 +847,25 @@ class DeviceBookImporter(private val context: Context) {
         val bitmap = if (book.format == BookFormat.PDF) {
             val source = book.readingCopyPath?.let { File(it, "source.bin") } ?: return null
             if (!source.isFile) return null
-            try {
+            val rendered = try {
                 FlavorPdfPages.renderBitmap(source, index, 1280)
             } catch (error: Throwable) {
                 logImport("ocr page $index failed", error)
                 null
             }
+            if (rendered != null && pdfInk(rendered) > 0) {
+                rendered
+            } else {
+                if (rendered != null && !rendered.isRecycled) rendered.recycle()
+                // Two callers used to share ocr-<book>-<page>.png. One deleted it
+                // while the other was still decoding, and a blank framework render
+                // left OCR with no pixels at all.
+                pdfEmbeddedGray(source)
+            }
         } else {
             pageImage(book, index, 1280)
         } ?: return null
-        val out = File(context.cacheDir, "ocr-${book.id}-$index.png")
+        val out = File.createTempFile("ocr-${book.id}-$index-", ".png", context.cacheDir)
         return try {
             java.io.FileOutputStream(out).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 85, it) }
             out

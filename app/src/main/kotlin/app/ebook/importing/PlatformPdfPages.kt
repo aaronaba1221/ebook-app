@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
+import app.ebook.core.formats.PdfEmbeddedImage
 import app.ebook.core.formats.PdfImportPlan
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -338,6 +339,24 @@ internal object RenderedBitmapPool {
             spare.clear()
         }
     }
+}
+
+/**
+ * Framework PdfRenderer leaves some Flate DeviceGray images white. The pixels
+ * are still in the file, and OCR can read those when the render's ink is 0.
+ */
+internal fun pdfEmbeddedGray(pdf: File): Bitmap? {
+    val bytes = runCatching { pdf.readBytes() }.getOrNull() ?: return null
+    val gray = PdfEmbeddedImage.largestGray(bytes) ?: return null
+    val bitmap = Bitmap.createBitmap(gray.width, gray.height, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(gray.pixels.size)
+    for (index in pixels.indices) {
+        val value = gray.pixels[index].toInt() and 0xFF
+        pixels[index] = (0xFF shl 24) or (value shl 16) or (value shl 8) or value
+    }
+    bitmap.setPixels(pixels, 0, gray.width, 0, 0, gray.width, gray.height)
+    android.util.Log.i("EbookTts", "pdf-image embedded gray ${gray.width}x${gray.height} reason=blank-render")
+    return bitmap
 }
 
 /** Share of pixels that are not paper-white. A blank render stays near zero. */

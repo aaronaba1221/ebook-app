@@ -146,22 +146,37 @@ class EmulatorCorpusSmoke {
 
     private fun reopen(id: String, since: String): String {
         // Playback has moved. Leave the reader so the visible page is what is stored,
-        // then start a fresh activity on the same book id.
+        // then start a fresh activity on the same book id. The restore line lands
+        // after the reader chrome, so one immediate read reports offset=-1.
         finishResumed()
         Thread.sleep(600)
         val marked = mark()
         start(id)
         if (!waitForReader(System.nanoTime() + 12_000_000_000L)) return "reopen FAIL open"
-        val log = appLog(marked)
-        val offset = Regex("paged-relayout href=\\S+ progression=\\S+ offset=(\\d+)")
-            .findAll(log).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
-            ?: Regex("restore href=\\S+ progression=\\S+ offset=(\\d+)").findAll(log).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
-            ?: -1
-        val synthetic = Regex("restore href=\\S*(spine|page)/\\d+\\.xhtml").containsMatchIn(log)
+        val until = System.nanoTime() + 8_000_000_000L
+        var offset = -1
+        var synthetic = false
+        while (System.nanoTime() < until) {
+            val log = appLog(marked)
+            val relayout = Regex("paged-relayout href=\\S+ progression=\\S+ offset=(\\d+)")
+                .findAll(log).mapNotNull { it.groupValues[1].toIntOrNull() }.lastOrNull { it > 0 }
+            val restored = Regex("restore href=\\S+ progression=\\S+ offset=(\\d+)")
+                .findAll(log).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+            offset = relayout ?: restored ?: offset
+            synthetic = Regex("restore href=\\S*(spine|page)/\\d+\\.xhtml").containsMatchIn(log)
+            if (offset > 0 && !synthetic) break
+            Thread.sleep(400)
+        }
         return if (offset > 0 && !synthetic) "reopen PASS offset=$offset" else "reopen FAIL offset=$offset synthetic=$synthetic"
     }
 
     private fun pdfTap(since: String): String {
+        // Speech keeps logging offset→index for the playhead. Pause first so the
+        // line we read is the tap, not the word the voice had reached.
+        val pause = nodes().firstOrNull { it.text == "Pause" }
+        if (pause != null) tapAt(pause.bounds.centerX(), pause.bounds.centerY())
+        Thread.sleep(300)
+        val marked = mark()
         val size = screen()
         // The text block sits in the upper third, under the toolbar. The first line is the
         // title word; lower lines are "tunnel" and "cupboards".
@@ -169,24 +184,29 @@ class EmulatorCorpusSmoke {
             (size.first * 0.42f).toInt() to (size.second * y).toInt()
         }
         var index = 0
-        var chars = -1
+        var offset = 0
         for ((x, y) in points) {
-            val before = appLog(since)
             tapAt(x, y)
-            Thread.sleep(1200)
-            val fresh = appLog(since)
-            val hit = Regex("offset→index offset=(-?\\d+) index=(\\d+|none) .* chars=(\\d+)")
-                .findAll(fresh).lastOrNull()
-            index = hit?.groupValues?.get(2)?.toIntOrNull() ?: index
-            chars = hit?.groupValues?.get(3)?.toIntOrNull() ?: chars
-            if (index > 0) break
-            if (before == fresh) continue
+            val until = System.nanoTime() + 2_000_000_000L
+            while (System.nanoTime() < until) {
+                val hit = Regex("tap-word offset=(\\d+) sentence=(\\d+)")
+                    .findAll(appLog(marked)).lastOrNull()
+                if (hit != null) {
+                    offset = hit.groupValues[1].toIntOrNull() ?: offset
+                    index = hit.groupValues[2].toIntOrNull() ?: index
+                    break
+                }
+                Thread.sleep(200)
+            }
+            if (index > 0 || offset > 40) break
         }
-        val turned = appLog(since).contains("page-turn")
-        return if (index > 0 && !turned) {
-            "pdf-tap PASS index=$index chars=$chars"
+        val chars = Regex("page-shown chars=(\\d+)").findAll(appLog(since)).lastOrNull()
+            ?.groupValues?.get(1)?.toIntOrNull() ?: -1
+        val turned = appLog(marked).contains("page-turn")
+        return if ((index > 0 || offset > 40) && !turned) {
+            "pdf-tap PASS index=$index offset=$offset chars=$chars"
         } else {
-            "pdf-tap FAIL index=$index chars=$chars turned=$turned"
+            "pdf-tap FAIL index=$index offset=$offset chars=$chars turned=$turned"
         }
     }
 

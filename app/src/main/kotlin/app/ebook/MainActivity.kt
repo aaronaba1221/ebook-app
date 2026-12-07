@@ -495,6 +495,14 @@ class MainActivity : FragmentActivity() {
                 if (start >= count) return
                 val token = narrationRuns.open()
                 pdfSpeech?.cancel()
+                // pageSpeech suspends for OCR. The highlight follower writes the
+                // playhead into the locator during that gap, so a tap at 330 was
+                // spoken from 41. The tap's offset has to be the one tapWord just set.
+                val tappedOffset = if (source == app.ebook.core.model.NarrationSource.TAP_WORD) {
+                    session.state.value.locator.inPageOffset()
+                } else {
+                    null
+                }
                 pdfSpeech = scope.launch {
                     var page = start
                     var skipped = 0
@@ -511,7 +519,8 @@ class MainActivity : FragmentActivity() {
                             reportedTitle = pageTitle
                             // Read the tap before notePlace. notePlace used to write offset 0 first,
                             // so a word at 1381 started at the top of the page.
-                            val onThisPage = session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
+                            val onThisPage = tappedOffset
+                                ?: session.state.value.locator.takeIf { it.pageIndex() == page }?.inPageOffset()
                             val resume = PdfSpeakOffset.chars(
                                 source,
                                 fromStart,

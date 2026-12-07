@@ -36,12 +36,21 @@ esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/emulator-results/${PROFILE}-${SHARD}"
 mkdir -p "$OUT"
+# A cancelled or failed job used to die before logcat was copied.
+dump_logs() {
+  adb logcat -d > "$OUT/logcat.txt" 2>/dev/null || true
+}
+trap dump_logs EXIT
 APK="$ROOT/app/build/outputs/apk/free/debug/app-free-debug.apk"
 TEST_APK="$ROOT/app/build/outputs/apk/androidTest/free/debug/app-free-debug-androidTest.apk"
 cp "$APK" "$TEST_APK" "$OUT/" || true
 
 adb wait-for-device
 adb shell getprop sys.boot_completed | grep -q 1
+
+# The cached AVD still has this package from an older debug key. install -r
+# then dies with INSTALL_FAILED_UPDATE_INCOMPATIBLE and the shard writes no log.
+adb uninstall app.ebook.reader.fdroid >/dev/null 2>&1 || true
 
 # google_apis images ship one of these engines. Highlight sync is the target, not a cloned voice.
 if adb shell pm path com.google.android.tts 2>/dev/null | grep -q package; then
@@ -72,7 +81,7 @@ adb shell run-as app.ebook.reader.fdroid ls files/ebook-corpus
 idle_launcher() {
   adb shell input keyevent KEYCODE_HOME || true
   sleep 1
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  timeout 12 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
   python3 - << 'PY' || true
 import re, subprocess, sys
 try:
