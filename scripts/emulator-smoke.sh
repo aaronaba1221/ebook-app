@@ -38,7 +38,7 @@ OUT="$ROOT/emulator-results/${PROFILE}-${SHARD}"
 mkdir -p "$OUT"
 # A cancelled or failed job used to die before logcat was copied.
 dump_logs() {
-  adb logcat -d > "$OUT/logcat.txt" 2>/dev/null || true
+  timeout -k 10 40 adb logcat -d > "$OUT/logcat.txt" 2>/dev/null || true
 }
 trap dump_logs EXIT
 APK="$ROOT/app/build/outputs/apk/free/debug/app-free-debug.apk"
@@ -82,7 +82,7 @@ adb shell run-as app.ebook.reader.fdroid ls files/ebook-corpus
 idle_launcher() {
   adb shell input keyevent KEYCODE_HOME || true
   sleep 1
-  timeout 12 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  timeout -k 5 12 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
   python3 - << 'PY' || true
 import re, subprocess, sys
 try:
@@ -105,9 +105,15 @@ PY
 
 ensure_adb() {
   # A wedged transport makes the next shell call sit until the job cap.
-  timeout 20 adb reconnect offline >/dev/null 2>&1 || true
-  timeout 30 adb wait-for-device || true
-  timeout 20 adb shell echo adb-ok >/dev/null 2>&1 || true
+  # SIGKILL follows SIGTERM: adb ignores the first signal and the pipe stays open.
+  timeout -k 5 20 adb reconnect offline >/dev/null 2>&1 || true
+  timeout -k 5 30 adb wait-for-device || true
+  if ! timeout -k 5 15 adb shell echo adb-ok >/dev/null 2>&1; then
+    timeout -k 5 15 adb kill-server >/dev/null 2>&1 || true
+    timeout -k 5 20 adb start-server >/dev/null 2>&1 || true
+    timeout -k 5 20 adb reconnect offline >/dev/null 2>&1 || true
+    timeout -k 5 40 adb wait-for-device || true
+  fi
 }
 
 run_book() {
@@ -118,10 +124,10 @@ run_book() {
   if [ "$checks" = "continue" ]; then limit=150; fi
   if [ "$checks" = "rotation" ]; then limit=120; fi
   echo "=== $book checks=$checks ===" | tee -a "$OUT/instrument.txt"
-  timeout 20 adb shell am force-stop app.ebook.reader.fdroid >/dev/null 2>&1 || true
+  timeout -k 5 20 adb shell am force-stop app.ebook.reader.fdroid >/dev/null 2>&1 || true
   idle_launcher
   set +e
-  timeout "$limit" adb shell am instrument -w \
+  timeout -k 15 "$limit" adb shell am instrument -w \
     -e corpus /data/user/0/app.ebook.reader.fdroid/files/ebook-corpus \
     -e profile "$MODE" \
     -e book "$book" \
@@ -132,8 +138,14 @@ run_book() {
   local code=${PIPESTATUS[0]}
   set -e
   mkdir -p "$OUT/device"
-  timeout 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt >> "$OUT/results.txt" 2>/dev/null || true
-  if ! tail -n 8 "$OUT/results.txt" | grep -q "$book"; then
+  local before=0
+  if [ -f "$OUT/results.txt" ]; then before=$(wc -l < "$OUT/results.txt"); fi
+  timeout -k 5 20 adb exec-out run-as app.ebook.reader.fdroid cat files/ebook-results/results.txt >> "$OUT/results.txt" 2>/dev/null || true
+  # A later check of the same book (rotation, continue) must not be hidden
+  # by the highlight line already in the file.
+  local fresh=""
+  if [ -f "$OUT/results.txt" ]; then fresh=$(tail -n +"$((before + 1))" "$OUT/results.txt"); fi
+  if ! grep -q "$book" <<< "$fresh"; then
     echo "FORMAT $book FAIL instrument code=$code checks=$checks" >> "$OUT/results.txt"
   fi
   # 124 is timeout, 255 and 137 are a dead adb. Reconnect before the next book.
@@ -174,9 +186,9 @@ if grep -q "FAIL instrument" "$OUT/results.txt"; then
   done
 fi
 
-adb logcat -d > "$OUT/logcat.txt" || true
+timeout -k 10 40 adb logcat -d > "$OUT/logcat.txt" || true
 mkdir -p "$OUT/device"
-adb exec-out run-as app.ebook.reader.fdroid tar -C files/ebook-results -cf - . > "$OUT/device.tar" || true
+timeout -k 10 40 adb exec-out run-as app.ebook.reader.fdroid tar -C files/ebook-results -cf - . > "$OUT/device.tar" || true
 if [ -s "$OUT/device.tar" ]; then
   tar -C "$OUT/device" -xf "$OUT/device.tar" || true
 fi
