@@ -140,9 +140,15 @@ object WordTap {
         """.trimIndent()
     }
 
-    /** "on" when [quote] is inside the viewport, "off" when it is on another page, "miss" when it is not in the document. */
-    fun inViewScript(quote: String): String {
+    /**
+     * "on" when the spoken copy of [quote] is inside the viewport, "off" when that copy is on
+     * another page, "miss" when it is not in the document.
+     * [at] is the quote's index in the chapter. The first copy of a repeated sentence stays on
+     * page one, so a search that ignores [at] never reports that later speech has left the page.
+     */
+    fun inViewScript(quote: String, at: Int = -1): String {
         val needle = org.json.JSONObject.quote(quote.take(48))
+        if (at >= 0) return inViewNearScript(needle, at)
         return """
             (function() {
               var needle = $needle;
@@ -167,6 +173,37 @@ object WordTap {
             })()
         """.trimIndent()
     }
+
+    private fun inViewNearScript(needle: String, at: Int): String = """
+        (function() {
+          var needle = $needle;
+          var start = $at;
+          if (!needle || !document.body) return "miss";
+          var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          var node, seen = 0, best = null, bestDist = 1e15;
+          while ((node = walker.nextNode())) {
+            var from = 0;
+            while (true) {
+              var hit = node.data.indexOf(needle, from);
+              if (hit < 0) break;
+              var dist = Math.abs(seen + hit - start);
+              if (dist < bestDist) { bestDist = dist; best = { node: node, hit: hit }; }
+              from = hit + Math.max(1, needle.length);
+            }
+            seen += node.data.length;
+          }
+          if (!best) return "miss";
+          var range = document.createRange();
+          range.setStart(best.node, best.hit);
+          range.setEnd(best.node, Math.min(best.node.data.length, best.hit + needle.length));
+          var rect = range.getBoundingClientRect();
+          if (!rect || (rect.width < 1 && rect.height < 1)) return "off";
+          var w = window.innerWidth || 1;
+          var h = window.innerHeight || 1;
+          var on = rect.right > 2 && rect.bottom > 2 && rect.left < w - 2 && rect.top < h - 2;
+          return on ? "on" : "off";
+        })()
+    """.trimIndent()
 
     /** Character index of the tapped word in the document, and the document's text length. */
     fun docIndex(raw: String?): Pair<Int, Int>? {

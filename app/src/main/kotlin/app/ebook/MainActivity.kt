@@ -958,6 +958,7 @@ class MainActivity : FragmentActivity() {
                                 },
                                 layout = place.layout,
                                 onLayout = { chosen ->
+                                    Log.i("EbookTts", "reader-layout ${chosen.name}")
                                     session.setLayout(chosen)
                                     session.notePlace(session.state.value.locator.withReaderLayout(chosen.name))
                                     scope.launch { themePrefs.setReaderLayout(chosen.name) }

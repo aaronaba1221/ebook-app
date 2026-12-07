@@ -727,8 +727,11 @@ fun ReadiumEpub(
                         (here.range.last + 1).coerceIn(0, text.length),
                     ).trim().take(48)
                     if (quote.length >= 6) {
-                        val raw = runCatching { nav.evaluateJavascript(WordTap.inViewScript(quote)) }.getOrNull()
+                        val raw = runCatching {
+                            nav.evaluateJavascript(WordTap.inViewScript(quote, here.range.first))
+                        }.getOrNull()
                         val placement = WordTap.parseScriptResult(raw).orEmpty()
+                        ebookTts("off-page check placement=$placement at=${here.range.first}")
                         if (OffPageSpeech.pause(continueNow.value, paged = true, placement)) {
                             ebookTts("off-page pause quote=${quote.take(24)}")
                             leftPageNow.value()
