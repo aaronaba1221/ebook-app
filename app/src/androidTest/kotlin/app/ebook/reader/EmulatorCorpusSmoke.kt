@@ -274,9 +274,22 @@ class EmulatorCorpusSmoke {
         return labels.contains("Camera") && labels.contains("Chrome") && !labels.contains("Import a book")
     }
 
+    private fun dismissDialogs() {
+        val node = nodes().firstOrNull {
+            it.text == "Allow" || it.text == "Don't allow" || it.text == "Don’t allow"
+        }
+        if (node != null) tapAt(node.bounds.centerX(), node.bounds.centerY())
+    }
+
     private fun backToLibrary() {
+        dismissDialogs()
         for (attempt in 1..4) {
             val labels = dump()
+            if (labels.contains("Allow") || labels.contains("Don’t allow") || labels.contains("Don't allow")) {
+                dismissDialogs()
+                Thread.sleep(400)
+                continue
+            }
             if (labels.contains("Import a book") || labels.contains("Accepted file types")) return
             if (onLauncher()) {
                 shell("am start -n app.ebook.reader.fdroid/app.ebook.MainActivity")

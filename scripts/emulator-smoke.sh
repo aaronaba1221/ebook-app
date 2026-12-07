@@ -46,6 +46,8 @@ adb shell settings get secure tts_default_synth | tee "$OUT/tts-engine.txt"
 
 adb install -r -t "$APK"
 adb install -r -t "$TEST_APK"
+# The first playback asks for notifications and that dialog covers the library.
+adb shell pm grant app.ebook.reader.fdroid android.permission.POST_NOTIFICATIONS || true
 # API 35 blocks adb push onto /sdcard. The debug app can read its own files dir,
 # and shell can write /data/local/tmp for screenshots and the report.
 adb shell run-as app.ebook.reader.fdroid mkdir -p files/ebook-corpus
