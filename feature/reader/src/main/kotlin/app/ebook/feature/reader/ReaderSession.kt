@@ -91,6 +91,7 @@ class ReaderSession(
         val changed = layout != states.value.layout
         // Scroll to paged shows a different page. The next Play starts on that page.
         if (touch && changed) playFromVisible = true
+        runCatching { android.util.Log.i("EbookTts", "reader-layout ${layout.name}") }
         states.value = states.value.copy(
             layout = layout,
             locator = states.value.locator.withReaderLayout(layout.name),

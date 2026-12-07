@@ -155,7 +155,8 @@ class MainActivity : FragmentActivity() {
                 importMessage = notice?.message
                 books = withContext(Dispatchers.IO) { importer.books() }
             }
-            var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
+            val requestedBook = (context as? android.app.Activity)?.intent?.getStringExtra("ebook_open_id")
+            var openBookId by rememberSaveable { mutableStateOf(requestedBook) }
             var boundBook by remember { mutableStateOf<String?>(null) }
             var placedFor by remember { mutableStateOf<String?>(null) }
             var placedLocator by remember { mutableStateOf<app.ebook.core.model.Locator?>(null) }
@@ -656,6 +657,12 @@ class MainActivity : FragmentActivity() {
                     reportedPlain,
                     reportedTitle,
                 )
+            }
+            LaunchedEffect(requestedBook, books) {
+                val id = requestedBook ?: return@LaunchedEffect
+                if (books.orEmpty().none { it.id == id }) return@LaunchedEffect
+                if (openBookId != id) openBookId = id
+                if (stack.last() != Routes.READER) stack = stack + Routes.READER
             }
             fun go(r: String) { stack = stack + r }
             fun back() {
