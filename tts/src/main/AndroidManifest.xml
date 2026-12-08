@@ -31,6 +31,8 @@
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="android.intent.action.TTS_SERVICE" />
+                <!-- AOSP TtsEngines queries with MATCH_DEFAULT_ONLY, which drops a filter that has no DEFAULT category. -->
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data
                 android:name="android.speech.tts"

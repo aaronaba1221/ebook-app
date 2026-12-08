@@ -60,6 +60,9 @@ elif adb shell pm path com.android.tts 2>/dev/null | grep -q package; then
   adb shell settings put secure tts_default_synth com.android.tts
 fi
 adb shell settings get secure tts_default_synth | tee "$OUT/tts-engine.txt"
+# Record the preferred engine, then leave it alone. The query below is the one
+# Settings > Text-to-speech uses (MATCH_DEFAULT_ONLY).
+SAVED_TTS="$(cat "$OUT/tts-engine.txt")"
 
 adb install -r -t "$APK"
 adb install -r -t "$TEST_APK"
@@ -198,6 +201,26 @@ if grep -q "FAIL instrument" "$OUT/results.txt"; then
     if [ -z "$checks" ]; then checks=none; fi
     run_book "$book" "$checks"
   done
+fi
+
+# The cloned-voice engine must show up as a preferred-engine candidate.
+# Do not write tts_default_synth; SAVED_TTS is only a record of what was already set.
+timeout -k 5 20 adb shell cmd package query-services \
+  -a android.intent.action.TTS_SERVICE \
+  -c android.intent.category.DEFAULT | tee "$OUT/tts-services.txt" || true
+if grep -q "app.ebook.tts.service.ClonedVoiceTtsService" "$OUT/tts-services.txt"; then
+  echo "CHECK tts-engine PASS default-query service=app.ebook.tts.service.ClonedVoiceTtsService kept=${SAVED_TTS}" >> "$OUT/results.txt"
+else
+  echo "CHECK tts-engine FAIL default-query missing ClonedVoiceTtsService kept=${SAVED_TTS}" >> "$OUT/results.txt"
+fi
+# Cheap extra: list engines if the device has a tts command. Ignore a missing command.
+if timeout -k 5 15 adb shell cmd tts engines >/dev/null 2>&1; then
+  timeout -k 5 15 adb shell cmd tts engines | tee "$OUT/tts-engine-list.txt" || true
+  if grep -q "ClonedVoiceTtsService" "$OUT/tts-engine-list.txt"; then
+    echo "CHECK tts-engine-list PASS" >> "$OUT/results.txt"
+  else
+    echo "CHECK tts-engine-list FAIL" >> "$OUT/results.txt"
+  fi
 fi
 
 timeout -k 10 40 adb logcat -d > "$OUT/logcat.txt" || true
