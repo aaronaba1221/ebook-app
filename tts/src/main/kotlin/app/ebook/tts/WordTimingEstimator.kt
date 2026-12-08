@@ -53,6 +53,24 @@ object WordTimingEstimator {
         }
     }
 
+    /**
+     * How long the whole sentence will be, from the bytes received so far.
+     * Spreading every word across a short prefix runs the highlight to the
+     * end of the sentence while the voice is still on the first line.
+     * About fourteen characters a second.
+     */
+    fun timelineForPrefix(sampleRateHz: Int, text: String, bufferedFrames: Long): Long {
+        val chars = text.count { !it.isWhitespace() }.coerceAtLeast(1)
+        val perChar = (sampleRateHz / 14).coerceAtLeast(1).toLong()
+        return maxOf(bufferedFrames, chars * perChar)
+    }
+
+    /** True when the reported words are packed tighter than speech. */
+    fun rangesAreCompressed(wordCount: Int, frames: Long, sampleRateHz: Int): Boolean {
+        if (wordCount < 24 || frames <= 0 || sampleRateHz <= 0) return false
+        return frames / wordCount < sampleRateHz * 0.08
+    }
+
     fun words(text: String): List<TextRange> =
         Regex("""\S+""").findAll(text).map { TextRange(it.range.first, it.range.last + 1) }.toList()
 

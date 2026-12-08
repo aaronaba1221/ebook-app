@@ -3,6 +3,7 @@
 package app.ebook.tts
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -58,6 +59,21 @@ class WordTimingEstimatorTest {
         assertEquals(map.words[1], map.wordAtOffset(4))
         assertEquals(null, map.wordAtOffset(3))
         assertEquals(map.words[1].range.start, WordTimingEstimator.wordStartAt(map.text, 3))
+    }
+
+    @Test fun aShortPrefixDoesNotPullTheLastWordForward() {
+        val text = "word ".repeat(80).trim()
+        val frames = 22_050L
+        val timeline = WordTimingEstimator.timelineForPrefix(22_050, text, frames)
+        assertTrue(timeline > frames * 4)
+        val counts = List(WordTimingEstimator.words(text).size) { 1 }
+        val map = WordTimingEstimator.timingMap("u", text, 22_050, timeline, counts)
+        assertTrue(map.words.last().startFrame > frames)
+        val early = map.wordAtFrame(frames / 2)!!
+        assertTrue(early.range.start < text.length / 5)
+        assertTrue(WordTimingEstimator.rangesAreCompressed(80, frames, 22_050))
+        assertFalse(WordTimingEstimator.rangesAreCompressed(12, frames * 4, 22_050))
+        assertFalse(WordTimingEstimator.rangesAreCompressed(8, 1_000, 22_050))
     }
 
     @Test fun negativeFramesRejected() {

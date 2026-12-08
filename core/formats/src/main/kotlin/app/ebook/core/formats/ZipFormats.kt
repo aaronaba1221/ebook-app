@@ -16,7 +16,7 @@ internal object ZipFormats {
             .toList()
     }
 
-    fun convertDocx(file: File): ImportResult {
+    fun convertDocx(file: File, displayName: String? = null): ImportResult {
         ZipFile(file).use { zip ->
             val names = zip.entries().asSequence().map { it.name.replace('\\', '/') }.toList()
             if (names.any { it.equals("EncryptionInfo", true) || it.equals("EncryptedPackage", true) }) {
@@ -50,7 +50,7 @@ internal object ZipFormats {
                 title = meta.descendants("title").firstOrNull()?.textDeep()?.trim().orEmpty()
                 meta.descendants("creator").firstOrNull()?.textDeep()?.trim()?.takeIf { it.isNotEmpty() }?.let { authors += it }
             }
-            if (title.isBlank()) title = file.nameWithoutExtension
+            if (title.isBlank()) title = bookTitle(displayName, file)
             val text = plain.toString().trim()
             val chapters = chaptersFromHtml(title, body.toString().ifBlank { "<p></p>" })
             val spoken = chapters.joinToString("\n\n") { it.text }.ifBlank { text }
@@ -92,7 +92,7 @@ internal object ZipFormats {
         return ImportResult.Ok(document(BookFormat.FB2, title, authors, speakable, chapters))
     }
 
-    fun convertCbz(file: File): ImportResult {
+    fun convertCbz(file: File, displayName: String? = null): ImportResult {
         ZipFile(file).use { zip ->
             val images = zip.entries().asSequence()
                 .filter { !it.isDirectory }
@@ -101,7 +101,7 @@ internal object ZipFormats {
                 .sortedWith(::naturalCompare)
                 .toList()
             if (images.isEmpty()) return ImportResult.Rejected("That CBZ archive has no page images.", drm = false)
-            var title = file.nameWithoutExtension
+            var title = bookTitle(displayName, file)
             var summary = ""
             val comic = zip.getEntry("ComicInfo.xml") ?: zip.entries().asSequence().firstOrNull {
                 it.name.endsWith("ComicInfo.xml", true)

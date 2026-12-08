@@ -28,6 +28,13 @@ class ThemePreferencesTest {
         assertEquals(HighlightStyle.PILL, settings.highlightStyle)
         assertFalse(settings.tintCurrentSentence)
         assertFalse(settings.highlightLine)
+        assertEquals(ReaderTextSize.DEFAULT, settings.readerTextPercent)
+        assertEquals(null, settings.readerPageChoice)
+        assertTrue(settings.showArtThroughPages)
+        assertFalse(ReaderBackgroundMath.readerArtVisible(0, 1f, fixedPage = true, artThemeChosen = true))
+        assertTrue(ReaderBackgroundMath.readerArtVisible(70, 1f, fixedPage = true, artThemeChosen = false))
+        assertFalse(ReaderBackgroundMath.showThroughPages(artVisible = false, enabled = true))
+        assertTrue(ReaderBackgroundMath.showThroughPages(artVisible = true, enabled = true))
     }
 
     @Test fun selectionAndAppearancePersist() = runBlocking {
@@ -45,6 +52,14 @@ class ThemePreferencesTest {
         assertEquals(HighlightStyle.UNDERLINE, highlight.style)
         assertTrue(highlight.tintCurrentSentence)
         assertTrue(highlight.highlightLine)
+        p.setReaderTextPercent(40)
+        assertEquals(ReaderTextSize.MIN, p.settings.first().readerTextPercent)
+        p.setReaderTextPercent(140)
+        p.setReaderPageChoice(ReaderPageChoice.SEPIA)
+        val display = p.settings.first()
+        assertEquals(140, display.readerTextPercent)
+        assertEquals(ReaderPageChoice.SEPIA, display.readerPageChoice)
+        assertEquals(1.4, ReaderTextSize.readiumFactor(140))
     }
 
     @Test fun unknownSlugFallsBackToMidnightStacks() {

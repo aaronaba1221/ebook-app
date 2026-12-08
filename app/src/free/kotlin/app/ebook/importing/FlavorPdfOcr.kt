@@ -11,6 +11,7 @@ import java.io.File
 /** Free OCR engines: Tesseract only. ML Kit and Pdfium are not on this classpath. */
 object FlavorPdfOcr {
     fun engines(context: Context): List<OcrEngine> {
+        TessdataSeed.install(context)
         val dataPath = File(context.filesDir, "ocr-tess")
         val assets = AssetOpener { path -> context.assets.open(path) }
         return FlavorOcr.engines(dataPath, assets)

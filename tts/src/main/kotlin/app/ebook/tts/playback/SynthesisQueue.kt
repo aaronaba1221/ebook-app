@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
@@ -69,8 +68,9 @@ sealed interface SynthesisQueueEvent {
  * it is checked between sentences and between engine events; a hang inside the engine with no
  * emissions is not interrupted until the engine itself is cancelled with the collector.
  *
- * A second concurrent [enqueue] collector fails fast with [IllegalStateException]. A new
- * collection may start after the previous one completes or is cancelled.
+ * A second [enqueue] collector waits until the previous one finishes or is cancelled.
+ * It does not throw. Cancelling the collector releases the slot, including while the
+ * job is still moving through cancellation.
  */
 interface SynthesisQueue {
     val lookahead: Int
@@ -105,14 +105,14 @@ class LookaheadSynthesisQueue(
      * TextToSpeech cannot resume an utterance; the remainder is a new speak().
      * PCM engines ignore this.
      */
-    private val speakFromChar: () -> Int = { 0 },
+    private val speakFromChar: (Int) -> Int = { 0 },
 ) : SynthesisQueue {
     init {
         require(lookahead >= 0) { "lookahead must be >= 0" }
     }
 
     private val cancelFromIndex = AtomicInteger(Int.MAX_VALUE)
-    private val collecting = AtomicBoolean(false)
+    private val collector = Mutex()
     private val activeGate = AtomicReference<PrefetchGate?>(null)
 
     /** Wakes a producer waiting on the prefetch cap after a thermal change. */
@@ -127,9 +127,9 @@ class LookaheadSynthesisQueue(
     }
 
     override fun enqueue(sentences: List<QueuedSentence>): Flow<SynthesisQueueEvent> = flow {
-        check(collecting.compareAndSet(false, true)) {
-            "LookaheadSynthesisQueue already has a collector; only one enqueue() collection is allowed at a time"
-        }
+        // Wait, even if the previous collector is still Cancelling. Throwing here crashed
+        // the process when play, seek, skip, or a tap started the next collection early.
+        collector.withLock {
         try {
             cancelFromIndex.set(Int.MAX_VALUE)
             // One slot for the item being collected, plus the current prefetch cap.
@@ -140,7 +140,7 @@ class LookaheadSynthesisQueue(
                 // stall the producer. The in-flight gate still caps how many
                 // sentences are synthesised at once. A rendezvous channel made
                 // N+1 wait until N's audio had been written.
-                val out = Channel<SynthesisQueueEvent>(32)
+                val out = Channel<SynthesisQueueEvent>(2)
                 val producer = launch {
                     try {
                         for (sentence in sentences) {
@@ -184,7 +184,7 @@ class LookaheadSynthesisQueue(
             }
         } finally {
             activeGate.set(null)
-            collecting.set(false)
+        }
         }
     }
 
@@ -195,6 +195,8 @@ class LookaheadSynthesisQueue(
         val speed = playbackSpeed()
         val request = if (speed == sentence.request.speed) sentence.request else sentence.request.copy(speed = speed)
         if (!engine.producesPcm) return synthesizeSelf(sentence, request, emit)
+        val from = wordCut(request.text, speakFromChar(sentence.index))
+        val spoken = if (from == 0) request else request.copy(text = request.text.substring(from))
         return try {
             val pcm = ShortArrayBuffer()
             var sampleRate = 0
@@ -202,7 +204,7 @@ class LookaheadSynthesisQueue(
             val wordRanges = ArrayList<SpeechEvent.WordRange>()
             var sentenceBase = 0L
             var lastRelative = Long.MIN_VALUE
-            engine.speak(request).collect { event ->
+            engine.speak(spoken).collect { event ->
                 if (sentence.index >= cancelFromIndex.get()) throw SeekCancelled()
                 when (event) {
                     is SpeechEvent.Audio -> {
@@ -210,7 +212,7 @@ class LookaheadSynthesisQueue(
                         pcm.append(event.samples)
                         emit(
                             SynthesisQueueEvent.Chunk(
-                                sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = false),
+                                sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = false, cut = from),
                             ),
                         )
                     }
@@ -237,7 +239,7 @@ class LookaheadSynthesisQueue(
             }
             emit(
                 SynthesisQueueEvent.Ready(
-                    sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = true),
+                    sentenceSnapshot(sentence, pcm, sampleRate, wordRanges, complete = true, cut = from),
                 ),
             )
             SynthesizeResult.Sent
@@ -263,7 +265,7 @@ class LookaheadSynthesisQueue(
         request: SpeechRequest,
         emit: suspend (SynthesisQueueEvent) -> Unit,
     ): SynthesizeResult {
-        val from = speakFromChar().coerceIn(0, request.text.length)
+        val from = wordCut(request.text, speakFromChar(sentence.index))
         if (from >= request.text.length && request.text.isNotEmpty()) {
             emit(SynthesisQueueEvent.Spoken(sentence.index, request.utteranceId, word = null, finished = true))
             return SynthesizeResult.Sent
@@ -320,35 +322,84 @@ class LookaheadSynthesisQueue(
         sampleRate: Int,
         wordRanges: List<SpeechEvent.WordRange>,
         complete: Boolean,
+        cut: Int = 0,
     ): SynthesizedSentence {
         val frames = pcm.size.toLong()
-        val timing = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null }) {
-            timingFromWordRanges(sentence, sampleRate, frames, wordRanges)
-        } else if (!complete) {
-            WordTimingEstimator.TimingMap(
-                utteranceId = sentence.request.utteranceId,
-                text = sentence.request.text,
-                sampleRateHz = sampleRate,
-                totalFrames = frames,
-                words = emptyList(),
-            )
+        val spoken = if (cut <= 0) sentence else sentence.copy(
+            request = sentence.request.copy(text = sentence.request.text.substring(cut.coerceAtMost(sentence.request.text.length))),
+        )
+        val compressed = WordTimingEstimator.rangesAreCompressed(wordRanges.size, frames, sampleRate)
+        val built = if (wordRanges.isNotEmpty() && wordRanges.all { it.atFrame != null } && !compressed) {
+            timingFromWordRanges(spoken, sampleRate, frames, wordRanges)
         } else {
-            val phonemeCounts = sentence.phonemeCounts.ifEmpty {
-                WordTimingEstimator.words(sentence.request.text).map { it.length + 1 }
-            }
-            WordTimingEstimator.timingMap(
-                utteranceId = sentence.request.utteranceId,
-                text = sentence.request.text,
-                sampleRateHz = sampleRate,
-                totalFrames = frames,
-                phonemeCounts = phonemeCounts,
-            )
+            // A prefix of the sentence must not own every word. That runs the
+            // highlight several lines ahead of the voice within the first second.
+            estimatedTiming(spoken, sampleRate, frames, allowMismatch = !complete || compressed)
         }
+        val timing = shiftTiming(built, cut, sentence.request.text)
         return SynthesizedSentence(
             sentence = sentence,
             pcm = pcm.toShortArray(),
             sampleRateHz = sampleRate,
             timing = timing,
+        )
+    }
+}
+
+private fun wordCut(text: String, offset: Int): Int {
+    if (text.isEmpty() || offset <= 0) return 0
+    val at = offset.coerceAtMost(text.length)
+    if (at >= text.length) return 0
+    return WordTimingEstimator.wordStartAt(text, at)
+}
+
+private fun shiftTiming(
+    map: WordTimingEstimator.TimingMap,
+    cut: Int,
+    fullText: String,
+): WordTimingEstimator.TimingMap {
+    if (cut <= 0) return map
+    return map.copy(
+        text = fullText,
+        words = map.words.map { word ->
+            word.copy(range = TextRange(word.range.start + cut, word.range.end + cut))
+        },
+    )
+}
+
+private fun estimatedTiming(
+    sentence: QueuedSentence,
+    sampleRate: Int,
+    frames: Long,
+    allowMismatch: Boolean,
+): WordTimingEstimator.TimingMap {
+    val text = sentence.request.text
+    val words = WordTimingEstimator.words(text)
+    val counts = when {
+        sentence.phonemeCounts.size == words.size -> sentence.phonemeCounts
+        sentence.phonemeCounts.isEmpty() || allowMismatch -> words.map { it.length + 1 }
+        else -> sentence.phonemeCounts
+    }
+    val timeline = if (allowMismatch) {
+        WordTimingEstimator.timelineForPrefix(sampleRate, text, frames)
+    } else {
+        frames
+    }
+    return if (words.isEmpty() || timeline <= 0) {
+        WordTimingEstimator.TimingMap(
+            utteranceId = sentence.request.utteranceId,
+            text = text,
+            sampleRateHz = sampleRate,
+            totalFrames = frames,
+            words = emptyList(),
+        )
+    } else {
+        WordTimingEstimator.timingMap(
+            utteranceId = sentence.request.utteranceId,
+            text = text,
+            sampleRateHz = sampleRate,
+            totalFrames = timeline,
+            phonemeCounts = counts,
         )
     }
 }

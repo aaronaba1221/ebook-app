@@ -19,6 +19,15 @@ class ChapterAdvanceTest {
         assertEquals(null as Int?, ChapterAdvance.next(2, 3))
         assertEquals(null as Int?, ChapterAdvance.next(-1, 3))
     }
+
+    @Test fun aSentenceWindowAdvancesPastNineAndAcrossAChapterWhenContinuing() {
+        val inside = SentenceWindow.advance(8, 20, chapterIndex = 0, chapterCount = 3, continueReading = false)
+        assertEquals(SentenceWindow.Next(0, 9, newChapter = false), inside)
+        val boundary = SentenceWindow.advance(19, 20, chapterIndex = 0, chapterCount = 3, continueReading = true)
+        assertEquals(SentenceWindow.Next(1, 0, newChapter = true), boundary)
+        assertEquals(null, SentenceWindow.advance(19, 20, chapterIndex = 0, chapterCount = 3, continueReading = false))
+        assertEquals(null, SentenceWindow.advance(4, 5, chapterIndex = 2, chapterCount = 3, continueReading = true))
+    }
 }
 
 class ReadAloudHighlightTest {

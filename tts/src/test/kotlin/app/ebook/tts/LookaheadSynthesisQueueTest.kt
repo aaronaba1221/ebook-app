@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -205,14 +206,17 @@ class LookaheadSynthesisQueueTest {
         assertTrue(events.any { it is SynthesisQueueEvent.Ready && it.item.sentence.index == 1 })
     }
 
-    @Test fun secondConcurrentCollectorFailsFast() = runTest {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun secondCollectorWaitsUntilTheFirstReleases() = runTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val engine = object : SpeechEngine by FakeEngine(mapOf("a" to ShortArray(4))) {
+        val engine = object : SpeechEngine by FakeEngine(mapOf("a" to ShortArray(4), "b" to ShortArray(4))) {
             override fun speak(request: SpeechRequest) = flow {
                 emit(SpeechEvent.Started(request.utteranceId))
-                entered.complete(Unit)
-                release.await()
+                if (request.utteranceId == "a") {
+                    entered.complete(Unit)
+                    release.await()
+                }
                 emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4), 22_050))
                 emit(SpeechEvent.Done(request.utteranceId))
             }
@@ -222,11 +226,38 @@ class LookaheadSynthesisQueueTest {
             q.enqueue(listOf(sentence(0, "a", "one", listOf(1)))).collect { }
         }
         entered.await()
-        val error = runCatching {
+        val second = launch {
             q.enqueue(listOf(sentence(1, "b", "two", listOf(1)))).toList()
-        }.exceptionOrNull()
-        assertTrue(error is IllegalStateException, "was $error")
-        assertTrue(error!!.message!!.contains("only one enqueue() collection"))
+        }
+        runCurrent()
+        assertTrue(second.isActive)
+        release.complete(Unit)
+        first.join()
+        second.join()
+    }
+
+    @Test fun cancellingWithoutJoinStillLetsTheNextCollectorStart() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val engine = object : SpeechEngine by FakeEngine(mapOf("a" to ShortArray(4), "b" to ShortArray(4))) {
+            override fun speak(request: SpeechRequest) = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                if (request.utteranceId == "a") {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                emit(SpeechEvent.Audio(request.utteranceId, ShortArray(4), 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        val q = LookaheadSynthesisQueue(engine)
+        val first = launch {
+            q.enqueue(listOf(sentence(0, "a", "one", listOf(1)))).collect { }
+        }
+        entered.await()
+        first.cancel()
+        val events = q.enqueue(listOf(sentence(1, "b", "two", listOf(1)))).toList()
+        assertTrue(events.any { it is SynthesisQueueEvent.Ready && it.item.sentence.request.utteranceId == "b" })
         release.complete(Unit)
         first.join()
     }

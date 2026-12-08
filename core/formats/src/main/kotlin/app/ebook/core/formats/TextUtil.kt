@@ -36,12 +36,53 @@ internal fun xhtmlDocument(title: String, bodyInner: String): String = """
     <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
     <head><title>${xmlEscape(title)}</title></head>
     <body>
-    $bodyInner
+    ${xmlBody(bodyInner)}
     </body>
     </html>
 """.alignXml()
 
 internal fun String.alignXml(): String = lineSequence().joinToString("\n") { it.trimStart() }.trim()
+
+/**
+ * HTML is not XHTML. A strict parser stops at the first `<br>` and drops the rest
+ * of a Gutenberg file. jsoup repairs the tags, then the body is written as XML.
+ */
+internal fun xmlBody(html: String): String {
+    if (html.isBlank()) return html
+    val doc = org.jsoup.Jsoup.parseBodyFragment(html)
+    doc.outputSettings()
+        .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
+        .escapeMode(org.jsoup.nodes.Entities.EscapeMode.xhtml)
+        .prettyPrint(false)
+    return doc.body().html()
+}
+
+/** Joins hard-wrapped lines. A blank line stays a paragraph break. */
+internal fun reflowWrappedLines(text: String): String {
+    val blocks = text.replace("\r\n", "\n").replace('\r', '\n').split(Regex("\n{2,}"))
+    return blocks.map { block ->
+        block.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+    }.filter { it.isNotEmpty() }.joinToString("\n\n")
+}
+
+/**
+ * A temp file is named import-&lt;uuid&gt;. Prefer document metadata, then the name
+ * the user picked, and never the temp file's own name.
+ */
+internal fun bookTitle(displayName: String?, file: java.io.File, metadata: String? = null): String {
+    fun usable(raw: String?): String? {
+        var leaf = raw?.trim().orEmpty()
+        if (leaf.isEmpty()) return null
+        leaf = leaf.substringAfterLast('/').substringAfterLast('\\')
+        leaf = leaf.substringBeforeLast('.')
+        leaf = Regex("^import-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+            .replace(leaf, "")
+            .trim('-', ' ', '_')
+        if (leaf.isBlank() || leaf.startsWith("import-")) return null
+        return leaf
+    }
+    return usable(metadata) ?: usable(displayName) ?: usable(file.name) ?: "Book"
+}
 
 internal fun decodeXmlEntities(text: String): String {
     val sb = StringBuilder(text.length)
@@ -169,6 +210,32 @@ internal fun markdownToHtml(markdown: String): Pair<String, String> {
                 plain.append(inline.text)
             }
             body.append("</ul>\n")
+            continue
+        }
+        if (line.trim().count { it == '|' } >= 2) {
+            flushParagraph()
+            val rows = mutableListOf<List<String>>()
+            while (i < lines.size && lines[i].trim().count { it == '|' } >= 2) {
+                val cells = lines[i].trim().trim('|').split('|').map { it.trim() }
+                val separator = cells.all { cell -> cell.isEmpty() || cell.matches(Regex("^:?-+:?$")) }
+                if (!separator) rows += cells
+                i++
+            }
+            if (rows.isNotEmpty()) {
+                body.append("<table>\n")
+                for (cells in rows) {
+                    body.append("<tr>")
+                    for (cell in cells) {
+                        val inline = inlineMarkdown(cell)
+                        body.append("<td>").append(inline.html).append("</td>")
+                        if (plain.isNotEmpty() && !plain.endsWith('\n')) plain.append(' ')
+                        plain.append(inline.text)
+                    }
+                    body.append("</tr>\n")
+                    plain.append('\n')
+                }
+                body.append("</table>\n")
+            }
             continue
         }
         if (paragraph.isNotEmpty()) paragraph.append(' ')

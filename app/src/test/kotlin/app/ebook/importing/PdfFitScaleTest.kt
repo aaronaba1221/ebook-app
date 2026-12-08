@@ -23,6 +23,11 @@ class PdfFitScaleTest {
         assertTrue(bitmap.second in 1200..1600)
     }
 
+    @Test fun a0AtHighDpiStaysInsideTheScreenCap() {
+        val bitmap = pdfScreenSize(9933, 14043, 1440)
+        val longSide = maxOf(bitmap.first, bitmap.second)
+        assertTrue(longSide <= 1600, "longSide=$longSide ${bitmap.first}x${bitmap.second}")
+    }
     @Test fun aHugePageIsCappedOnTheLongSide() {
         val bitmap = pdfPixelSize(4000, 1000)
         assertEquals(2000, bitmap.first)

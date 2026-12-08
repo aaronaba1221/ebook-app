@@ -40,6 +40,12 @@ data class ThemeSettings(
     val highlightStyle: HighlightStyle = HighlightStyle.PILL,
     val tintCurrentSentence: Boolean = false,
     val highlightLine: Boolean = false,
+    val readerTextPercent: Int = ReaderTextSize.DEFAULT,
+    val readerPageChoice: ReaderPageChoice? = null,
+    val showArtThroughPages: Boolean = true,
+    /** Null until the reader explicitly picks Paged or Scroll. */
+    val readerLayout: String? = null,
+    val debugOverlay: Boolean = false,
 ) {
     fun highlight(): HighlightSettings = HighlightSettings(highlightStyle, tintCurrentSentence, highlightLine)
     fun resolvedArtThemeId(): String =
@@ -63,6 +69,11 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
                 ?: HighlightStyle.PILL,
             tintCurrentSentence = prefs[KEY_TINT_SENTENCE] == true,
             highlightLine = prefs[KEY_HIGHLIGHT_LINE] == true,
+            readerTextPercent = ReaderTextSize.clamp(prefs[KEY_READER_TEXT] ?: ReaderTextSize.DEFAULT),
+            readerPageChoice = ReaderPageChoice.fromStored(prefs[KEY_READER_PAGE]),
+            showArtThroughPages = prefs[KEY_ART_THROUGH_PAGES] != false,
+            readerLayout = prefs[KEY_READER_LAYOUT]?.takeIf { it == "PAGED" || it == "SCROLL" },
+            debugOverlay = prefs[KEY_DEBUG_OVERLAY] == true,
         )
     }
 
@@ -83,6 +94,27 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_READER_BACKGROUND] = strength.coerceIn(0, 100) }
     }
 
+    suspend fun setReaderTextPercent(percent: Int) {
+        dataStore.edit { it[KEY_READER_TEXT] = ReaderTextSize.clamp(percent) }
+    }
+
+    suspend fun setReaderPageChoice(choice: ReaderPageChoice) {
+        dataStore.edit { it[KEY_READER_PAGE] = choice.name }
+    }
+
+    suspend fun setShowArtThroughPages(enabled: Boolean) {
+        dataStore.edit { it[KEY_ART_THROUGH_PAGES] = enabled }
+    }
+
+    suspend fun setReaderLayout(name: String) {
+        if (name != "PAGED" && name != "SCROLL") return
+        dataStore.edit { it[KEY_READER_LAYOUT] = name }
+    }
+
+    suspend fun setDebugOverlay(enabled: Boolean) {
+        dataStore.edit { it[KEY_DEBUG_OVERLAY] = enabled }
+    }
+
     suspend fun setHighlight(settings: HighlightSettings) {
         dataStore.edit {
             it[KEY_HIGHLIGHT_STYLE] = settings.style.name
@@ -100,6 +132,11 @@ class ThemePreferences(private val dataStore: DataStore<Preferences>) {
         val KEY_HIGHLIGHT_STYLE = stringPreferencesKey("highlight_style")
         val KEY_TINT_SENTENCE = booleanPreferencesKey("tint_current_sentence")
         val KEY_HIGHLIGHT_LINE = booleanPreferencesKey("highlight_line")
+        val KEY_READER_TEXT = intPreferencesKey("reader_text_percent")
+        val KEY_READER_PAGE = stringPreferencesKey("reader_page_choice")
+        val KEY_ART_THROUGH_PAGES = booleanPreferencesKey("show_art_through_pages")
+        val KEY_READER_LAYOUT = stringPreferencesKey("reader_layout")
+        val KEY_DEBUG_OVERLAY = booleanPreferencesKey("debug_overlay")
     }
 }
 

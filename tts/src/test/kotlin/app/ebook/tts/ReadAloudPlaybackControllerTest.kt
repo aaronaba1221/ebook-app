@@ -14,6 +14,7 @@ import kotlin.coroutines.CoroutineContext
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -67,6 +68,7 @@ class ReadAloudPlaybackControllerTest {
         private var listener: PcmSink.Listener? = null
         private val total: Long get() = loadStartFrame + loaded.size
 
+        override fun retainedFrames(): Long = loaded.size.toLong()
         override fun configure(sampleRateHz: Int) { this.sampleRateHz = sampleRateHz }
         override fun load(samples: ShortArray, startFrame: Long) {
             loaded = samples.copyOf(); loadStartFrame = startFrame; playheadFrame = startFrame
@@ -85,7 +87,12 @@ class ReadAloudPlaybackControllerTest {
             samples.copyInto(grown, loaded.size)
             loaded = grown
         }
-        override fun pause() { pauseCalls++; isPlaying = false }
+        var onPause: () -> Unit = {}
+        override fun pause() {
+            pauseCalls++
+            isPlaying = false
+            onPause()
+        }
         override fun flush() {
             flushCalls++
             loaded = ShortArray(0)
@@ -113,6 +120,40 @@ class ReadAloudPlaybackControllerTest {
     )
 
     private val pcm = mapOf("a" to ShortArray(10), "b" to ShortArray(20), "c" to ShortArray(30))
+
+    @Test fun playProducesAudioFramesAndAdvancesToTheNextSentence() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope).use { player ->
+            player.load(session()); runCurrent()
+            assertTrue(player.play()); runCurrent()
+            assertTrue(sink.loaded.isNotEmpty(), "play must write PCM frames")
+            assertTrue(player.isPlaying.value)
+            assertEquals(0, player.currentSentenceIndex.value)
+            sink.advanceTo(10)
+            runCurrent()
+            assertEquals(1, player.currentSentenceIndex.value)
+            assertTrue(sink.loaded.isNotEmpty(), "the next sentence must have frames")
+        }
+    }
+
+    @Test fun aPauseThatReportsThePlayheadDoesNotReenterSkip() = runTest {
+        val sink = FakeSink()
+        var pauseCallbacks = 0
+        sink.onPause = {
+            val n = ++pauseCallbacks
+            if (n > 4) error("skip re-entered from the sink callback")
+            sink.advanceTo(sink.playheadFrame + sink.loaded.size.coerceAtLeast(1))
+        }
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 0).use { player ->
+            player.load(session()); runCurrent()
+            assertTrue(player.play()); runCurrent()
+            assertTrue(sink.loaded.isNotEmpty())
+            sink.advanceTo(sink.loaded.size.toLong())
+            runCurrent()
+            assertTrue(pauseCallbacks <= 4)
+            assertTrue(player.currentSentenceIndex.value in 0..2)
+        }
+    }
 
     @Test fun playRequestsFocusAndFeedsTheCurrentSentenceToTheSink() = runTest {
         val sink = FakeSink(); val focus = FakeFocus()
@@ -589,6 +630,205 @@ class ReadAloudPlaybackControllerTest {
             assertEquals(1, started.count { it == "b" })
             holdNext.complete(Unit)
         }
+    }
+
+    @Test fun rapidSkipsAndPlayPauseStayInsideTheChapter() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session()); runCurrent(); assertTrue(player.play()); runCurrent()
+            repeat(200) { step ->
+                if (step % 2 == 0) player.skipToNext() else player.skipToPrevious()
+                if (step % 11 == 0) {
+                    player.pause()
+                    player.play()
+                }
+                runCurrent()
+            }
+            repeat(6) { player.skipToNext(); runCurrent() }
+            assertTrue(player.currentSentenceIndex.value in 0..2)
+            assertTrue(player.isEnded.value || player.currentSentenceIndex.value == 2)
+        }
+    }
+
+    @Test fun rapidPlaySeekSkipAndTapKeepTheLastPosition() = runTest {
+        val sink = FakeSink()
+        val engine = object : SpeechEngine by FakeEngine(pcm) {
+            override fun speak(request: SpeechRequest): Flow<SpeechEvent> = flow {
+                emit(SpeechEvent.Started(request.utteranceId))
+                kotlinx.coroutines.delay(30)
+                emit(SpeechEvent.Audio(request.utteranceId, pcm[request.utteranceId] ?: ShortArray(4), 22_050))
+                emit(SpeechEvent.Done(request.utteranceId))
+            }
+        }
+        ReadAloudPlaybackController(engine, sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session())
+            runCurrent()
+            repeat(50) { step ->
+                when (step % 5) {
+                    0 -> player.play()
+                    1 -> player.pause()
+                    2 -> player.seekTo(app.ebook.core.model.SeekTo(step % 3, spokenOffset = 0))
+                    3 -> player.skipToNext()
+                    else -> player.seekToWord(step % 3, 0)
+                }
+            }
+            player.seekTo(app.ebook.core.model.SeekTo(2, spokenOffset = 0))
+            player.play()
+            advanceUntilIdle()
+            assertEquals(2, player.currentSentenceIndex.value)
+            assertFalse(player.isEnded.value)
+        }
+    }
+
+    @Test fun controlsOtherThanPauseLeavePlaybackRunning() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session())
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            assertTrue(player.isPlaying.value)
+            player.skipToNext()
+            runCurrent()
+            assertTrue(player.isPlaying.value, "next sentence")
+            player.skipToPrevious()
+            runCurrent()
+            assertTrue(player.isPlaying.value, "previous sentence")
+            player.setPlaybackSpeed(1.25f)
+            runCurrent()
+            assertTrue(player.isPlaying.value, "speed")
+            player.seekToWord(1, 1)
+            runCurrent()
+            assertTrue(player.isPlaying.value, "seek")
+            player.pause()
+            runCurrent()
+            assertFalse(player.isPlaying.value, "pause")
+        }
+    }
+
+    @Test fun previousWhilePlayingStaysPlaying() = runTest {
+        val sink = FakeSink()
+        ReadAloudPlaybackController(FakeEngine(pcm), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(session())
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            player.skipToNext()
+            runCurrent()
+            repeat(20) {
+                player.skipToPrevious()
+                runCurrent()
+                assertTrue(player.isPlaying.value, "previous $it")
+                player.skipToNext()
+                runCurrent()
+                assertTrue(player.isPlaying.value, "next $it")
+            }
+        }
+    }
+
+    @Test fun aReadySentenceStartsAtTheTappedWord() = runTest {
+        val text = "alpha bravo charlie delta echo foxtrot golf hotel"
+        val sink = FakeSink()
+        val chapter = ReadAloudSession(
+            bookTitle = "Book",
+            chapterTitle = "Chapter",
+            voiceKind = ReadAloudVoiceKind.CLONED,
+            sentences = listOf(
+                sentence(0, "a", "Opening sentence stays put."),
+                sentence(1, "b", text),
+            ),
+        )
+        val audio = mapOf("a" to ShortArray(40), "b" to ShortArray(1000))
+        ReadAloudPlaybackController(FakeEngine(audio), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(chapter)
+            runCurrent()
+            player.seekToWord(1, text.indexOf("delta"))
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            assertTrue(player.isPlaying.value)
+            assertEquals(1, player.currentSentenceIndex.value)
+            assertTrue(sink.loadStartFrame > 0L, "frame=${sink.loadStartFrame}")
+        }
+    }
+
+    @Test fun playbackContinuesPastNineSentencesWithoutRestartingAtTheOpening() = runTest {
+        val count = 12
+        val sentences = (0 until count).map { index ->
+            sentence(index, "s$index", "Sentence $index is spoken here.")
+        }
+        val audio = sentences.associate { it.request.utteranceId to ShortArray(8) }
+        val sink = FakeSink()
+        val chapter = ReadAloudSession(
+            bookTitle = "Book",
+            chapterTitle = "Chapter",
+            voiceKind = ReadAloudVoiceKind.CLONED,
+            sentences = sentences,
+        )
+        ReadAloudPlaybackController(FakeEngine(audio), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(chapter)
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            var steps = 0
+            while (!player.isEnded.value && steps < 40) {
+                val before = player.currentSentenceIndex.value
+                sink.advanceTo((sink.playheadFrame + sink.loaded.size).coerceAtLeast(sink.playheadFrame + 1))
+                runCurrent()
+                steps++
+                if (player.currentSentenceIndex.value == 0 && before > 0) {
+                    error("playback restarted at the opening after sentence $before")
+                }
+            }
+            assertTrue(player.isEnded.value, "index=${player.currentSentenceIndex.value} steps=$steps")
+            assertEquals(count - 1, player.currentSentenceIndex.value)
+        }
+    }
+
+    @Test fun aTrailingRunOfStarsStopsInsteadOfFlippingTheLastTwoItems() = runTest {
+        val spoken = (0..4).map { index -> sentence(index, "s$index", "Sentence $index is spoken here.") }
+        val stars = sentence(5, "stars", "*******")
+        val sentences = spoken + stars
+        val audio = spoken.associate { it.request.utteranceId to ShortArray(8) } + ("stars" to ShortArray(0))
+        val sink = FakeSink()
+        val chapter = ReadAloudSession(
+            bookTitle = "Book",
+            chapterTitle = "Chapter One",
+            voiceKind = ReadAloudVoiceKind.CLONED,
+            sentences = sentences,
+        )
+        ReadAloudPlaybackController(FakeEngine(audio), sink, FakeFocus(), backgroundScope, lookahead = 1).use { player ->
+            player.load(chapter)
+            runCurrent()
+            assertTrue(player.play())
+            runCurrent()
+            var steps = 0
+            var flips = 0
+            var previous = player.currentSentenceIndex.value
+            while (!player.isEnded.value && steps < 24) {
+                val end = (sink.loadStartFrame + sink.loaded.size).coerceAtLeast(sink.playheadFrame + 1)
+                sink.advanceTo(end)
+                runCurrent()
+                val index = player.currentSentenceIndex.value
+                if (index != previous) flips++
+                previous = index
+                steps++
+            }
+            assertTrue(player.isEnded.value, "index=${player.currentSentenceIndex.value} steps=$steps")
+            assertFalse(player.isPlaying.value)
+            assertTrue(flips < 12, "item id flipped $flips times")
+            assertTrue(player.currentSentenceIndex.value <= 5)
+        }
+    }
+
+    @Test fun theSameTransitionStopsAfterAHandfulOfRepeats() {
+        val guard = app.ebook.tts.playback.AdvanceGuard(limit = 4)
+        assertFalse(guard.repeated(4, 5))
+        assertFalse(guard.repeated(4, 5))
+        assertFalse(guard.repeated(4, 5))
+        assertTrue(guard.repeated(4, 5))
+        guard.reset()
+        assertFalse(guard.repeated(4, 5))
     }
 }
 

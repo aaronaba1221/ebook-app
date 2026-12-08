@@ -36,6 +36,18 @@ class ChapterSplitTest {
         assertTrue(saved.chapters.none { it.html.contains("START-A") && it.html.contains("START-B") })
     }
 
+    @Test fun oneOversizedSpineItemIsSplitWithoutLoadingItWhole() {
+        val paragraph = "sentence ".repeat(40_000)
+        assertTrue(paragraph.length > ChapterSplit.MAX_CHARS)
+        val epub = epubWithChapter(paragraph)
+        val imported = EbookImporter.read(file("huge.epub", epub), "huge.epub") as ImportResult.Ok
+        val loaded = ReadingLibrary(File(temp.toFile(), "huge")).let { library ->
+            library.load(library.add("content://books/huge", imported.document, "huge", 3L))!!
+        }
+        assertTrue(loaded.chapters.size > 1, "chapters=${loaded.chapters.size}")
+        assertTrue(loaded.chapters.all { htmlToText(it.html).length <= ChapterSplit.MAX_CHARS + 2_000 })
+    }
+
     @Test fun htmlAndEpubHeadingsStaySeparateSections() {
         val html = "<html><head><title>Notes</title></head><body>" +
             "<h1>Chapter 1</h1><p>${"one ".repeat(5_000)}</p>" +

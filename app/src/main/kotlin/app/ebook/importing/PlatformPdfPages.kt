@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
+import app.ebook.core.formats.PdfEmbeddedImage
 import app.ebook.core.formats.PdfImportPlan
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -33,7 +34,7 @@ import kotlin.math.min
 internal object PlatformPdfPages {
     fun pageCount(pdf: File): Int = PdfRenderGate.call(pdf) { pageCountNow(pdf) }
 
-    internal fun pageCountNow(pdf: File): Int = open(pdf).use { renderer ->
+    internal fun pageCountNow(pdf: File): Int = PdfSessions.withRenderer(pdf) { renderer ->
         PdfRenderTrace.last = "framework:${renderer.pageCount} bytes=${pdf.length()}"
         renderer.pageCount
     }
@@ -68,19 +69,18 @@ internal object PlatformPdfPages {
         onPage: (Int) -> Unit = {},
     ): List<File> {
         pageDir.mkdirs()
-        return open(pdf).use { renderer ->
+        return PdfSessions.withRenderer(pdf) { renderer ->
             val last = minOf(endExclusive, renderer.pageCount)
             val written = ArrayList<File>((last - start).coerceAtLeast(0))
             for (index in start until last) {
                 if (!isActive()) throw CancellationException("PDF render cancelled")
                 renderer.openPage(index).use { page ->
                     val size = pdfPixelSize(page.width, page.height)
-                    val bitmap = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(Color.WHITE)
+                    val bitmap = pdfRenderBitmap(size.first, size.second)
                     val matrix = Matrix()
                     val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
                     matrix.setScale(scale.first, scale.second)
-                    page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    renderPdfPage(page, bitmap, matrix)
                     written += writePdfPng(pageDir, index, bitmap)
                 }
                 onPage(index + 1)
@@ -98,38 +98,117 @@ internal object PlatformPdfPages {
         return if (index < 0) {
             null
         } else {
-            open(pdf).use { renderer ->
+            PdfSessions.withRenderer(pdf) { renderer ->
                 if (index >= renderer.pageCount) {
                     null
                 } else {
                     renderer.openPage(index).use { page ->
                         val size = pdfScreenSize(page.width, page.height, targetWidthPx)
                         val bitmap = try {
-                            Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
+                            RenderedBitmapPool.take(size.first, size.second, Bitmap.Config.ARGB_8888)
                         } catch (error: OutOfMemoryError) {
                             PdfBitmapCache.evictAll()
                             PdfRenderTrace.last = "oom:${error.message}"
                             null
                         }
                         if (bitmap != null) {
-                            bitmap.eraseColor(Color.WHITE)
                             val matrix = Matrix()
                             val scale = pdfFitScales(page.width, page.height, bitmap.width, bitmap.height)
                             matrix.setScale(scale.first, scale.second)
-                            page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            renderPdfPage(page, bitmap, matrix)
+                            PdfRenderTrace.last = "framework:page=$index ${bitmap.width}x${bitmap.height} ink=${pdfInk(bitmap)}"
                         }
-                        bitmap
+                        bitmap?.let { shrinkForDisplay(it) }
                     }
                 }
             }
         }
     }
+}
 
-    private fun open(pdf: File): PdfRenderer {
+internal object PdfSessions {
+    private val lock = Any()
+    private val open = HashMap<String, Pair<PdfRenderer, ParcelFileDescriptor>>()
+
+    fun <T> withRenderer(pdf: File, block: (PdfRenderer) -> T): T {
+        val key = pdf.absolutePath
+        val renderer = synchronized(lock) {
+            val existing = open[key]
+            if (existing != null) {
+                existing.first
+            } else {
+                val created = openRenderer(pdf)
+                open[key] = created
+                created.first
+            }
+        }
+        return synchronized(renderer) { block(renderer) }
+    }
+
+    fun close(path: String) {
+        val held = synchronized(lock) { open.remove(path) } ?: return
+        runCatching { held.first.close() }
+        runCatching { held.second.close() }
+    }
+
+    fun closeAll() {
+        val held = synchronized(lock) {
+            val copy = open.values.toList()
+            open.clear()
+            copy
+        }
+        held.forEach { (renderer, fd) ->
+            runCatching { renderer.close() }
+            runCatching { fd.close() }
+        }
+    }
+
+    private fun openRenderer(pdf: File): Pair<PdfRenderer, ParcelFileDescriptor> {
         val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
         Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
-        return PdfRenderer(fd)
+        return PdfRenderer(fd) to fd
     }
+}
+
+/**
+ * Bitmap PdfRenderer will accept. Android 15+ rejects RGB_565 and HARDWARE with
+ * IllegalArgumentException "Unsupported pixel format", and it also rejects an immutable bitmap.
+ */
+internal fun pdfRenderBitmap(width: Int, height: Int): Bitmap {
+    val bitmap = Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val paintable = if (bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.isMutable && bitmap.config != Bitmap.Config.HARDWARE) {
+        bitmap
+    } else {
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        if (!bitmap.isRecycled && copy !== bitmap) bitmap.recycle()
+        copy
+    }
+    paintable.eraseColor(Color.WHITE)
+    return paintable
+}
+
+internal fun renderPdfPage(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matrix) {
+    if (bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable || bitmap.config == Bitmap.Config.HARDWARE) {
+        throw IllegalArgumentException("PDF pages must be drawn into a mutable ARGB_8888 bitmap")
+    }
+    try {
+        page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    } catch (error: IllegalArgumentException) {
+        val fresh = pdfRenderBitmap(bitmap.width, bitmap.height)
+        page.render(fresh, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        val pixels = IntArray(fresh.width * fresh.height)
+        fresh.getPixels(pixels, 0, fresh.width, 0, 0, fresh.width, fresh.height)
+        bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        fresh.recycle()
+    }
+}
+
+/** The screen cache does not need the ARGB buffer PdfRenderer required. */
+internal fun shrinkForDisplay(bitmap: Bitmap): Bitmap {
+    if (bitmap.config == Bitmap.Config.RGB_565 || bitmap.isRecycled) return bitmap
+    val copy = bitmap.copy(Bitmap.Config.RGB_565, false) ?: return bitmap
+    if (copy !== bitmap && !bitmap.isRecycled) bitmap.recycle()
+    return copy
 }
 
 internal fun pdfPixelSize(widthPt: Int, heightPt: Int, maxLongSide: Int = 2000): Pair<Int, Int> {
@@ -175,6 +254,7 @@ internal object PdfRenderGate {
             future.cancel(true)
             threads.remove(key, exec)
             exec.shutdownNow()
+            PdfSessions.close(key)
             PdfRenderTrace.last = "stalled:${pdf.length()}"
             throw IllegalStateException("This PDF made no progress for 60 seconds.")
         } catch (failed: ExecutionException) {
@@ -184,31 +264,124 @@ internal object PdfRenderGate {
 }
 
 /**
- * A few screen-sized pages. Entries are dropped, not recycled, because the
- * reader may still be drawing the bitmap that just left the cache.
+ * Screen-sized pages, capped by a fraction of the memory class.
+ * Evicted bitmaps go back to [RenderedBitmapPool] or are recycled.
+ * The reader checks [Bitmap.isRecycled] before drawing.
  */
 internal object PdfBitmapCache {
-    private const val MAX = 5
-    private val lock = Any()
-    private val map = object : LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > MAX
+    private val lru = app.ebook.core.formats.cache.ByteBudgetLru<Bitmap>(
+        maxBytes = app.ebook.core.formats.cache.PageCacheBudget.bytes(128),
+        sizeOf = { bitmap -> if (bitmap.isRecycled) 0L else bitmap.allocationByteCount.toLong() },
+        onEvict = { _, bitmap -> RenderedBitmapPool.offer(bitmap) },
+    )
+
+    fun setBudget(bytes: Long) {
+        lru.maxBytes = bytes
     }
 
-    fun get(key: String): Bitmap? = synchronized(lock) {
-        val hit = map[key] ?: return null
-        if (hit.isRecycled) {
-            map.remove(key)
-            null
+    fun bytes(): Long = lru.bytes
+
+    fun get(key: String): Bitmap? {
+        val hit = lru.get(key) ?: return null
+        if (hit.isRecycled) return null
+        return hit
+    }
+
+    fun put(key: String, bitmap: Bitmap) {
+        if (!bitmap.isRecycled) lru.put(key, bitmap)
+    }
+
+    fun evictAll() {
+        lru.clear()
+        RenderedBitmapPool.clear()
+    }
+}
+
+internal object RenderedBitmapPool {
+    private const val SLOTS = 3
+    private val spare = ArrayDeque<Bitmap>()
+
+    fun take(width: Int, height: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): Bitmap {
+        synchronized(spare) {
+            val index = spare.indexOfFirst {
+                it.width == width && it.height == height && it.config == config && !it.isRecycled
+            }
+            if (index >= 0) {
+                val bitmap = spare.removeAt(index)
+                if (bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable || bitmap.config == Bitmap.Config.HARDWARE) {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                } else {
+                    bitmap.eraseColor(Color.WHITE)
+                    return bitmap
+                }
+            }
+        }
+        return if (config == Bitmap.Config.ARGB_8888) {
+            pdfRenderBitmap(width, height)
         } else {
-            hit
+            Bitmap.createBitmap(width, height, config)
         }
     }
 
-    fun put(key: String, bitmap: Bitmap) = synchronized(lock) {
-        if (!bitmap.isRecycled) map[key] = bitmap
+    fun offer(bitmap: Bitmap) {
+        if (bitmap.isRecycled || bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        synchronized(spare) {
+            if (spare.size >= SLOTS) bitmap.recycle() else spare.addLast(bitmap)
+        }
     }
 
-    fun evictAll() = synchronized(lock) { map.clear() }
+    fun clear() {
+        synchronized(spare) {
+            spare.forEach { bitmap -> runCatching { if (!bitmap.isRecycled) bitmap.recycle() } }
+            spare.clear()
+        }
+    }
+}
+
+/**
+ * Framework PdfRenderer leaves some Flate DeviceGray images white. The pixels
+ * are still in the file, and OCR can read those when the render's ink is 0.
+ */
+internal fun pdfEmbeddedGray(pdf: File): Bitmap? {
+    val bytes = runCatching { pdf.readBytes() }.getOrNull() ?: return null
+    val gray = PdfEmbeddedImage.largestGray(bytes) ?: return null
+    val bitmap = Bitmap.createBitmap(gray.width, gray.height, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(gray.pixels.size)
+    for (index in pixels.indices) {
+        val value = gray.pixels[index].toInt() and 0xFF
+        pixels[index] = (0xFF shl 24) or (value shl 16) or (value shl 8) or value
+    }
+    bitmap.setPixels(pixels, 0, gray.width, 0, 0, gray.width, gray.height)
+    android.util.Log.i("EbookTts", "pdf-image embedded gray ${gray.width}x${gray.height} reason=blank-render")
+    return bitmap
+}
+
+/** Share of pixels that are not paper-white. A blank render stays near zero. */
+internal fun pdfInk(bitmap: Bitmap): Int {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return 0
+    var dark = 0
+    var seen = 0
+    val stepX = (bitmap.width / 24).coerceAtLeast(1)
+    val stepY = (bitmap.height / 24).coerceAtLeast(1)
+    var y = 0
+    while (y < bitmap.height) {
+        var x = 0
+        while (x < bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            if (r < 240 || g < 240 || b < 240) dark++
+            seen++
+            x += stepX
+        }
+        y += stepY
+    }
+    if (seen == 0) return 0
+    return (dark * 100) / seen
 }
 
 internal fun writePdfPng(pageDir: File, index: Int, bitmap: Bitmap): File {

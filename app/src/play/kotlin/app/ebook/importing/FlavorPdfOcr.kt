@@ -11,6 +11,7 @@ import java.io.File
 /** Play OCR engines: Tesseract plus ML Kit, the same pair OcrPageRouter already routes. */
 object FlavorPdfOcr {
     fun engines(context: Context): List<OcrEngine> {
+        TessdataSeed.install(context)
         val dataPath = File(context.filesDir, "ocr-tess")
         val assets = AssetOpener { path -> context.assets.open(path) }
         return FlavorOcr.engines(

@@ -30,8 +30,22 @@ object ReaderBackgroundMath {
     fun effectiveArtUnderGlyphs(artAlpha: Float): Float =
         if (artAlpha <= 0f) 0f else min(artAlpha, MAX_ART_UNDER_TEXT)
 
+    @Suppress("UNUSED_PARAMETER")
     fun showArt(strength: Int, fontScale: Float, pageImageMode: Boolean): Boolean =
-        strength > 0 && fontScale < 1.5f && !pageImageMode
+        strength > 0 && fontScale < 1.5f
+
+    /**
+     * Art is off when the background slider is Off, including the Art page theme.
+     * Picture pages still show it whenever the slider is above Off.
+     */
+    fun readerArtVisible(strength: Int, fontScale: Float, fixedPage: Boolean, artThemeChosen: Boolean): Boolean {
+        if (strength <= 0) return false
+        if (fixedPage || artThemeChosen) return true
+        return fontScale < 1.5f
+    }
+
+    /** Picture pages let the art through the paper only while the art itself is visible. */
+    fun showThroughPages(artVisible: Boolean, enabled: Boolean): Boolean = artVisible && enabled
 
     /** Page colour over art: `plate * page + (1 - plate) * (artAlpha * art + (1 - artAlpha) * page)`. */
     fun composite(pageArgb: Int, artArgb: Int, artAlpha: Float): Int {

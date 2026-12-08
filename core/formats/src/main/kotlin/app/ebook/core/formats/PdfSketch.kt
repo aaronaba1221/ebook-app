@@ -96,14 +96,37 @@ internal object PdfSketch {
         Regex("/Type\\s*/Page(?!s)").findAll(raw).count()
 
     private fun appendText(raw: String, into: StringBuilder) {
-        for (match in Regex("\\(((?:\\\\.|[^\\\\)])*)\\)\\s*Tj").findAll(raw)) {
-            appendPiece(into, pdfString(match.groupValues[1]))
+        // A reluctant regex over a Flate image stream overflows the matcher.
+        // Walk literal strings linearly and keep each one short.
+        var i = 0
+        while (i < raw.length) {
+            val open = raw.indexOf('(', i)
+            if (open < 0) break
+            val close = closeLiteral(raw, open + 1)
+            if (close < 0) {
+                i = open + 1
+                continue
+            }
+            var at = close + 1
+            while (at < raw.length && raw[at].isWhitespace()) at++
+            if (raw.startsWith("Tj", at) || raw.startsWith("TJ", at)) {
+                appendPiece(into, pdfString(raw.substring(open + 1, close)))
+            }
+            i = close + 1
         }
-        for (match in Regex("\\[(.*?)]\\s*TJ", RegexOption.DOT_MATCHES_ALL).findAll(raw)) {
-            for (piece in Regex("\\(((?:\\\\.|[^\\\\)])*)\\)").findAll(match.groupValues[1])) {
-                appendPiece(into, pdfString(piece.groupValues[1]))
+    }
+
+    private fun closeLiteral(raw: String, from: Int): Int {
+        val limit = (from + 2_000).coerceAtMost(raw.length)
+        var i = from
+        while (i < limit) {
+            when (raw[i]) {
+                '\\' -> i += 2
+                ')' -> return i
+                else -> i++
             }
         }
+        return -1
     }
 
     private fun appendPiece(into: StringBuilder, piece: String) {

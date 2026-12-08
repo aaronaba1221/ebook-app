@@ -11,4 +11,6 @@ data class SeekTo(
     val sentenceIndex: Int,
     val spokenOffset: Int = 0,
     val frame: Long? = null,
+    /** Source-text offset of a page turn. The player maps it onto the loaded utterances and drops the old look-ahead. */
+    val sourceChar: Int? = null,
 )

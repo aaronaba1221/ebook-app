@@ -60,14 +60,30 @@ class Media3PcmReadAloudPlayer(
         .build()
     private val _playbackPitch = MutableStateFlow(1.0f)
 
+    private var published: PlaybackSample? = null
+
     private val pollPlayhead = object : Runnable {
         override fun run() {
             audioTrackSink?.pollPlayhead()
-            invalidateState()
+            publishPlayback()
             if (controller.isPlaying.value) {
                 handler.postDelayed(this, PLAYHEAD_POLL_MS)
             }
         }
+    }
+
+    /** Skips a session update when the item, transport, and playhead have not moved. */
+    private fun publishPlayback() {
+        val snap = controller.snapshot()
+        val sample = PlaybackSample(
+            playing = controller.isPlaying.value,
+            index = controller.currentSentenceIndex.value,
+            ended = controller.isEnded.value,
+            frame = snap?.atFrame ?: -1L,
+        )
+        if (!PlaybackSample.changed(published, sample)) return
+        published = sample
+        invalidateState()
     }
 
     init {
@@ -80,7 +96,7 @@ class Media3PcmReadAloudPlayer(
                             handler.removeCallbacks(pollPlayhead)
                             handler.post(pollPlayhead)
                         }
-                        invalidateState()
+                        publishPlayback()
                     }
                 }
         }
