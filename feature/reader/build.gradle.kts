@@ -53,3 +53,19 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+afterEvaluate {
+    val unit = tasks.getByName("testDebugUnitTest") as org.gradle.api.tasks.testing.Test
+    tasks.register<org.gradle.api.tasks.testing.Test>("smokeTest") {
+        group = "verification"
+        description = "Standing product-rule regression tests."
+        testClassesDirs = unit.testClassesDirs
+        classpath = unit.classpath
+        dependsOn("compileDebugKotlin", "compileDebugUnitTestKotlin")
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("app.ebook.feature.reader.StandingRulesTest")
+            isFailOnNoMatchingTests = true
+        }
+    }
+}

@@ -74,3 +74,19 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+afterEvaluate {
+    val unit = tasks.getByName("testDebugUnitTest") as org.gradle.api.tasks.testing.Test
+    tasks.register<org.gradle.api.tasks.testing.Test>("smokeTest") {
+        group = "verification"
+        description = "Highlight sync regression tests."
+        testClassesDirs = unit.testClassesDirs
+        classpath = unit.classpath
+        dependsOn("compileDebugKotlin", "compileDebugUnitTestKotlin")
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("app.ebook.tts.playback.HighlightSyncRegressionTest")
+            isFailOnNoMatchingTests = true
+        }
+    }
+}

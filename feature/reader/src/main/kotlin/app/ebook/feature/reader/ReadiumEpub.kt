@@ -222,10 +222,10 @@ fun ReadiumEpub(
         )
     }
 
-    val opening = run {
-        val first = current.readingOrder.firstOrNull()?.href?.toString()
-        if (first.isNullOrBlank() || !ResourceRef.isSynthetic(initial.href)) initial else initial.copy(href = first)
-    }
+    val opening = OpeningLocator.opening(
+        initial,
+        current.readingOrder.firstOrNull()?.href?.toString(),
+    )
     LaunchedEffect(current, host) {
         val view = host ?: return@LaunchedEffect
         val fm = activity.supportFragmentManager

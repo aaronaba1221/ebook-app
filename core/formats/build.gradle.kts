@@ -29,3 +29,16 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         showStandardStreams = true
     }
 }
+
+tasks.register<Test>("smokeTest") {
+    group = "verification"
+    description = "Format-open and PDF narration regression tests."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("app.ebook.core.formats.FormatOpenRegressionTest")
+        includeTestsMatching("app.ebook.core.formats.PdfNarrationRegressionTest")
+        isFailOnNoMatchingTests = true
+    }
+}

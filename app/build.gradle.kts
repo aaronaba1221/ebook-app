@@ -460,4 +460,18 @@ afterEvaluate {
     tasks.matching { it.name == "assemblePlayRelease" || it.name == "assembleFreeRelease" }.configureEach {
         dependsOn("checkReleaseVersionCode")
     }
+    val unit = tasks.getByName("testPlayDebugUnitTest") as org.gradle.api.tasks.testing.Test
+    tasks.register<org.gradle.api.tasks.testing.Test>("smokeTest") {
+        group = "verification"
+        description = "QA log and PDF play-start regression tests."
+        testClassesDirs = unit.testClassesDirs
+        classpath = unit.classpath
+        dependsOn("compilePlayDebugKotlin", "compilePlayDebugUnitTestKotlin")
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("app.ebook.qa.QaLogRegressionTest")
+            includeTestsMatching("app.ebook.PlayStartRegressionTest")
+            isFailOnNoMatchingTests = true
+        }
+    }
 }
